@@ -13,6 +13,10 @@ const COLOR_VARIABLES = {
   up: "--chart-up",
   down: "--chart-down",
   unclosed: "--chart-unclosed",
+  neutral: "--chart-neutral",
+  session: "--chart-session",
+  killzone: "--chart-killzone",
+  macro: "--chart-macro",
 } as const;
 
 export type ChartColorName = keyof typeof COLOR_VARIABLES;

@@ -65,15 +65,28 @@ describe("navigation config", () => {
     ]);
   });
 
+  test("lists the analysis page under the rule engine section", () => {
+    const rules = NAV_SECTIONS.find((section) => section.title === "規則引擎 Rule Engine");
+
+    expect(rules?.items.map(({ href, label }) => [href, label])).toEqual([
+      ["/analysis", "SMC / ICT 分析 Analysis"],
+    ]);
+  });
+
   test("lists every page exactly once", () => {
     const hrefs = NAV_ITEMS.map((item) => item.href);
 
-    expect(hrefs).toEqual(["/", "/market", "/market/chart"]);
+    expect(hrefs).toEqual(["/", "/market", "/market/chart", "/analysis"]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
   test("sends the market data module to the collection page", () => {
     expect(MODULE_ROUTES.market_data).toBe("/market");
     expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.market_data);
+  });
+
+  test("sends the rule engine module to the analysis page", () => {
+    expect(MODULE_ROUTES.smc_ict_rules).toBe("/analysis");
+    expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.smc_ict_rules);
   });
 });

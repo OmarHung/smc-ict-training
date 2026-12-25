@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { BACKEND_UNREACHABLE, HEALTH_REPORT, LAST_SUCCESS_AT } from "@/test/fixtures";
 
 import {
+  ANALYSIS_RUN_STATUS_PRESENTATION,
   COMPONENT_STATUS_PRESENTATION,
   MODULE_STATUS_PRESENTATION,
   QUALITY_STATUS_PRESENTATION,
@@ -75,5 +76,12 @@ describe("market status presentation", () => {
     expect(SYNC_JOB_STATUS_PRESENTATION.running).toEqual({ label: "執行中", tone: "warning" });
     expect(SYNC_JOB_STATUS_PRESENTATION.succeeded).toEqual({ label: "完成", tone: "positive" });
     expect(SYNC_JOB_STATUS_PRESENTATION.failed).toEqual({ label: "失敗", tone: "negative" });
+  });
+
+  test("presents analysis runs the same way as the other background jobs", () => {
+    expect(ANALYSIS_RUN_STATUS_PRESENTATION.pending).toEqual({ label: "等待中", tone: "muted" });
+    expect(ANALYSIS_RUN_STATUS_PRESENTATION.running).toEqual({ label: "執行中", tone: "warning" });
+    expect(ANALYSIS_RUN_STATUS_PRESENTATION.succeeded).toEqual({ label: "完成", tone: "positive" });
+    expect(ANALYSIS_RUN_STATUS_PRESENTATION.failed).toEqual({ label: "失敗", tone: "negative" });
   });
 });

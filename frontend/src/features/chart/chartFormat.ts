@@ -1,5 +1,7 @@
 import { TickMarkType, type PriceFormatBuiltIn, type Time } from "lightweight-charts";
 
+import { formatDecimal, formatFixed } from "@/lib/format";
+
 const MS_PER_SECOND = 1000;
 
 /** 價格小數位數的上限，足以涵蓋交易所最小的 tick size。 */
@@ -80,6 +82,11 @@ export function resolvePricePrecision(tickSize: number | null): number | null {
     return null;
   }
   return decimalPlaces(tickSize);
+}
+
+/** 畫面上的價格：知道 tick size 時依它的小數位數顯示，否則照實顯示後端回傳的數值。 */
+export function formatPrice(value: number, precision: number | null): string {
+  return precision === null ? formatDecimal(value) : formatFixed(value, precision);
 }
 
 /** 依 tick size 決定價格軸的格式；沒有 tick size 時回傳 null，沿用圖表內建的格式。 */

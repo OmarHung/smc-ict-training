@@ -4,16 +4,17 @@ import { useState, type ReactNode } from "react";
 
 import { DataTable, type DataTableColumn } from "@/components/DataTable";
 import { ResourceCard } from "@/components/ResourceCard";
+import { limitRows, RowLimitToggle } from "@/components/RowLimitToggle";
 import { StatusBadge } from "@/components/StatusBadge";
+import { TimeRange } from "@/components/TimeRange";
+import { toggleMember } from "@/lib/collections";
 import { EMPTY_VALUE, formatCount, formatUtcDateTime } from "@/lib/format";
 import type { ResourceView } from "@/lib/resourceView";
 import { QUALITY_STATUS_PRESENTATION } from "@/lib/status";
 import type { QualityReport, QualityStatus } from "@/types/market";
 
 import { QualityReportDetail } from "./QualityReportDetail";
-import { countByQualityStatus, hasQualityDetail, toggleExpanded } from "./qualityReports";
-import { limitRows, RowLimitToggle } from "./RowLimitToggle";
-import { TimeRange } from "./TimeRange";
+import { countByQualityStatus, hasQualityDetail } from "./qualityReports";
 
 /** 預設只列出最近的幾份報告，其餘的收在「顯示全部」後面。 */
 const VISIBLE_REPORT_LIMIT = 8;
@@ -154,7 +155,7 @@ export function QualityReportsPanel({ view, onRetry, className }: QualityReports
   const [isShowingAll, setIsShowingAll] = useState(false);
 
   const handleToggle = (reportId: number) =>
-    setExpanded((current) => toggleExpanded(current, reportId));
+    setExpanded((current) => toggleMember(current, reportId));
   const columns = [...REPORT_COLUMNS, buildDetailColumn(expanded, handleToggle)];
 
   return (

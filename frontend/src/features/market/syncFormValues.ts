@@ -1,3 +1,4 @@
+import { compactErrors, parseUtcInput, type FieldErrors } from "@/lib/formInput";
 import { listExchanges, symbolKey } from "@/lib/marketSymbols";
 import {
   SYNC_DATA_TYPES,
@@ -27,7 +28,7 @@ export interface SyncFormValues {
 export type SyncFormField = "symbols" | "dataTypes" | "timeframes" | "start" | "end";
 
 /** 每個欄位的錯誤訊息；沒有錯誤的欄位不會出現。 */
-export type SyncFormErrors = Partial<Record<SyncFormField, string>>;
+export type SyncFormErrors = FieldErrors<SyncFormField>;
 
 /** 預設同步 K 線、使用增量模式；標的與時間框架由使用者自己選，不預先勾選。 */
 export const INITIAL_SYNC_FORM_VALUES: SyncFormValues = {
@@ -38,28 +39,6 @@ export const INITIAL_SYNC_FORM_VALUES: SyncFormValues = {
   start: "",
   end: "",
 };
-
-/** `datetime-local` 的格式：`YYYY-MM-DDTHH:mm`，有些瀏覽器會帶秒數。 */
-const LOCAL_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
-const LOCAL_DATETIME_WITHOUT_SECONDS_LENGTH = 16;
-
-/** 勾選或取消一個項目；回傳新的陣列，不改動原本的。 */
-export function toggleItem<Item>(items: readonly Item[], item: Item): Item[] {
-  return items.includes(item) ? items.filter((existing) => existing !== item) : [...items, item];
-}
-
-/**
- * 把 `datetime-local` 的值當成 UTC，轉成後端要求的帶時區 ISO 8601 時間。
- * 空白或格式不對時回傳 null。
- */
-export function parseUtcInput(value: string): string | null {
-  if (!LOCAL_DATETIME_PATTERN.test(value)) {
-    return null;
-  }
-  const withSeconds = value.length === LOCAL_DATETIME_WITHOUT_SECONDS_LENGTH ? `${value}:00` : value;
-  const iso = `${withSeconds}Z`;
-  return Number.isNaN(Date.parse(iso)) ? null : iso;
-}
 
 /** 只有 K 線需要時間框架。 */
 export function needsTimeframes(values: SyncFormValues): boolean {
@@ -81,11 +60,6 @@ function validateSymbols(selected: readonly MarketSymbol[]): string | undefined 
     return "一次只能同步同一個交易所的標的。";
   }
   return undefined;
-}
-
-/** 去掉沒有錯誤的欄位，方便用「是不是空物件」判斷表單能不能送出。 */
-function compactErrors(errors: Record<string, string | undefined>): SyncFormErrors {
-  return Object.fromEntries(Object.entries(errors).filter(([, message]) => message !== undefined));
 }
 
 /** 回補必須有起訖時間，而且結束要晚於開始。兩個都沒填時一次指出來。 */
@@ -114,10 +88,6 @@ export function validateSyncForm(
     timeframes: isMissingTimeframes ? "同步 K 線時請至少選擇一個時間框架。" : undefined,
     ...(values.mode === "backfill" ? validateRange(values) : {}),
   });
-}
-
-export function hasErrors(errors: SyncFormErrors): boolean {
-  return Object.keys(errors).length > 0;
 }
 
 /**

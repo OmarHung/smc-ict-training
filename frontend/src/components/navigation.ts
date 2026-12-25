@@ -1,4 +1,4 @@
-import { CandlesIcon, DatabaseIcon, OverviewIcon } from "./icons";
+import { CandlesIcon, DatabaseIcon, OverviewIcon, StructureIcon } from "./icons";
 
 /** 側邊欄的導覽設定。新增頁面時只需要改這個檔案。 */
 
@@ -27,6 +27,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
       { href: "/market/chart", label: "K 線圖 Chart", Icon: CandlesIcon },
     ],
   },
+  {
+    title: "規則引擎 Rule Engine",
+    items: [{ href: "/analysis", label: "SMC / ICT 分析 Analysis", Icon: StructureIcon }],
+  },
 ];
 
 /** 所有導覽項目，不分區段。 */
@@ -38,6 +42,7 @@ export const NAV_ITEMS: readonly NavItem[] = NAV_SECTIONS.flatMap((section) => s
  */
 export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   market_data: "/market",
+  smc_ict_rules: "/analysis",
 };
 
 const ROOT_PATH = "/";

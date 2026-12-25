@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { ErrorState } from "@/components/ErrorState";
@@ -13,6 +13,13 @@ import { CandleLegend } from "./CandleLegend";
 import { CandlestickChart } from "./CandlestickChart";
 import { resolvePricePrecision } from "./chartFormat";
 import { formatBarTime } from "./chartSummary";
+import { AnalysisOverlayLayer } from "./overlay/AnalysisOverlayLayer";
+import { OverlayControls } from "./overlay/OverlayControls";
+import { OverlayDetailPanel } from "./overlay/OverlayDetailPanel";
+import type { OverlayDrawing } from "./overlay/overlayDrawing";
+import type { OverlayClick } from "./overlay/overlayHits";
+import type { AnalysisOverlay } from "./overlay/useAnalysisOverlay";
+import { useOverlayScene } from "./overlay/useOverlayScene";
 import type { CandleHistory } from "./useCandleHistory";
 
 /** 圖表區域的高度；載入中的佔位與圖表本身一樣高，資料到了版面不會跳動。 */
@@ -120,6 +127,8 @@ function ChartNotes({ history, bars, firstBar, includeUnclosed }: ChartNotesProp
 
 type CandleChartSectionProps = {
   history: CandleHistory;
+  /** 這組 K 線的分析疊加：最新完成的分析、開啟的圖層與它們的結果。 */
+  overlay: AnalysisOverlay;
   symbol: MarketSymbol;
   timeframe: Timeframe;
   includeUnclosed: boolean;
@@ -131,24 +140,43 @@ type LoadedChartProps = CandleChartSectionProps & {
   lastBar: CandleBar;
 };
 
-/** 有 K 線時的畫面：數值列、圖表與下方的說明。游標所在的那一根是這裡的狀態。 */
+/**
+ * 圖表裡的分析疊加層。element 固定下來，圖形或點選的處理換了才重新建立：
+ * 游標移動只更新數值列，不需要讓圖表跟著重新渲染。
+ */
+function useOverlayLayer(drawing: OverlayDrawing, onPick: (click: OverlayClick) => void) {
+  return useMemo(
+    () => <AnalysisOverlayLayer drawing={drawing} onPick={onPick} />,
+    [drawing, onPick],
+  );
+}
+
+/**
+ * 有 K 線時的畫面：分析圖層的開關與來源、數值列、圖表、下方的說明，以及點選之後的標記明細。
+ * 游標所在的那一根與點選的位置是這裡的狀態。
+ */
 function LoadedChart({
   bars,
   firstBar,
   lastBar,
   history,
+  overlay,
   symbol,
   timeframe,
   includeUnclosed,
 }: LoadedChartProps) {
   const [hoveredBar, setHoveredBar] = useState<CandleBar | null>(null);
+  const { drawing, selection, pick } = useOverlayScene(overlay, bars);
+  const overlayLayer = useOverlayLayer(drawing, pick);
+  const pricePrecision = resolvePricePrecision(symbol.tick_size);
 
   return (
     <div className="flex flex-col gap-3 px-card pb-card">
+      <OverlayControls bars={bars} overlay={overlay} symbol={symbol.symbol} timeframe={timeframe} />
       <CandleLegend
         bar={hoveredBar ?? lastBar}
         isHovered={hoveredBar !== null}
-        pricePrecision={resolvePricePrecision(symbol.tick_size)}
+        pricePrecision={pricePrecision}
         volumeUnit={symbol.base_asset}
       />
       <div className={CHART_HEIGHT_CLASSES}>
@@ -158,7 +186,9 @@ function LoadedChart({
           onHoverBar={setHoveredBar}
           onReachStart={history.loadEarlier}
           tickSize={symbol.tick_size}
-        />
+        >
+          {overlayLayer}
+        </CandlestickChart>
       </div>
       <ChartNotes
         bars={bars}
@@ -166,13 +196,19 @@ function LoadedChart({
         history={history}
         includeUnclosed={includeUnclosed}
       />
+      <OverlayDetailPanel
+        pricePrecision={pricePrecision}
+        selection={selection}
+        view={overlay.view}
+      />
     </div>
   );
 }
 
 /**
- * 圖表區塊：依照 K 線的載入狀態顯示佔位、錯誤、沒有資料，或是數值列加上圖表。
- * 換了標的、時間框架或未收盤的開關時，外層會用 key 重新建立這個元件，游標狀態不會留到下一張圖。
+ * 圖表區塊：依照 K 線的載入狀態顯示佔位、錯誤、沒有資料，或是數值列加上圖表與分析疊加。
+ * 換了標的、時間框架或未收盤的開關時，外層會用 key 重新建立這個元件，
+ * 游標與點選的狀態不會留到下一張圖。
  */
 export function CandleChartSection(props: CandleChartSectionProps) {
   const { history, symbol, timeframe } = props;

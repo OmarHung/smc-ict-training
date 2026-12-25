@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
 
+import { prependById } from "@/lib/collections";
 import { requestSync } from "@/services/marketApi";
 import type { SyncJob, SyncRequest } from "@/types/market";
 
@@ -10,9 +11,7 @@ export function mergeCreatedJobs(
   current: readonly SyncJob[] | undefined,
   created: readonly SyncJob[],
 ): SyncJob[] {
-  const createdIds = new Set(created.map((job) => job.id));
-  const remaining = (current ?? []).filter((job) => !createdIds.has(job.id));
-  return [...created, ...remaining];
+  return prependById(current, created);
 }
 
 /**

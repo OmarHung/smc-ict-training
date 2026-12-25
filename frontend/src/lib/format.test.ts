@@ -9,6 +9,7 @@ import {
   formatUtcDateTime,
   formatUtcMinute,
   formatUtcTime,
+  shortRunId,
 } from "./format";
 
 describe("formatLatencyMs", () => {
@@ -117,5 +118,11 @@ describe("formatUtcMinute", () => {
 
   test("shows a dash for an invalid value", () => {
     expect(formatUtcMinute("not a date")).toBe(EMPTY_VALUE);
+  });
+});
+
+describe("shortRunId", () => {
+  test("keeps the first block of the uuid, enough to tell runs apart on screen", () => {
+    expect(shortRunId("34b1cd0f-3909-4223-bbe2-a7cbe244be8c")).toBe("34b1cd0f");
   });
 });

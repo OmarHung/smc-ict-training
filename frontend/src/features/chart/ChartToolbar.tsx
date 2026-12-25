@@ -1,5 +1,5 @@
 import { ChoiceField } from "@/components/ChoiceField";
-import { describeSymbol, listExchanges, symbolKey } from "@/lib/marketSymbols";
+import { SymbolSelect } from "@/components/SymbolSelect";
 import { TIMEFRAMES, type MarketSymbol, type Timeframe } from "@/types/market";
 
 const TIMEFRAME_OPTIONS = TIMEFRAMES.map((value) => ({ value, label: value }));
@@ -28,24 +28,9 @@ export function ChartToolbar({
   onTimeframeChange,
   onIncludeUnclosedChange,
 }: ChartToolbarProps) {
-  const showExchange = listExchanges(symbols).length > 1;
-
   return (
     <div className="flex flex-wrap items-start gap-x-8 gap-y-4 px-card pb-4">
-      <label className="flex flex-col">
-        <span className="mb-2 text-small text-muted">標的</span>
-        <select
-          className="figure h-control cursor-pointer rounded-chip border border-control bg-ground px-3 text-ink hover:border-muted"
-          onChange={(event) => onSymbolChange(event.target.value)}
-          value={selectedSymbolKey}
-        >
-          {symbols.map((symbol) => (
-            <option key={symbolKey(symbol)} value={symbolKey(symbol)}>
-              {describeSymbol(symbol, showExchange)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <SymbolSelect onChange={onSymbolChange} selectedKey={selectedSymbolKey} symbols={symbols} />
       <ChoiceField
         legend="時間框架"
         name="chart-timeframe"

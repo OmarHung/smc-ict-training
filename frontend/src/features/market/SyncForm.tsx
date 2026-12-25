@@ -5,12 +5,15 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { ChoiceField } from "@/components/ChoiceField";
-import { AlertIcon } from "@/components/icons";
+import { DateTimeField } from "@/components/DateTimeField";
+import { SubmitError } from "@/components/SubmitError";
+import { SymbolField } from "@/components/SymbolField";
 import { useRequestSync } from "@/hooks/useRequestSync";
-import { describeErrorDetails } from "@/lib/errorDetails";
+import { toggleItem } from "@/lib/collections";
 import { formatCount } from "@/lib/format";
+import { hasErrors } from "@/lib/formInput";
 import type { ResourceView } from "@/lib/resourceView";
-import { NO_HTTP_STATUS, toApiError, type ApiError } from "@/services/apiError";
+import { toApiError } from "@/services/apiError";
 import {
   REQUESTABLE_SYNC_MODES,
   SYNC_DATA_TYPES,
@@ -22,15 +25,12 @@ import {
 import { labelFor, SYNC_DATA_TYPE_LABELS, SYNC_MODE_LABELS } from "./labels";
 import {
   buildSyncRequest,
-  hasErrors,
   INITIAL_SYNC_FORM_VALUES,
   needsTimeframes,
-  toggleItem,
   validateSyncForm,
   type SyncFormErrors,
   type SyncFormValues,
 } from "./syncFormValues";
-import { DateTimeField, SymbolField } from "./SyncFormFields";
 
 const NO_SYMBOLS: readonly MarketSymbol[] = [];
 
@@ -50,35 +50,6 @@ const MODE_HINTS: Record<RequestableSyncMode, string> = {
   incremental: "從已有資料的結尾同步到現在，不需要指定時間。",
   backfill: "下載指定區間的歷史資料，需要起訖時間。",
 };
-
-/**
- * 後端（或 proxy）回報錯誤時，把 envelope 裡的錯誤內容顯示出來。
- * 標題不說「沒有建立」：派送失敗（503 DISPATCH_FAILED）時工作已經建立、只是被標成失敗，
- * 實際情況以後端的訊息與同步工作清單為準。
- */
-function SubmitError({ error }: { error: ApiError }) {
-  const reference =
-    error.status === NO_HTTP_STATUS ? error.code : `${error.code} · HTTP ${error.status}`;
-  const details = describeErrorDetails(error.details);
-
-  return (
-    <div className="flex items-start gap-2" role="alert">
-      <AlertIcon className="mt-0.5 flex-none text-negative" />
-      <div className="flex min-w-0 flex-col gap-1">
-        <p className="font-medium text-ink">同步請求失敗</p>
-        <p className="break-words text-secondary">{error.message}</p>
-        {details.length > 0 && (
-          <ul className="text-small break-words text-secondary">
-            {details.map((detail) => (
-              <li key={detail}>{detail}</li>
-            ))}
-          </ul>
-        )}
-        <p className="figure text-small text-muted">{reference}</p>
-      </div>
-    </div>
-  );
-}
 
 type SyncOptionFieldsProps = {
   values: SyncFormValues;
@@ -196,7 +167,7 @@ export function SyncForm({ symbolsView, onRetrySymbols, className }: SyncFormPro
             {mutation.isPending ? "送出中…" : "建立同步工作"}
           </Button>
         </div>
-        {mutation.isError && <SubmitError error={toApiError(mutation.error)} />}
+        {mutation.isError && <SubmitError error={toApiError(mutation.error)} title="同步請求失敗" />}
         {mutation.isSuccess && (
           <p className="text-positive-ink" role="status">
             已建立 <span className="figure">{formatCount(mutation.data.length)}</span>{" "}

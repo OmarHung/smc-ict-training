@@ -16,3 +16,11 @@ export function listExchanges(symbols: readonly SymbolIdentity[]): string[] {
 export function describeSymbol(symbol: SymbolIdentity, showExchange: boolean): string {
   return showExchange ? `${symbol.symbol} · ${symbol.exchange}` : symbol.symbol;
 }
+
+/** 使用者選的標的；沒有選（或選的已經不在清單裡）就用清單的第一個。清單是空的回傳 null。 */
+export function resolveSymbol(
+  symbols: readonly MarketSymbol[],
+  selectedKey: string | null,
+): MarketSymbol | null {
+  return symbols.find((symbol) => symbolKey(symbol) === selectedKey) ?? symbols[0] ?? null;
+}

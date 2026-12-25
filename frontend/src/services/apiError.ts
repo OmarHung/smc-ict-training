@@ -11,6 +11,10 @@ export const CLIENT_ERROR_CODES = {
 /** 沒有收到 HTTP 回應時使用的狀態值。 */
 export const NO_HTTP_STATUS = 0;
 
+/** 後端表示「要找的東西不存在」時使用的代碼與 HTTP 狀態。 */
+const NOT_FOUND_CODE = "NOT_FOUND";
+const NOT_FOUND_STATUS = 404;
+
 interface ApiErrorInit {
   code: string;
   message: string;
@@ -45,4 +49,12 @@ export function toApiError(error: unknown): ApiError {
     status: NO_HTTP_STATUS,
     cause: error,
   });
+}
+
+/**
+ * 後端明確表示要找的東西不存在（例如這個標的 × 時間框架還沒有完成的分析）。
+ * 這不是故障：畫面應該顯示「還沒有」的空狀態，而不是錯誤狀態。
+ */
+export function isNotFoundError(error: ApiError): boolean {
+  return error.code === NOT_FOUND_CODE && error.status === NOT_FOUND_STATUS;
 }

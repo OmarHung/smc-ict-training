@@ -38,6 +38,11 @@
   --color-warning: #d9a441;
   --color-warning-bg: #2a2416;
 
+  /* K 線圖上三類時段的方框：只用在圖表，色相避開多 / 空的綠與紅，以及未收盤的琥珀色。 */
+  --color-session: #6f8fd8;
+  --color-killzone: #a884d9;
+  --color-macro: #4fb0c6;
+
   /* ---- 字級（字級 / 行高） ---- */
   --text-*: initial;
 
@@ -92,6 +97,8 @@
  * K 線圖畫在 canvas 上，用不到 utility class。繪圖元件從圖表容器讀取這些變數
  * （見 src/features/chart/chartTheme.ts），顏色仍然只來自上面的 token。
  * 尚未收盤的 K 線用琥珀色：它不是漲也不是跌，而是「數值還會變動」。
+ * neutral 給沒有多空方向的分析標記（Swing、流動性價位、Dealing Range）。
+ * session / killzone / macro 是交易時段、Kill Zone、Macro 時間窗的方框，依類別分色。
  */
 @utility chart-canvas {
   --chart-background: var(--color-surface);
@@ -103,6 +110,10 @@
   --chart-up: var(--color-positive);
   --chart-down: var(--color-negative);
   --chart-unclosed: var(--color-warning);
+  --chart-neutral: var(--color-secondary);
+  --chart-session: var(--color-session);
+  --chart-killzone: var(--color-killzone);
+  --chart-macro: var(--color-macro);
 }
 
 @layer base {

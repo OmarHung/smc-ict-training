@@ -1,10 +1,24 @@
 // @vitest-environment happy-dom
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { buildResultPath, type ResultEndpoint } from "@/services/analysisApi";
 import { buildCandlesPath } from "@/services/marketApi";
+import {
+  FAIR_VALUE_GAPS,
+  LATEST_DEALING_RANGE,
+  LIQUIDITY,
+  NO_ANALYSIS_RESPONSE,
+  ORDER_BLOCKS,
+  resultResponse,
+  SESSIONS,
+  STRUCTURE,
+  SUCCEEDED_RUN,
+  TRUNCATED_META,
+} from "@/test/analysisFixtures";
 import { fakeCharts, latestFakeChart, resetFakeCharts } from "@/test/fakeChartInstance";
+import { latestDrawing, resetFakeOverlays } from "@/test/fakeOverlayAttachment";
 import {
   CANDLES_START_MS,
   CLOSED_CANDLES,
@@ -21,13 +35,17 @@ import {
   successResponse,
   type StubResponse,
 } from "@/test/stubBackend";
-import type { CandleQuery } from "@/types/market";
+import type { ResultQuery } from "@/types/analysis";
+import type { CandleQuery, Timeframe } from "@/types/market";
 
 import { MarketChart } from "./MarketChart";
+import { EMPTY_OVERLAY_DRAWING } from "./overlay/overlayDrawing";
+import { OVERLAY_RESULT_LIMIT } from "./overlay/overlayWindow";
 import { CANDLE_PAGE_SIZE } from "./useCandleHistory";
 
 vi.mock("next/link", () => import("@/test/LinkStub"));
 vi.mock("./chartInstance", () => import("@/test/fakeChartInstance"));
+vi.mock("./overlay/overlayAttachment", () => import("@/test/fakeOverlayAttachment"));
 
 const BTC_HOURLY: CandleQuery = {
   exchange: "okx",
@@ -40,12 +58,53 @@ const BTC_HOURLY: CandleQuery = {
 const BTC_HOURLY_PATH = buildCandlesPath(BTC_HOURLY);
 const LOADED_SUMMARY = "已載入 3 根 K 線：2026-12-25 12:00 UTC → 2026-12-25 14:00 UTC。";
 
+const MARKET_PREFIX = "/api/v1/market/";
+
+/** 「這個標的 × 時間框架最新完成的分析是哪一次」的查詢。 */
+function latestRunPath(symbol = "BTC-USDT-SWAP", timeframe: Timeframe = "1H"): string {
+  return buildResultPath("premium-discount", { exchange: "okx", symbol, timeframe, limit: 1 });
+}
+
+/** 三根已收盤 K 線（12:00–15:00）的範圍內、指定那一次分析的結果查詢。 */
+const LOADED_WINDOW: ResultQuery = {
+  exchange: "okx",
+  symbol: "BTC-USDT-SWAP",
+  timeframe: "1H",
+  runId: SUCCEEDED_RUN.id,
+  start: "2026-12-25T12:00:00.000Z",
+  end: "2026-12-25T15:00:01.000Z",
+  limit: OVERLAY_RESULT_LIMIT,
+};
+
+function resultPath(endpoint: ResultEndpoint): string {
+  return buildResultPath(endpoint, LOADED_WINDOW);
+}
+
+/** 後端在線上、但這個標的還沒有完成的分析。 */
 function online(extra: Record<string, StubResponse> = {}): Record<string, StubResponse> {
   return {
     [MARKET_PATHS.symbols]: successResponse(MARKET_SYMBOLS),
     [BTC_HOURLY_PATH]: successResponse(CLOSED_CANDLES),
+    [latestRunPath()]: NO_ANALYSIS_RESPONSE,
     ...extra,
   };
+}
+
+/** 後端在線上，而且 BTC-USDT-SWAP 1H 有一次完成的分析。 */
+function analysed(extra: Record<string, StubResponse> = {}): Record<string, StubResponse> {
+  return online({
+    [latestRunPath()]: resultResponse([LATEST_DEALING_RANGE], TRUNCATED_META),
+    [resultPath("structure")]: resultResponse(STRUCTURE),
+    [resultPath("fvg")]: resultResponse(FAIR_VALUE_GAPS),
+    [resultPath("order-blocks")]: resultResponse(ORDER_BLOCKS),
+    [resultPath("liquidity")]: resultResponse(LIQUIDITY),
+    [resultPath("sessions")]: resultResponse(SESSIONS),
+    ...extra,
+  });
+}
+
+function marketRequests(fetchMock: ReturnType<typeof stubBackend>): string[] {
+  return fetchMock.mock.calls.map(([path]) => path).filter((path) => path.startsWith(MARKET_PREFIX));
 }
 
 function drawnCandleCount(): number {
@@ -54,6 +113,7 @@ function drawnCandleCount(): number {
 
 beforeEach(() => {
   resetFakeCharts();
+  resetFakeOverlays();
 });
 
 afterEach(() => {
@@ -78,10 +138,7 @@ describe("MarketChart", () => {
 
     expect(await screen.findByText(LOADED_SUMMARY)).toBeTruthy();
     expect(drawnCandleCount()).toBe(3);
-    expect(fetchMock.mock.calls.map(([path]) => path)).toEqual([
-      MARKET_PATHS.symbols,
-      BTC_HOURLY_PATH,
-    ]);
+    expect(marketRequests(fetchMock)).toEqual([MARKET_PATHS.symbols, BTC_HOURLY_PATH]);
     expect(BTC_HOURLY_PATH).not.toContain("include_unclosed");
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "顯示尚未收盤的 K 線" }).checked).toBe(
       false,
@@ -121,7 +178,12 @@ describe("MarketChart", () => {
   test("loads another timeframe when one is picked", async () => {
     const user = userEvent.setup();
     const dailyPath = buildCandlesPath({ ...BTC_HOURLY, timeframe: "1D" });
-    const fetchMock = stubBackend(online({ [dailyPath]: successResponse(CLOSED_CANDLES.slice(0, 2)) }));
+    const fetchMock = stubBackend(
+      online({
+        [dailyPath]: successResponse(CLOSED_CANDLES.slice(0, 2)),
+        [latestRunPath("BTC-USDT-SWAP", "1D")]: NO_ANALYSIS_RESPONSE,
+      }),
+    );
     renderWithProviders(<MarketChart />);
     await screen.findByText(LOADED_SUMMARY);
 
@@ -134,7 +196,12 @@ describe("MarketChart", () => {
   test("loads another symbol when one is picked", async () => {
     const user = userEvent.setup();
     const ethPath = buildCandlesPath({ ...BTC_HOURLY, symbol: "ETH-USDT-SWAP" });
-    const fetchMock = stubBackend(online({ [ethPath]: successResponse(CLOSED_CANDLES.slice(0, 1)) }));
+    const fetchMock = stubBackend(
+      online({
+        [ethPath]: successResponse(CLOSED_CANDLES.slice(0, 1)),
+        [latestRunPath("ETH-USDT-SWAP")]: NO_ANALYSIS_RESPONSE,
+      }),
+    );
     renderWithProviders(<MarketChart />);
     await screen.findByText(LOADED_SUMMARY);
 
@@ -230,5 +297,176 @@ describe("MarketChart", () => {
 
     expect(await screen.findByText(/後端沒有任何標的，還不能畫圖/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "資料收集" }).getAttribute("href")).toBe("/market");
+  });
+});
+
+describe("MarketChart analysis overlay", () => {
+  async function renderAnalysedChart(routes = analysed()) {
+    const fetchMock = stubBackend(routes);
+    renderWithProviders(<MarketChart />);
+    await screen.findByText(LOADED_SUMMARY);
+    await waitFor(() => expect(latestDrawing().rects.length).toBeGreaterThan(0));
+    return fetchMock;
+  }
+
+  test("overlays the latest completed analysis, read for the loaded candles and from that one run", async () => {
+    const fetchMock = await renderAnalysedChart();
+
+    const analysisRequests = fetchMock.mock.calls
+      .map(([path]) => path)
+      .filter((path) => !path.startsWith(MARKET_PREFIX));
+    expect(analysisRequests.sort()).toEqual(
+      [latestRunPath(), resultPath("structure"), resultPath("fvg"), resultPath("order-blocks")].sort(),
+    );
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB"]);
+    await waitFor(() =>
+      expect(latestDrawing().markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]),
+    );
+    const overlay = within(screen.getByRole("region", { name: "分析疊加" }));
+    expect(overlay.getByText("Rule Version").nextElementSibling?.textContent).toBe("1.0.0");
+    expect(overlay.getByText("Run").nextElementSibling?.textContent).toBe("34b1cd0f");
+  });
+
+  test("only reads analysis results, never writes", async () => {
+    const fetchMock = await renderAnalysedChart();
+
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
+  test("draws no analysis shape and points to the analysis page while no analysis has completed", async () => {
+    const fetchMock = stubBackend(online());
+
+    renderWithProviders(<MarketChart />);
+
+    expect(await screen.findByText("BTC-USDT-SWAP 1H 還沒有完成的分析")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "SMC / ICT 分析" }).getAttribute("href")).toBe("/analysis");
+    expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
+    expect(drawnCandleCount()).toBe(3);
+    expect(countRequests(fetchMock, resultPath("fvg"))).toBe(0);
+  });
+
+  test("reads and draws a layer once it is switched on, and removes it when switched off", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await renderAnalysedChart();
+    expect(countRequests(fetchMock, resultPath("liquidity"))).toBe(0);
+
+    await user.click(screen.getByRole("checkbox", { name: "流動性" }));
+    await waitFor(() =>
+      expect(latestDrawing().segments.map((segment) => segment.label)).toEqual(
+        expect.arrayContaining(["PDL", "HH"]),
+      ),
+    );
+    await user.click(screen.getByRole("checkbox", { name: "FVG" }));
+
+    expect(countRequests(fetchMock, resultPath("liquidity"))).toBe(1);
+    await waitFor(() =>
+      expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["BRK", "OB"]),
+    );
+  });
+
+  test("draws the latest dealing range and says when it was confirmed once premium and discount is on", async () => {
+    const user = userEvent.setup();
+    await renderAnalysedChart();
+
+    await user.click(screen.getByRole("checkbox", { name: "Premium / Discount" }));
+
+    await waitFor(() =>
+      expect(latestDrawing().segments.map((segment) => segment.label)).toEqual(
+        expect.arrayContaining(["DR High", "DR Low", "EQ"]),
+      ),
+    );
+    expect(latestDrawing().rects.map((rect) => rect.label)).toContain("OTE");
+    expect(
+      screen.getByText("Premium / Discount 只畫最新的一筆 Dealing Range，確認於 2026-12-25 15:00 UTC。"),
+    ).toBeTruthy();
+  });
+
+  test("shows the details of the markers under a click", async () => {
+    await renderAnalysedChart();
+    await waitFor(() => expect(latestDrawing().markers).toHaveLength(2));
+    const clickedTime = Date.UTC(2026, 11, 25, 13) / 1000;
+
+    act(() => latestFakeChart().click(clickedTime, 49010));
+
+    const details = within(await screen.findByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Bearish MSS",
+      "Bearish FVG",
+      "Bearish Breaker",
+      "Bullish Order Block",
+    ]);
+  });
+
+  test("reads the sessions only once a session layer is switched on, then boxes the ones that are over", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await renderAnalysedChart();
+    expect(countRequests(fetchMock, resultPath("sessions"))).toBe(0);
+
+    await user.click(screen.getByRole("checkbox", { name: "交易時段 Session" }));
+    await user.click(screen.getByRole("checkbox", { name: "Kill Zone / Macro" }));
+
+    await waitFor(() =>
+      expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(
+        expect.arrayContaining(["new_york", "silver_bullet_am", "new_york_killzone"]),
+      ),
+    );
+    expect(latestDrawing().rects.map((rect) => rect.label)).not.toContain("london");
+    expect(countRequests(fetchMock, resultPath("sessions"))).toBe(1);
+    expect(screen.getByText(/^交易時段是淡色的方框/).textContent).toContain("只畫已經結束的時段");
+  });
+
+  test("hides the zones that were already tested while the filter is on, and shows them again after", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await renderAnalysedChart();
+    const requestsBefore = fetchMock.mock.calls.length;
+
+    await user.click(screen.getByRole("checkbox", { name: "隱藏已回測的區域" }));
+    const filtered = latestDrawing().rects.map((rect) => rect.label);
+    await user.click(screen.getByRole("checkbox", { name: "隱藏已回測的區域" }));
+
+    expect(filtered).toEqual(["IFVG", "FVG", "BRK"]);
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB"]);
+    expect(fetchMock.mock.calls).toHaveLength(requestsBefore);
+  });
+
+  test("says when the backend returned only the newest results of a layer", async () => {
+    await renderAnalysedChart(
+      analysed({ [resultPath("fvg")]: resultResponse(FAIR_VALUE_GAPS, TRUNCATED_META) }),
+    );
+
+    expect(
+      await screen.findByText(
+        "FVG 的結果超過筆數上限，每一類只顯示最新的 5,000 筆；較早的 K 線上可能缺少標記。",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("looks for the latest completed analysis again when refresh is pressed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await renderAnalysedChart();
+
+    await user.click(screen.getByRole("button", { name: "重新整理" }));
+
+    await waitFor(() => expect(countRequests(fetchMock, latestRunPath())).toBe(2));
+    await waitFor(() => expect(countRequests(fetchMock, BTC_HOURLY_PATH)).toBe(2));
+  });
+
+  test("forgets the clicked marker when another timeframe is picked", async () => {
+    const user = userEvent.setup();
+    const dailyPath = buildCandlesPath({ ...BTC_HOURLY, timeframe: "1D" });
+    await renderAnalysedChart(
+      analysed({
+        [dailyPath]: successResponse(CLOSED_CANDLES.slice(0, 2)),
+        [latestRunPath("BTC-USDT-SWAP", "1D")]: NO_ANALYSIS_RESPONSE,
+      }),
+    );
+    act(() => latestFakeChart().click(Date.UTC(2026, 11, 25, 13) / 1000, 49010));
+    await screen.findByRole("list", { name: "這個位置的標記" });
+
+    await user.click(screen.getByRole("radio", { name: "1D" }));
+
+    expect(await screen.findByText("BTC-USDT-SWAP 1D 還沒有完成的分析")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "這個位置的標記" })).toBeNull();
+    expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
   });
 });

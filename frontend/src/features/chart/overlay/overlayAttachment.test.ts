@@ -1,0 +1,164 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, test, vi } from "vitest";
+
+import { FAKE_CHART_COLORS } from "@/test/fakeChartInstance";
+
+import type { ChartHandles } from "../chartHandles";
+import { attachOverlay } from "./overlayAttachment";
+import type { OverlayDrawing } from "./overlayDrawing";
+
+const library = vi.hoisted(() => {
+  const markers = { setMarkers: vi.fn(), detach: vi.fn() };
+  const primitive = { setGeometry: vi.fn() };
+  return {
+    markers,
+    primitive,
+    createSeriesMarkers: vi.fn(() => markers),
+    createOverlayPrimitive: vi.fn(() => primitive),
+  };
+});
+
+vi.mock("lightweight-charts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("lightweight-charts")>()),
+  createSeriesMarkers: library.createSeriesMarkers,
+}));
+
+vi.mock("./overlayPrimitive", () => ({ createOverlayPrimitive: library.createOverlayPrimitive }));
+
+const DRAWING: OverlayDrawing = {
+  markers: [
+    { time: 100, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1 },
+    { time: 200, position: "belowBar", shape: "arrowUp", tone: "bullish", text: "BOS", size: 1 },
+    { time: 200, position: "aboveBar", shape: "circle", tone: "neutral", text: "HH", size: 0.5 },
+  ],
+  rects: [
+    {
+      fromIndex: 0,
+      toIndex: 2,
+      top: 49020,
+      bottom: 49000,
+      tone: "bearish",
+      fillAlpha: 0.24,
+      outline: null,
+      label: "FVG",
+      labelPosition: "top",
+    },
+  ],
+  segments: [
+    { fromIndex: 1, toIndex: 2, price: 49040, tone: "neutral", style: "dotted", label: "HH" },
+  ],
+};
+
+function createHandles(isChartOnPage = true) {
+  const element = document.createElement("div");
+  if (isChartOnPage) {
+    document.body.append(element);
+  }
+  const candleSeries = { attachPrimitive: vi.fn(), detachPrimitive: vi.fn() };
+  const handles = {
+    chart: {
+      chartElement: () => element,
+      options: () => ({ layout: { fontFamily: "monospace", fontSize: 12 } }),
+    },
+    candleSeries,
+    colors: FAKE_CHART_COLORS,
+  } as unknown as ChartHandles;
+  return { handles, candleSeries };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  document.body.replaceChildren();
+});
+
+describe("attachOverlay", () => {
+  test("adds its markers and its shapes to the candle series, starting empty", () => {
+    const { handles, candleSeries } = createHandles();
+
+    attachOverlay(handles);
+
+    expect(library.createSeriesMarkers).toHaveBeenCalledExactlyOnceWith(candleSeries, []);
+    expect(candleSeries.attachPrimitive).toHaveBeenCalledExactlyOnceWith(library.primitive);
+  });
+
+  test("paints with the colours and the font of the chart", () => {
+    const { handles } = createHandles();
+
+    attachOverlay(handles);
+
+    expect(library.createOverlayPrimitive).toHaveBeenCalledExactlyOnceWith({
+      colors: {
+        bullish: FAKE_CHART_COLORS.up,
+        bearish: FAKE_CHART_COLORS.down,
+        neutral: FAKE_CHART_COLORS.neutral,
+        session: FAKE_CHART_COLORS.session,
+        killzone: FAKE_CHART_COLORS.killzone,
+        macro: FAKE_CHART_COLORS.macro,
+      },
+      fontFamily: "monospace",
+      fontSize: 12,
+    });
+  });
+
+  test("turns the markers of a drawing into chart markers in the colour of their tone", () => {
+    const { handles } = createHandles();
+
+    attachOverlay(handles).setDrawing(DRAWING);
+
+    expect(library.markers.setMarkers).toHaveBeenCalledExactlyOnceWith([
+      {
+        time: 100,
+        position: "aboveBar",
+        shape: "square",
+        color: FAKE_CHART_COLORS.down,
+        text: "iMSS",
+        size: 1,
+      },
+      {
+        time: 200,
+        position: "belowBar",
+        shape: "arrowUp",
+        color: FAKE_CHART_COLORS.up,
+        text: "BOS",
+        size: 1,
+      },
+      {
+        time: 200,
+        position: "aboveBar",
+        shape: "circle",
+        color: FAKE_CHART_COLORS.neutral,
+        text: "HH",
+        size: 0.5,
+      },
+    ]);
+  });
+
+  test("hands the zones and the levels of a drawing to the canvas layer", () => {
+    const { handles } = createHandles();
+
+    attachOverlay(handles).setDrawing(DRAWING);
+
+    expect(library.primitive.setGeometry).toHaveBeenCalledExactlyOnceWith({
+      rects: DRAWING.rects,
+      segments: DRAWING.segments,
+    });
+  });
+
+  test("removes its markers and its shapes from the chart when detached", () => {
+    const { handles, candleSeries } = createHandles();
+
+    attachOverlay(handles).detach();
+
+    expect(library.markers.detach).toHaveBeenCalledOnce();
+    expect(candleSeries.detachPrimitive).toHaveBeenCalledExactlyOnceWith(library.primitive);
+  });
+
+  test("leaves a chart alone that has already been removed from the page", () => {
+    const { handles, candleSeries } = createHandles(false);
+
+    attachOverlay(handles).detach();
+
+    expect(library.markers.detach).not.toHaveBeenCalled();
+    expect(candleSeries.detachPrimitive).not.toHaveBeenCalled();
+  });
+});

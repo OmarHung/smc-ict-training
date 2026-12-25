@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 
 import { StatusBadge } from "@/components/StatusBadge";
-import { formatDecimal, formatFixed, formatUtcMinute } from "@/lib/format";
+import { formatDecimal, formatUtcMinute } from "@/lib/format";
 
 import type { CandleBar } from "./candleBars";
+import { formatPrice } from "./chartFormat";
 
 const MS_PER_SECOND = 1000;
 
@@ -19,11 +20,6 @@ function LegendItem({ label, children }: LegendItemProps) {
       <dd className="figure whitespace-nowrap text-ink">{children}</dd>
     </div>
   );
-}
-
-/** 知道 tick size 時依它的小數位數顯示，否則照實顯示後端回傳的數值。 */
-function formatPrice(value: number, precision: number | null): string {
-  return precision === null ? formatDecimal(value) : formatFixed(value, precision);
 }
 
 type CandleLegendProps = {

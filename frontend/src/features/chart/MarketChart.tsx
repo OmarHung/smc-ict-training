@@ -10,13 +10,15 @@ import { RefreshButton } from "@/components/RefreshButton";
 import { Skeleton } from "@/components/Skeleton";
 import { StaleNotice } from "@/components/StaleNotice";
 import { useMarketSymbols } from "@/hooks/useMarketData";
-import { symbolKey } from "@/lib/marketSymbols";
+import { resolveSymbol, symbolKey } from "@/lib/marketSymbols";
 import { toResourceView } from "@/lib/resourceView";
 import type { MarketSymbol, Timeframe } from "@/types/market";
 
+import type { CandleBar } from "./candleBars";
 import { CandleChartSection } from "./CandleChartSection";
-import { describeChart, DEFAULT_CHART_TIMEFRAME, resolveSymbol } from "./chartSummary";
+import { describeChart, DEFAULT_CHART_TIMEFRAME } from "./chartSummary";
 import { ChartToolbar } from "./ChartToolbar";
+import { useAnalysisOverlay, type AnalysisOverlay } from "./overlay/useAnalysisOverlay";
 import { useCandleHistory, type CandleHistory, type CandleSelection } from "./useCandleHistory";
 
 /** 使用者在工具列上的選擇。 */
@@ -26,6 +28,9 @@ interface ChartChoice {
   timeframe: Timeframe;
   includeUnclosed: boolean;
 }
+
+/** K 線還沒載入時交給分析疊加的內容：沒有 K 線就不會查詢任何分析結果。 */
+const NO_BARS: readonly CandleBar[] = [];
 
 const INITIAL_CHOICE: ChartChoice = {
   symbolKey: null,
@@ -62,6 +67,7 @@ type ChartBodyProps = {
   symbol: MarketSymbol;
   choice: ChartChoice;
   history: CandleHistory;
+  overlay: AnalysisOverlay;
   onChange: (patch: Partial<ChartChoice>) => void;
 };
 
@@ -69,7 +75,7 @@ type ChartBodyProps = {
  * 工具列加上圖表。換了標的、時間框架或未收盤的開關時，用 key 重新建立圖表區塊，
  * 上一張圖的游標狀態不會留到下一張。
  */
-function ChartBody({ symbols, symbol, choice, history, onChange }: ChartBodyProps) {
+function ChartBody({ symbols, symbol, choice, history, overlay, onChange }: ChartBodyProps) {
   return (
     <>
       <ChartToolbar
@@ -85,6 +91,7 @@ function ChartBody({ symbols, symbol, choice, history, onChange }: ChartBodyProp
         history={history}
         includeUnclosed={choice.includeUnclosed}
         key={`${symbolKey(symbol)}:${choice.timeframe}:${choice.includeUnclosed}`}
+        overlay={overlay}
         symbol={symbol}
         timeframe={choice.timeframe}
       />
@@ -115,8 +122,25 @@ function useSelection(symbol: MarketSymbol | null, choice: ChartChoice): CandleS
 }
 
 /**
- * K 線圖頁的資料來源與版面：標的清單、使用者的選擇，以及選定那一組 K 線的載入。
- * 圖表上的每一根 K 線都來自後端 API；取不到、還在載入或沒有資料時各有自己的畫面。
+ * 選定那一組 K 線，以及疊加在上面的分析結果。
+ * 分析只查詢已經載入的 K 線範圍；K 線還沒載入時不會查詢任何分析結果。
+ */
+function useChartData(selection: CandleSelection | null) {
+  const history = useCandleHistory(selection);
+  const bars = history.view.kind === "ready" ? history.view.data : NO_BARS;
+  const overlay = useAnalysisOverlay(selection, bars);
+  const reloadAll = () => {
+    history.reload();
+    overlay.reload();
+  };
+
+  return { history, overlay, reloadAll };
+}
+
+/**
+ * K 線圖頁的資料來源與版面：標的清單、使用者的選擇、選定那一組 K 線的載入，
+ * 以及疊加在上面的分析結果（這組 K 線最新完成的分析，範圍只限已經載入的 K 線）。
+ * 圖表上的每一根 K 線與每一個標記都來自後端 API；取不到、還在載入或沒有資料時各有自己的畫面。
  */
 export function MarketChart() {
   const symbolsQuery = useMarketSymbols();
@@ -125,7 +149,7 @@ export function MarketChart() {
 
   const symbols = symbolsView.kind === "ready" ? symbolsView.data : null;
   const symbol = symbols === null ? null : resolveSymbol(symbols, choice.symbolKey);
-  const history = useCandleHistory(useSelection(symbol, choice));
+  const { history, overlay, reloadAll } = useChartData(useSelection(symbol, choice));
   const update = (patch: Partial<ChartChoice>) => setChoice((current) => ({ ...current, ...patch }));
   const isLoading =
     symbolsView.kind === "loading" || (symbol !== null && history.view.kind === "loading");
@@ -133,7 +157,7 @@ export function MarketChart() {
   return (
     <div className="flex flex-col gap-gutter">
       <PageHeader
-        actions={<RefreshButton disabled={symbol === null} onClick={history.reload} />}
+        actions={<RefreshButton disabled={symbol === null} onClick={reloadAll} />}
         summary={symbol === null ? "選擇標的與時間框架來檢視 K 線。" : describeChart(history.view)}
         title="K 線圖 Chart"
       />
@@ -153,6 +177,7 @@ export function MarketChart() {
             choice={choice}
             history={history}
             onChange={update}
+            overlay={overlay}
             symbol={symbol}
             symbols={symbols}
           />

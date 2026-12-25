@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 
-import { describeSymbol, listExchanges, symbolKey } from "./marketSymbols";
+import { BTC_SYMBOL, MARKET_SYMBOLS, UNSYNCED_SYMBOL } from "@/test/marketFixtures";
+
+import { describeSymbol, listExchanges, resolveSymbol, symbolKey } from "./marketSymbols";
 
 const OKX_BTC = { exchange: "okx", symbol: "BTC-USDT-SWAP" };
 const OKX_ETH = { exchange: "okx", symbol: "ETH-USDT-SWAP" };
@@ -30,5 +32,23 @@ describe("describeSymbol", () => {
 
   test("adds the exchange when it is needed to tell symbols apart", () => {
     expect(describeSymbol(BINANCE_BTC, true)).toBe("BTC-USDT-SWAP · binance");
+  });
+});
+
+describe("resolveSymbol", () => {
+  test("uses the first symbol the backend lists until one is chosen", () => {
+    expect(resolveSymbol(MARKET_SYMBOLS, null)).toBe(BTC_SYMBOL);
+  });
+
+  test("uses the chosen symbol", () => {
+    expect(resolveSymbol(MARKET_SYMBOLS, "okx:ETH-USDT-SWAP")).toBe(UNSYNCED_SYMBOL);
+  });
+
+  test("falls back to the first symbol when the chosen one is no longer listed", () => {
+    expect(resolveSymbol(MARKET_SYMBOLS, "okx:GONE-USDT-SWAP")).toBe(BTC_SYMBOL);
+  });
+
+  test("has nothing to offer when the backend lists no symbols", () => {
+    expect(resolveSymbol([], null)).toBeNull();
   });
 });

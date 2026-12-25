@@ -79,3 +79,10 @@ export function formatUtcTime(value: string | number): string {
   const iso = toIsoString(value);
   return iso === null ? EMPTY_VALUE : `${iso.slice(ISO_TIME_START, ISO_TIME_END)} UTC`;
 }
+
+const SHORT_RUN_ID_LENGTH = 8;
+
+/** 分析編號（UUID）的前 8 碼，畫面上用來分辨是哪一次分析。 */
+export function shortRunId(runId: string): string {
+  return runId.slice(0, SHORT_RUN_ID_LENGTH);
+}

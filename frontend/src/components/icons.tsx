@@ -67,6 +67,17 @@ export function CandlesIcon({ className }: IconProps) {
   );
 }
 
+/** 規則分析：高低點交替的市場結構，最後一段突破前高。 */
+export function StructureIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M2 12l3-5 3 3 5-7" />
+      <path d="M10 3h3v3" />
+      <path d="M2 14h12" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

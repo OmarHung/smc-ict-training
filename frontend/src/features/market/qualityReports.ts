@@ -28,12 +28,3 @@ export function countByQualityStatus(
 
   return { pass: count("pass"), warn: count("warn"), fail: count("fail") };
 }
-
-/** 展開或收合一份報告；回傳新的集合，不改動原本的。 */
-export function toggleExpanded(expanded: ReadonlySet<number>, reportId: number): Set<number> {
-  const next = new Set(expanded);
-  if (!next.delete(reportId)) {
-    next.add(reportId);
-  }
-  return next;
-}

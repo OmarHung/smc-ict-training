@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import {
   decimalPlaces,
   formatCrosshairTime,
+  formatPrice,
   formatTickMark,
   resolvePricePrecision,
   toPriceFormat,
@@ -84,5 +85,17 @@ describe("toPriceFormat", () => {
 
   test("keeps the chart's own format when the specification was never synced", () => {
     expect(toPriceFormat(null)).toBeNull();
+  });
+});
+
+describe("formatPrice", () => {
+  test("shows the decimals of the tick size when it is known", () => {
+    expect(formatPrice(49025, 1)).toBe("49,025.0");
+    expect(formatPrice(49002.92, 1)).toBe("49,002.9");
+  });
+
+  test("shows the value as received when the tick size is unknown", () => {
+    expect(formatPrice(49025, null)).toBe("49,025");
+    expect(formatPrice(0.0123, null)).toBe("0.0123");
   });
 });

@@ -1,10 +1,20 @@
 // @vitest-environment happy-dom
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
+import {
+  FAIR_VALUE_GAPS,
+  LATEST_DEALING_RANGE,
+  LIQUIDITY,
+  ORDER_BLOCKS,
+  RESULT_META,
+  SESSIONS,
+  STRUCTURE,
+} from "@/test/analysisFixtures";
 import { BACKEND_UNREACHABLE } from "@/test/fixtures";
 import { latestFakeChart, fakeCharts, resetFakeCharts } from "@/test/fakeChartInstance";
+import { latestDrawing, resetFakeOverlays } from "@/test/fakeOverlayAttachment";
 import {
   BTC_SYMBOL,
   CLOSED_CANDLES,
@@ -14,10 +24,14 @@ import {
 
 import { toCandleBar, type CandleBar } from "./candleBars";
 import { CandleChartSection } from "./CandleChartSection";
+import { EMPTY_OVERLAY_DRAWING } from "./overlay/overlayDrawing";
+import { DEFAULT_OVERLAY_LAYERS, OVERLAY_LAYERS } from "./overlay/overlayLayers";
+import type { AnalysisOverlay, AnalysisOverlayView } from "./overlay/useAnalysisOverlay";
 import type { CandleHistory } from "./useCandleHistory";
 
 vi.mock("next/link", () => import("@/test/LinkStub"));
 vi.mock("./chartInstance", () => import("@/test/fakeChartInstance"));
+vi.mock("./overlay/overlayAttachment", () => import("@/test/fakeOverlayAttachment"));
 
 const BARS: CandleBar[] = CLOSED_CANDLES.map(toCandleBar);
 const UNCLOSED_BAR = toCandleBar(UNCLOSED_CANDLE);
@@ -34,15 +48,57 @@ function makeHistory(overrides: Partial<CandleHistory> = {}): CandleHistory {
   };
 }
 
-function renderSection(history: CandleHistory, includeUnclosed = false, symbol = BTC_SYMBOL) {
+/** 最新完成的分析，四類結果都已經取得。 */
+const ANALYSED: AnalysisOverlayView = {
+  kind: "ready",
+  meta: RESULT_META,
+  data: {
+    structure: STRUCTURE,
+    fairValueGaps: FAIR_VALUE_GAPS,
+    orderBlocks: ORDER_BLOCKS,
+    liquidity: LIQUIDITY,
+    dealingRange: LATEST_DEALING_RANGE,
+    sessions: SESSIONS,
+  },
+  sources: [],
+};
+
+const NO_ANALYSIS: AnalysisOverlayView = {
+  kind: "missing",
+  message: "BTC-USDT-SWAP 1H 尚未有完成的分析，請先以 POST /analysis/run 建立",
+};
+
+function makeOverlay(overrides: Partial<AnalysisOverlay> = {}): AnalysisOverlay {
+  return {
+    view: { kind: "idle" },
+    layers: DEFAULT_OVERLAY_LAYERS,
+    toggleLayer: vi.fn(),
+    filters: [],
+    toggleFilter: vi.fn(),
+    reload: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderSection(
+  history: CandleHistory,
+  includeUnclosed = false,
+  symbol = BTC_SYMBOL,
+  overlay = makeOverlay(),
+) {
   return render(
     <CandleChartSection
       history={history}
       includeUnclosed={includeUnclosed}
+      overlay={overlay}
       symbol={symbol}
       timeframe="1H"
     />,
   );
+}
+
+function renderWithOverlay(overrides: Partial<AnalysisOverlay>) {
+  return renderSection(makeHistory(), false, BTC_SYMBOL, makeOverlay(overrides));
 }
 
 function legendValue(label: string): string | null {
@@ -52,6 +108,7 @@ function legendValue(label: string): string | null {
 
 beforeEach(() => {
   resetFakeCharts();
+  resetFakeOverlays();
 });
 
 describe("CandleChartSection", () => {
@@ -181,5 +238,187 @@ describe("CandleChartSection", () => {
     renderSection(makeHistory(), true);
 
     expect(screen.getByText("目前沒有尚未收盤的 K 線。")).toBeTruthy();
+  });
+});
+
+describe("CandleChartSection analysis overlay", () => {
+  test("draws the layers that are switched on, on top of the loaded candles", () => {
+    renderWithOverlay({ view: ANALYSED });
+
+    const drawing = latestDrawing();
+    expect(drawing.markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]);
+    expect(drawing.rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB"]);
+    expect(drawing.segments.map((segment) => segment.label)).toEqual(["", ""]);
+  });
+
+  test("draws every kind of marker once all layers are switched on", () => {
+    renderWithOverlay({ view: ANALYSED, layers: OVERLAY_LAYERS });
+
+    const drawing = latestDrawing();
+    expect(drawing.markers.map((marker) => marker.text)).toEqual(["HL", "HH", "iMSS", "BOS"]);
+    expect(drawing.segments.map((segment) => segment.label)).toEqual(
+      expect.arrayContaining(["PDL", "HH", "DR High", "DR Low", "EQ"]),
+    );
+    expect(drawing.rects.map((rect) => rect.label)).toContain("OTE");
+  });
+
+  test("draws no analysis shape at all while no analysis has completed, and says so", () => {
+    renderWithOverlay({ view: NO_ANALYSIS });
+
+    expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
+    expect(screen.getByText("BTC-USDT-SWAP 1H 還沒有完成的分析")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "SMC / ICT 分析" }).getAttribute("href")).toBe("/analysis");
+    expect(screen.queryByRole("region", { name: "標記明細" })).toBeNull();
+    expect(fakeCharts()).toHaveLength(1);
+  });
+
+  test("draws no analysis shape while the analysis is still being looked up or failed to load", () => {
+    renderWithOverlay({ view: { kind: "error", error: BACKEND_UNREACHABLE } });
+
+    expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
+    expect(screen.getByText(/無法取得分析結果/)).toBeTruthy();
+  });
+
+  test("shows which run the overlay comes from above the chart", () => {
+    renderWithOverlay({ view: ANALYSED });
+
+    const overlay = within(screen.getByRole("region", { name: "分析疊加" }));
+    expect(overlay.getByText("Rule Version").nextElementSibling?.textContent).toBe("1.0.0");
+    expect(overlay.getByText("設定指紋 config_fingerprint").nextElementSibling?.textContent).toBe(
+      "bfbaba9f9b826d9e",
+    );
+    expect(overlay.getByText("分析到 analysed_until").nextElementSibling?.textContent).toBe(
+      "2026-12-25 16:00 UTC",
+    );
+  });
+
+  test("passes a layer switch on to the overlay", async () => {
+    const user = userEvent.setup();
+    const overlay = makeOverlay({ view: ANALYSED });
+    renderSection(makeHistory(), false, BTC_SYMBOL, overlay);
+
+    await user.click(screen.getByRole("checkbox", { name: "Swing" }));
+
+    expect(overlay.toggleLayer).toHaveBeenCalledExactlyOnceWith("swings");
+  });
+
+  test("lists the markers at the clicked candle and price", () => {
+    renderWithOverlay({ view: ANALYSED });
+
+    act(() => latestFakeChart().click(BARS[1].time, 49010));
+
+    const details = within(screen.getByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Bearish MSS",
+      "Bearish FVG",
+      "Bearish Breaker",
+      "Bullish Order Block",
+    ]);
+    expect(screen.getByText(/^點選的位置/).textContent).toBe(
+      "點選的位置：2026-12-25 13:00 UTC，價格 49,010.0",
+    );
+    expect(screen.getByText(/^Rule Version 1\.0\.0/).textContent).toBe(
+      "Rule Version 1.0.0 · config_fingerprint bfbaba9f9b826d9e",
+    );
+  });
+
+  test("boxes the sessions that are over once their layers are switched on, where their candles are", () => {
+    renderWithOverlay({ view: ANALYSED, layers: ["sessions", "killzones"] });
+
+    const boxes = latestDrawing().rects.map((rect) => [rect.label, rect.tone, rect.fromIndex, rect.toIndex]);
+    expect(boxes).toEqual([
+      ["new_york", "session", 0, 1],
+      ["silver_bullet_am", "macro", 1, 1],
+      ["new_york_killzone", "killzone", 0, 2],
+    ]);
+    expect(SESSIONS.sessions.map((session) => session.name)).toContain("london");
+  });
+
+  test("lists the session under a click with its category, its hours and its high and low", () => {
+    renderWithOverlay({ view: ANALYSED, layers: ["sessions"] });
+
+    act(() => latestFakeChart().click(BARS[1].time, 49010));
+
+    const details = within(screen.getByRole("list", { name: "這個位置的標記" }));
+    const card = details.getByRole("listitem").textContent;
+    expect(details.getByRole("heading").textContent).toBe("交易時段 new_york");
+    expect(card).toContain("類別session");
+    expect(card).toContain("開始時間2026-12-25 11:00 UTC");
+    expect(card).toContain("結束時間2026-12-25 14:00 UTC");
+    expect(card).toContain("確認時間2026-12-25 14:00 UTC");
+    expect(card).toContain("High49,040.0");
+    expect(card).toContain("Low48,980.0");
+    expect(screen.getByText(/^Rule Version 1\.0\.0/).textContent).toBe(
+      "Rule Version 1.0.0 · config_fingerprint bfbaba9f9b826d9e",
+    );
+  });
+
+  test("draws only the zones that are still active once tested zones are hidden", () => {
+    renderWithOverlay({ view: ANALYSED, filters: ["activeZonesOnly"] });
+
+    const drawing = latestDrawing();
+    expect(drawing.rects.map((rect) => rect.label)).toEqual(["IFVG", "FVG", "BRK"]);
+    expect(drawing.markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]);
+  });
+
+  test("leaves a hidden zone out of the details of a click as well", () => {
+    renderWithOverlay({ view: ANALYSED, filters: ["activeZonesOnly"] });
+
+    act(() => latestFakeChart().click(BARS[1].time, 49010));
+
+    const details = within(screen.getByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Bearish MSS",
+      "Bearish FVG",
+      "Bearish Breaker",
+    ]);
+  });
+
+  test("passes the filter switch on to the overlay", async () => {
+    const user = userEvent.setup();
+    const overlay = makeOverlay({ view: ANALYSED });
+    renderSection(makeHistory(), false, BTC_SYMBOL, overlay);
+
+    await user.click(screen.getByRole("checkbox", { name: "隱藏已回測的區域" }));
+
+    expect(overlay.toggleFilter).toHaveBeenCalledExactlyOnceWith("activeZonesOnly");
+  });
+
+  test("lists only the markers of the layers that are switched on", () => {
+    renderWithOverlay({ view: ANALYSED, layers: ["fvg"] });
+
+    act(() => latestFakeChart().click(BARS[1].time, 49010));
+
+    const details = within(screen.getByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Bearish FVG",
+    ]);
+  });
+
+  test("says so when nothing is at the clicked position", () => {
+    renderWithOverlay({ view: ANALYSED });
+
+    act(() => latestFakeChart().click(BARS[0].time, 60000));
+
+    const panel = within(screen.getByRole("region", { name: "標記明細" }));
+    expect(panel.getByRole("status").textContent).toBe("這個位置沒有已開啟圖層的標記。");
+  });
+
+  test("invites a click before anything has been clicked", () => {
+    renderWithOverlay({ view: ANALYSED });
+
+    expect(screen.getByRole("region", { name: "標記明細" }).textContent).toBe(
+      "點選圖表上的 K 線，查看那個位置的分析標記明細。",
+    );
+  });
+
+  test("keeps the chart itself from redrawing when only the cursor moves", () => {
+    renderWithOverlay({ view: ANALYSED });
+    const candleDrawsBefore = latestFakeChart().setCandles.mock.calls.length;
+
+    act(() => latestFakeChart().hover(BARS[0].time));
+
+    expect(latestFakeChart().setCandles).toHaveBeenCalledTimes(candleDrawsBefore);
+    expect(fakeCharts()).toHaveLength(1);
   });
 });

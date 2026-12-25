@@ -45,6 +45,20 @@ describe("SidebarModuleList", () => {
     expect(link.getAttribute("href")).toBe("/market");
   });
 
+  test("links the rule engine module to the analysis page once the backend reports it available", () => {
+    const rules: ModuleInfo = {
+      key: "smc_ict_rules",
+      name: "SMC / ICT Rule Engine",
+      phase: 3,
+      status: "available",
+    };
+
+    render(<SidebarModuleList view={{ kind: "ready", data: [rules], refreshError: null }} />);
+
+    const link = screen.getByRole("link", { name: /SMC \/ ICT Rule Engine/ });
+    expect(link.getAttribute("href")).toBe("/analysis");
+  });
+
   test("does not link a module that has a page but is not available yet", () => {
     const planned: ModuleInfo = { ...MARKET_DATA, status: "planned" };
 

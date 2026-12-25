@@ -5,12 +5,9 @@ import type { MarketSymbol } from "@/types/market";
 
 import {
   buildSyncRequest,
-  hasErrors,
   INITIAL_SYNC_FORM_VALUES,
   MAX_SYMBOLS_PER_REQUEST,
   needsTimeframes,
-  parseUtcInput,
-  toggleItem,
   validateSyncForm,
   type SyncFormValues,
 } from "./syncFormValues";
@@ -43,41 +40,6 @@ describe("INITIAL_SYNC_FORM_VALUES", () => {
       end: "",
     });
   });
-});
-
-describe("toggleItem", () => {
-  test("adds an item that is not selected", () => {
-    expect(toggleItem(["1H"], "4H")).toEqual(["1H", "4H"]);
-  });
-
-  test("removes an item that is selected", () => {
-    expect(toggleItem(["1H", "4H"], "1H")).toEqual(["4H"]);
-  });
-
-  test("leaves the current selection untouched", () => {
-    const selected = ["1H"];
-
-    toggleItem(selected, "4H");
-
-    expect(selected).toEqual(["1H"]);
-  });
-});
-
-describe("parseUtcInput", () => {
-  test("reads a datetime-local value as utc", () => {
-    expect(parseUtcInput("2026-11-01T00:00")).toBe("2026-11-01T00:00:00Z");
-  });
-
-  test("keeps the seconds some browsers include", () => {
-    expect(parseUtcInput("2026-11-01T08:30:15")).toBe("2026-11-01T08:30:15Z");
-  });
-
-  test.each(["", "2026-11-01", "2026-13-01T00:00", "yesterday", "2026-11-01T00:00Z"])(
-    "returns null for %j",
-    (value) => {
-      expect(parseUtcInput(value)).toBeNull();
-    },
-  );
 });
 
 describe("needsTimeframes", () => {
@@ -177,13 +139,6 @@ describe("validateSyncForm", () => {
     ],
   ])("refuses a backfill with %s", (_label, patch, expected) => {
     expect(validateSyncForm({ ...BACKFILL, ...patch }, MARKET_SYMBOLS)).toEqual(expected);
-  });
-});
-
-describe("hasErrors", () => {
-  test("is false for an empty result and true once a field has a message", () => {
-    expect(hasErrors({})).toBe(false);
-    expect(hasErrors({ symbols: "請至少選擇一個標的。" })).toBe(true);
   });
 });
 

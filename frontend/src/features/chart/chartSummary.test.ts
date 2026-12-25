@@ -1,42 +1,17 @@
 import { describe, expect, test } from "vitest";
 
 import { BACKEND_UNREACHABLE } from "@/test/fixtures";
-import {
-  BTC_SYMBOL,
-  CANDLES_START_MS,
-  CLOSED_CANDLES,
-  MARKET_SYMBOLS,
-  UNSYNCED_SYMBOL,
-} from "@/test/marketFixtures";
+import { CANDLES_START_MS, CLOSED_CANDLES } from "@/test/marketFixtures";
 
 import { toCandleBar } from "./candleBars";
 import {
   DEFAULT_CHART_TIMEFRAME,
   describeChart,
   formatBarTime,
-  resolveSymbol,
   summarizeBars,
 } from "./chartSummary";
 
 const BARS = CLOSED_CANDLES.map(toCandleBar);
-
-describe("resolveSymbol", () => {
-  test("uses the first symbol the backend lists until one is chosen", () => {
-    expect(resolveSymbol(MARKET_SYMBOLS, null)).toBe(BTC_SYMBOL);
-  });
-
-  test("uses the chosen symbol", () => {
-    expect(resolveSymbol(MARKET_SYMBOLS, "okx:ETH-USDT-SWAP")).toBe(UNSYNCED_SYMBOL);
-  });
-
-  test("falls back to the first symbol when the chosen one is no longer listed", () => {
-    expect(resolveSymbol(MARKET_SYMBOLS, "okx:GONE-USDT-SWAP")).toBe(BTC_SYMBOL);
-  });
-
-  test("has nothing to chart when the backend lists no symbols", () => {
-    expect(resolveSymbol([], null)).toBeNull();
-  });
-});
 
 describe("formatBarTime", () => {
   test("formats utc epoch seconds down to the minute and names the time zone", () => {

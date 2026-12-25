@@ -4,15 +4,15 @@ import { useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/components/DataTable";
 import { ResourceCard } from "@/components/ResourceCard";
+import { limitRows, RowLimitToggle } from "@/components/RowLimitToggle";
 import { StatusBadge } from "@/components/StatusBadge";
+import { TimeRange } from "@/components/TimeRange";
 import { EMPTY_VALUE, formatCount, formatUtcDateTime } from "@/lib/format";
 import type { ResourceView } from "@/lib/resourceView";
 import { SYNC_JOB_STATUS_PRESENTATION } from "@/lib/status";
 import type { SyncJob } from "@/types/market";
 
 import { labelFor, SYNC_DATA_TYPE_LABELS, SYNC_MODE_LABELS } from "./labels";
-import { limitRows, RowLimitToggle } from "./RowLimitToggle";
-import { TimeRange } from "./TimeRange";
 
 /** 預設只列出最近的幾個工作，其餘的收在「顯示全部」後面。 */
 const VISIBLE_JOB_LIMIT = 8;

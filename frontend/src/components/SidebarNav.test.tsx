@@ -11,6 +11,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/market/chart" }));
 const OVERVIEW = "總覽 Overview";
 const COLLECTION = "資料收集 Collection";
 const CHART = "K 線圖 Chart";
+const ANALYSIS = "SMC / ICT 分析 Analysis";
 
 function currentPages(): (string | null)[] {
   return screen
@@ -28,6 +29,7 @@ describe("SidebarNavView", () => {
       [OVERVIEW, "/"],
       [COLLECTION, "/market"],
       [CHART, "/market/chart"],
+      [ANALYSIS, "/analysis"],
     ]);
   });
 
@@ -41,6 +43,7 @@ describe("SidebarNavView", () => {
     ["/", OVERVIEW],
     ["/market", COLLECTION],
     ["/market/chart", CHART],
+    ["/analysis", ANALYSIS],
   ])("marks only the page that is open for %s", (activePath, expected) => {
     render(<SidebarNavView activePath={activePath} />);
 

@@ -13,6 +13,10 @@ const COLOR_VARIABLES = {
   "--chart-up": "#2ebd85",
   "--chart-down": "#f6465d",
   "--chart-unclosed": "#f0b90b",
+  "--chart-neutral": "#bdbdc0",
+  "--chart-session": "#6f8fd8",
+  "--chart-killzone": "#a884d9",
+  "--chart-macro": "#4fb0c6",
 };
 
 function createContainer(variables: Record<string, string>): HTMLElement {
@@ -44,6 +48,10 @@ describe("readChartTheme", () => {
       up: "#2ebd85",
       down: "#f6465d",
       unclosed: "#f0b90b",
+      neutral: "#bdbdc0",
+      session: "#6f8fd8",
+      killzone: "#a884d9",
+      macro: "#4fb0c6",
     });
   });
 

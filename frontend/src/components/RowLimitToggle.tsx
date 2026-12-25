@@ -1,5 +1,6 @@
-import { Button } from "@/components/Button";
 import { formatCount } from "@/lib/format";
+
+import { Button } from "./Button";
 
 /** 只留下最前面的 `limit` 筆；`isShowingAll` 為 true 時全部保留。 */
 export function limitRows<Row>(

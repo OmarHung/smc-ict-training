@@ -1,0 +1,35 @@
+import { describe, expect, test } from "vitest";
+
+import { compactErrors, hasErrors, parseUtcInput } from "./formInput";
+
+describe("parseUtcInput", () => {
+  test("reads a datetime-local value as utc", () => {
+    expect(parseUtcInput("2026-11-01T00:00")).toBe("2026-11-01T00:00:00Z");
+  });
+
+  test("keeps the seconds some browsers include", () => {
+    expect(parseUtcInput("2026-11-01T08:30:15")).toBe("2026-11-01T08:30:15Z");
+  });
+
+  test.each(["", "2026-11-01", "2026-13-01T00:00", "yesterday", "2026-11-01T00:00Z"])(
+    "returns null for %j",
+    (value) => {
+      expect(parseUtcInput(value)).toBeNull();
+    },
+  );
+});
+
+describe("compactErrors", () => {
+  test("drops the fields that have no message", () => {
+    expect(compactErrors({ start: undefined, end: "結束時間必須晚於開始時間。" })).toEqual({
+      end: "結束時間必須晚於開始時間。",
+    });
+  });
+});
+
+describe("hasErrors", () => {
+  test("is false for an empty result and true once a field has a message", () => {
+    expect(hasErrors({})).toBe(false);
+    expect(hasErrors({ symbols: "請至少選擇一個標的。" })).toBe(true);
+  });
+});

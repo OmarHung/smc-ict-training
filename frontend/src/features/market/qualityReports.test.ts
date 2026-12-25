@@ -6,7 +6,6 @@ import {
   countByQualityStatus,
   hasQualityDetail,
   resolveIssueSeverity,
-  toggleExpanded,
 } from "./qualityReports";
 
 describe("hasQualityDetail", () => {
@@ -45,23 +44,4 @@ describe("resolveIssueSeverity", () => {
       expect(resolveIssueSeverity(code)).toBe("rejected");
     },
   );
-});
-
-describe("toggleExpanded", () => {
-  test("expands a collapsed report", () => {
-    expect(toggleExpanded(new Set([1]), 2)).toEqual(new Set([1, 2]));
-  });
-
-  test("collapses an expanded report", () => {
-    expect(toggleExpanded(new Set([1, 2]), 2)).toEqual(new Set([1]));
-  });
-
-  test("returns a new set and leaves the current one untouched", () => {
-    const current = new Set([1]);
-
-    const next = toggleExpanded(current, 2);
-
-    expect(next).not.toBe(current);
-    expect(current).toEqual(new Set([1]));
-  });
 });

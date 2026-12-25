@@ -1,7 +1,6 @@
 import { formatCount, formatUtcMinute } from "@/lib/format";
-import { symbolKey } from "@/lib/marketSymbols";
 import type { ResourceView } from "@/lib/resourceView";
-import type { MarketSymbol, Timeframe } from "@/types/market";
+import type { Timeframe } from "@/types/market";
 
 import type { CandleBar } from "./candleBars";
 
@@ -9,14 +8,6 @@ const MS_PER_SECOND = 1000;
 
 /** 還沒有選擇時間框架時使用的預設值。 */
 export const DEFAULT_CHART_TIMEFRAME: Timeframe = "1H";
-
-/** 使用者選的標的；沒有選（或選的已經不在清單裡）就用清單的第一個。清單是空的回傳 null。 */
-export function resolveSymbol(
-  symbols: readonly MarketSymbol[],
-  selectedKey: string | null,
-): MarketSymbol | null {
-  return symbols.find((symbol) => symbolKey(symbol) === selectedKey) ?? symbols[0] ?? null;
-}
 
 /** K 線的時間（UTC epoch 秒）格式化成 `YYYY-MM-DD HH:mm UTC`。 */
 export function formatBarTime(epochSeconds: number): string {

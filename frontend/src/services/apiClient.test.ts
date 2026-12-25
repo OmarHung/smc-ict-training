@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { z } from "zod";
 
-import { apiRequest } from "./apiClient";
+import { apiRequest, apiRequestWithMeta } from "./apiClient";
 import { ApiError } from "./apiError";
 
 const itemSchema = z.object({ id: z.number(), name: z.string() });
@@ -234,4 +234,68 @@ describe("apiRequest: error handling", () => {
       expect(calls).toHaveLength(0);
     },
   );
+});
+
+describe("apiRequestWithMeta", () => {
+  const metaSchema = z.object({ run_id: z.string() });
+  const META = { run_id: "run-1" };
+
+  function envelopeWithMeta(data: unknown, meta: unknown): Record<string, unknown> {
+    return { success: true, data, error: null, meta };
+  }
+
+  test("returns the validated data together with the validated meta", async () => {
+    const body = envelopeWithMeta(ITEM, { ...META, added_later: true });
+    const { fetchImpl } = stubFetch(Response.json(body));
+
+    const result = await apiRequestWithMeta("/api/v1/items/1", itemSchema, metaSchema, {
+      fetchImpl,
+    });
+
+    expect(result).toEqual({ data: ITEM, meta: META });
+  });
+
+  test.each([
+    ["missing", null],
+    ["of another shape", { run_id: 7 }],
+  ])("reports INVALID_RESPONSE when the meta is %s", async (_label, meta) => {
+    const { fetchImpl } = stubFetch(Response.json(envelopeWithMeta(ITEM, meta)));
+
+    const error = await captureApiError(() =>
+      apiRequestWithMeta("/api/v1/items/1", itemSchema, metaSchema, { fetchImpl }),
+    );
+
+    expect(error.code).toBe("INVALID_RESPONSE");
+    expect(error.status).toBe(200);
+  });
+
+  test("reports INVALID_RESPONSE when the data breaks the contract", async () => {
+    const { fetchImpl } = stubFetch(Response.json(envelopeWithMeta({ id: "1" }, META)));
+
+    const error = await captureApiError(() =>
+      apiRequestWithMeta("/api/v1/items/1", itemSchema, metaSchema, { fetchImpl }),
+    );
+
+    expect(error.code).toBe("INVALID_RESPONSE");
+  });
+
+  test("throws the error of a failed envelope without looking at the meta", async () => {
+    const body = failure("NOT_FOUND", "尚未有完成的分析");
+    const { fetchImpl } = stubFetch(Response.json(body, { status: 404 }));
+
+    const error = await captureApiError(() =>
+      apiRequestWithMeta("/api/v1/items/1", itemSchema, metaSchema, { fetchImpl }),
+    );
+
+    expect(error).toMatchObject({ code: "NOT_FOUND", message: "尚未有完成的分析", status: 404 });
+  });
+
+  test("refuses a path that would bypass the proxy", async () => {
+    const { fetchImpl, calls } = stubFetch(Response.json(envelopeWithMeta(ITEM, META)));
+
+    await expect(
+      apiRequestWithMeta("/health", itemSchema, metaSchema, { fetchImpl }),
+    ).rejects.toThrow(/API 路徑/);
+    expect(calls).toHaveLength(0);
+  });
 });
