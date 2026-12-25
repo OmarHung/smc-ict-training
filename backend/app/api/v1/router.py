@@ -1,0 +1,8 @@
+"""v1 API 的路由彙整。各階段新增的 router 都在這裡註冊。"""
+
+from fastapi import APIRouter
+
+from app.api.v1 import system
+
+api_router = APIRouter()
+api_router.include_router(system.router)

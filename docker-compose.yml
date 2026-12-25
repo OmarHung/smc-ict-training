@@ -1,0 +1,155 @@
+name: smc-ict
+
+# 後端容器共用的環境變數。機密一律來自 .env，缺少時 Compose 會直接報錯而不是用預設值。
+x-backend-env: &backend-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: ${POSTGRES_DB:-smc_ict}
+  POSTGRES_USER: ${POSTGRES_USER:-smc}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請在 .env 設定 POSTGRES_PASSWORD}
+  REDIS_URL: redis://redis:6379/0
+  ADMIN_API_KEY: ${ADMIN_API_KEY:?請在 .env 設定 ADMIN_API_KEY}
+  CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+  DEFAULT_EXCHANGE: ${DEFAULT_EXCHANGE:-okx}
+  DEFAULT_SYMBOLS: ${DEFAULT_SYMBOLS:-BTC-USDT-SWAP,ETH-USDT-SWAP}
+  DEFAULT_TIMEFRAMES: ${DEFAULT_TIMEFRAMES:-1m,5m,15m,1H,4H,1D}
+  LIVE_TRADING_ENABLED: "false"
+  DATA_DIR: /workspace/data
+  ML_DIR: /workspace/ml
+
+x-backend-build: &backend-build
+  build:
+    context: ./backend
+  image: smc-ict-backend:dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-smc_ict}
+      POSTGRES_USER: ${POSTGRES_USER:-smc}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?請在 .env 設定 POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 一次性工作：套用 migration 並建立初始參考資料，完成後結束。
+  migrate:
+    <<: *backend-build
+    command: ["sh", "-c", "alembic upgrade head && python -m scripts.bootstrap"]
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    <<: *backend-build
+    restart: unless-stopped
+    environment: *backend-env
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - ./data:/workspace/data
+      - ./ml:/workspace/ml
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  worker:
+    <<: *backend-build
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
+    environment: *backend-env
+    volumes:
+      - ./data:/workspace/data
+      - ./ml:/workspace/ml
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+    image: smc-ict-frontend:dev
+    restart: unless-stopped
+    environment:
+      BACKEND_INTERNAL_URL: http://backend:8000
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?請在 .env 設定 ADMIN_API_KEY}
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # ---- 監控（選用）：docker compose --profile monitoring up -d ----
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?啟用 monitoring profile 前請在 .env 設定 GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3030}:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:

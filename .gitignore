@@ -1,0 +1,48 @@
+# ---- 機密與本機設定（絕對不可提交）----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+
+# ---- Node / Next.js ----
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.pnpm-store/
+
+# ---- 資料與模型產物（體積大、可重現；示範資料例外）----
+data/raw/*
+data/processed/*
+data/datasets/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/datasets/.gitkeep
+!data/raw/demo/
+ml/experiments/*
+ml/artifacts/*
+!ml/experiments/.gitkeep
+!ml/artifacts/.gitkeep
+mlruns/
+mlflow.db
+
+# ---- 系統 / 編輯器 ----
+.DS_Store
+.idea/
+.vscode/
+*.log

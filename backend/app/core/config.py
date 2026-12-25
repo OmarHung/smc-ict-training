@@ -1,0 +1,101 @@
+"""應用程式設定。
+
+所有設定都來自環境變數（或 repo 根目錄的 `.env`），程式碼內不放任何機密。
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import Field, SecretStr, computed_field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+APP_VERSION = "0.1.0"
+
+# backend/app/core/config.py -> parents[2] 是 backend/，parents[3] 是 repo 根目錄
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+
+CsvList = Annotated[list[str], NoDecode]
+
+
+def _split_csv(value: object) -> object:
+    """把 `a,b,c` 形式的環境變數轉成 list；已經是 list 就原樣回傳。"""
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return value
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=(REPO_ROOT / ".env", BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "SMC / ICT AI Trading Research Platform"
+    environment: Literal["development", "test", "production"] = "development"
+    log_level: str = "INFO"
+    api_v1_prefix: str = "/api/v1"
+
+    # ---- PostgreSQL ----
+    postgres_host: str = "localhost"
+    postgres_port: int = 5433
+    postgres_db: str = "smc_ict"
+    postgres_user: str = "smc"
+    postgres_password: SecretStr = SecretStr("")
+    database_url_override: str | None = Field(default=None, alias="DATABASE_URL")
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+
+    # ---- Redis / Celery ----
+    redis_url: str = "redis://localhost:6380/0"
+    celery_broker_url: str | None = None
+    celery_result_backend: str | None = None
+
+    # ---- API 安全性 ----
+    cors_origins: CsvList = ["http://localhost:3000"]
+    admin_api_key: SecretStr | None = None
+    rate_limit_per_minute: int = 600
+
+    # ---- 交易預設值（策略邏輯不可寫死交易所）----
+    default_exchange: str = "okx"
+    default_symbols: CsvList = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"]
+    default_timeframes: CsvList = ["1m", "5m", "15m", "1H", "4H", "1D"]
+
+    # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
+    live_trading_enabled: bool = False
+
+    # ---- 檔案路徑 ----
+    data_dir: Path = REPO_ROOT / "data"
+    ml_dir: Path = REPO_ROOT / "ml"
+
+    @field_validator("cors_origins", "default_symbols", "default_timeframes", mode="before")
+    @classmethod
+    def _parse_csv(cls, value: object) -> object:
+        return _split_csv(value)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def database_url(self) -> str:
+        """SQLAlchemy 連線字串（psycopg 3 driver）。"""
+        if self.database_url_override:
+            return self.database_url_override
+        password = self.postgres_password.get_secret_value()
+        return (
+            f"postgresql+psycopg://{self.postgres_user}:{password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+    @property
+    def broker_url(self) -> str:
+        return self.celery_broker_url or self.redis_url
+
+    @property
+    def result_backend_url(self) -> str:
+        return self.celery_result_backend or self.redis_url
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

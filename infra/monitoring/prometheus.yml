@@ -1,0 +1,10 @@
+# Prometheus 設定：抓取後端 API 的 /metrics
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: smc-ict-backend
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["backend:8000"]
