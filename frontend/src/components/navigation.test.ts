@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 
-import { isActivePath } from "./navigation";
+import {
+  findActiveHref,
+  isActivePath,
+  MODULE_ROUTES,
+  NAV_ITEMS,
+  NAV_SECTIONS,
+} from "./navigation";
 
 describe("isActivePath", () => {
   test("matches the home page only on an exact path", () => {
@@ -19,5 +25,55 @@ describe("isActivePath", () => {
 
   test("matches nothing while the pathname is unknown", () => {
     expect(isActivePath(null, "/")).toBe(false);
+  });
+});
+
+describe("findActiveHref", () => {
+  const HREFS = ["/", "/market", "/market/chart"];
+
+  test.each([
+    ["/", "/"],
+    ["/market", "/market"],
+    ["/market/chart", "/market/chart"],
+  ])("picks the page that is open for %s", (pathname, expected) => {
+    expect(findActiveHref(pathname, HREFS)).toBe(expected);
+  });
+
+  test("picks the most specific page when a path sits under two of them", () => {
+    expect(findActiveHref("/market/chart", ["/market/chart", "/market"])).toBe("/market/chart");
+  });
+
+  test("keeps the section active on a page beneath it that has no entry of its own", () => {
+    expect(findActiveHref("/market/unknown", HREFS)).toBe("/market");
+  });
+
+  test.each([
+    ["another page is open", "/backtests"],
+    ["the path is not known yet", null],
+  ])("picks nothing when %s", (_label, pathname) => {
+    expect(findActiveHref(pathname, HREFS)).toBeNull();
+  });
+});
+
+describe("navigation config", () => {
+  test("groups the market data pages under their own section", () => {
+    const market = NAV_SECTIONS.find((section) => section.title === "市場資料 Market Data");
+
+    expect(market?.items.map(({ href, label }) => [href, label])).toEqual([
+      ["/market", "資料收集 Collection"],
+      ["/market/chart", "K 線圖 Chart"],
+    ]);
+  });
+
+  test("lists every page exactly once", () => {
+    const hrefs = NAV_ITEMS.map((item) => item.href);
+
+    expect(hrefs).toEqual(["/", "/market", "/market/chart"]);
+    expect(new Set(hrefs).size).toBe(hrefs.length);
+  });
+
+  test("sends the market data module to the collection page", () => {
+    expect(MODULE_ROUTES.market_data).toBe("/market");
+    expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.market_data);
   });
 });

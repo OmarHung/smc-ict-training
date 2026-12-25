@@ -1,8 +1,13 @@
 # SMC / ICT AI Trading Research Platform：Frontend
 
-研究平台的前端（Phase 1：專案骨架）。Next.js 16 App Router、TypeScript、Tailwind CSS 4、TanStack Query。
+研究平台的前端。Next.js 16 App Router、TypeScript、Tailwind CSS 4、TanStack Query、Lightweight Charts。
 
-目前只有一個頁面「總覽 Overview」，顯示後端回報的系統狀態、預設設定與模組路線圖。
+目前的頁面：
+
+- 「總覽 Overview」（`/`）：後端回報的系統狀態、預設設定與模組路線圖。
+- 「資料收集 Collection」（`/market`）：K 線覆蓋範圍、建立同步工作、同步工作進度、資料品質報告、標的與合約規格。
+- 「K 線圖 Chart」（`/market/chart`）：K 線與成交量，往左拖曳會載入更早的資料。
+
 畫面上的每個值都來自後端 API；後端連不上時各區塊顯示錯誤狀態，不會填入預設數字。
 
 ## 需求
@@ -78,15 +83,17 @@ src/
 ├── app/                  路由：layout、總覽頁、錯誤頁、/api/v1/* proxy、全站樣式與 design tokens
 ├── components/           共用元件：AppShell、Sidebar、TopBar、Card、StatusBadge、ErrorState…
 ├── features/dashboard/   總覽頁：System Health、Configuration、Roadmap
-├── hooks/                useHealth（每 10 秒輪詢）、useSystemInfo
-├── services/             apiClient（envelope 解析）、systemApi、proxy/（伺服器端）
+├── features/market/      資料收集頁：覆蓋範圍、同步表單、同步工作、品質報告、標的、能力
+├── features/chart/       K 線圖：圖表元件、分頁載入、圖例、工具列、疊加圖層的擴充介面
+├── hooks/                useHealth（每 10 秒輪詢）、useSystemInfo、useMarketData、useSyncJobs、useRequestSync
+├── services/             apiClient（envelope 解析）、systemApi、marketApi、proxy/（伺服器端）
 ├── lib/                  格式化、狀態對應、查詢狀態轉換等純函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具
 scripts/                  build 之後複製靜態檔、本機啟動 standalone 伺服器
 ```
 
-新增頁面時：在 `src/components/navigation.ts` 的 `NAV_ITEMS` 登記；
+新增頁面時：在 `src/components/navigation.ts` 的 `NAV_SECTIONS` 登記；
 某個模組的頁面完成後，在同一個檔案的 `MODULE_ROUTES` 登記它的 key，側邊欄的模組才會變成連結。
 
 ## 視覺規範

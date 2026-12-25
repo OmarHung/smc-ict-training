@@ -5,7 +5,9 @@ import { BACKEND_UNREACHABLE, HEALTH_REPORT, LAST_SUCCESS_AT } from "@/test/fixt
 import {
   COMPONENT_STATUS_PRESENTATION,
   MODULE_STATUS_PRESENTATION,
+  QUALITY_STATUS_PRESENTATION,
   resolveSystemStatus,
+  SYNC_JOB_STATUS_PRESENTATION,
   SYSTEM_STATUS_PRESENTATION,
 } from "./status";
 
@@ -58,5 +60,20 @@ describe("status presentation", () => {
 
     expect(tones).not.toContain("positive");
     expect(tones).not.toContain("negative");
+  });
+});
+
+describe("market status presentation", () => {
+  test("keeps green and red for quality results that pass or fail", () => {
+    expect(QUALITY_STATUS_PRESENTATION.pass).toEqual({ label: "通過", tone: "positive" });
+    expect(QUALITY_STATUS_PRESENTATION.warn).toEqual({ label: "警告", tone: "warning" });
+    expect(QUALITY_STATUS_PRESENTATION.fail).toEqual({ label: "失敗", tone: "negative" });
+  });
+
+  test("does not colour a sync job green or red before it has a result", () => {
+    expect(SYNC_JOB_STATUS_PRESENTATION.pending).toEqual({ label: "等待中", tone: "muted" });
+    expect(SYNC_JOB_STATUS_PRESENTATION.running).toEqual({ label: "執行中", tone: "warning" });
+    expect(SYNC_JOB_STATUS_PRESENTATION.succeeded).toEqual({ label: "完成", tone: "positive" });
+    expect(SYNC_JOB_STATUS_PRESENTATION.failed).toEqual({ label: "失敗", tone: "negative" });
   });
 });

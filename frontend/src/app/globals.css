@@ -88,6 +88,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+/*
+ * K 線圖畫在 canvas 上，用不到 utility class。繪圖元件從圖表容器讀取這些變數
+ * （見 src/features/chart/chartTheme.ts），顏色仍然只來自上面的 token。
+ * 尚未收盤的 K 線用琥珀色：它不是漲也不是跌，而是「數值還會變動」。
+ */
+@utility chart-canvas {
+  --chart-background: var(--color-surface);
+  --chart-text: var(--color-muted);
+  --chart-grid: var(--color-rule);
+  --chart-border: var(--color-border);
+  --chart-crosshair: var(--color-muted);
+  --chart-label: var(--color-control);
+  --chart-up: var(--color-positive);
+  --chart-down: var(--color-negative);
+  --chart-unclosed: var(--color-warning);
+}
+
 @layer base {
   html {
     color-scheme: dark;

@@ -1,10 +1,20 @@
 // @vitest-environment happy-dom
 import { render, screen } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import { BACKEND_UNREACHABLE, SYSTEM_INFO } from "@/test/fixtures";
+import type { ModuleInfo } from "@/types/system";
 
 import { SidebarModuleList } from "./SidebarModuleList";
+
+vi.mock("next/link", () => import("@/test/LinkStub"));
+
+const MARKET_DATA: ModuleInfo = {
+  key: "market_data",
+  name: "Market Data Engine",
+  phase: 2,
+  status: "available",
+};
 
 describe("SidebarModuleList", () => {
   test("lists every module with its phase and status, ordered by phase", () => {
@@ -24,6 +34,21 @@ describe("SidebarModuleList", () => {
     render(
       <SidebarModuleList view={{ kind: "ready", data: SYSTEM_INFO.modules, refreshError: null }} />,
     );
+
+    expect(screen.queryAllByRole("link")).toHaveLength(0);
+  });
+
+  test("links the market data module to its page once the backend reports it available", () => {
+    render(<SidebarModuleList view={{ kind: "ready", data: [MARKET_DATA], refreshError: null }} />);
+
+    const link = screen.getByRole("link", { name: /Market Data Engine/ });
+    expect(link.getAttribute("href")).toBe("/market");
+  });
+
+  test("does not link a module that has a page but is not available yet", () => {
+    const planned: ModuleInfo = { ...MARKET_DATA, status: "planned" };
+
+    render(<SidebarModuleList view={{ kind: "ready", data: [planned], refreshError: null }} />);
 
     expect(screen.queryAllByRole("link")).toHaveLength(0);
   });

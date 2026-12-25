@@ -1,3 +1,4 @@
+import type { QualityStatus, SyncJobStatus } from "@/types/market";
 import type {
   ComponentStatus,
   HealthReport,
@@ -38,6 +39,21 @@ export const MODULE_STATUS_PRESENTATION: Record<ModuleStatus, StatusPresentation
   available: { label: "可用", tone: "neutral" },
   in_progress: { label: "開發中", tone: "warning" },
   planned: { label: "規劃中", tone: "muted" },
+};
+
+/** 資料品質：有缺漏、重複或早該收盤卻還沒確認的 K 線是警告，來源資料有被拒絕的 K 線才算失敗。 */
+export const QUALITY_STATUS_PRESENTATION: Record<QualityStatus, StatusPresentation> = {
+  pass: { label: "通過", tone: "positive" },
+  warn: { label: "警告", tone: "warning" },
+  fail: { label: "失敗", tone: "negative" },
+};
+
+/** 同步工作：還在進行的用中性色與琥珀色，綠與紅只留給已經有結果的工作。 */
+export const SYNC_JOB_STATUS_PRESENTATION: Record<SyncJobStatus, StatusPresentation> = {
+  pending: { label: "等待中", tone: "muted" },
+  running: { label: "執行中", tone: "warning" },
+  succeeded: { label: "完成", tone: "positive" },
+  failed: { label: "失敗", tone: "negative" },
 };
 
 /** 連不上後端時一律視為離線，不沿用上一次成功的結果。 */

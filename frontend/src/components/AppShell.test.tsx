@@ -105,8 +105,13 @@ describe("AppShell", () => {
     expect(await within(sidebar()).findByText("Phase 1 · 可用")).toBeTruthy();
     expect(within(sidebar()).getByText("Phase 2 · 規劃中")).toBeTruthy();
     expect(within(sidebar()).getByText("Phase 3 · 開發中")).toBeTruthy();
+    // 側邊欄的連結只有導覽的頁面；fixture 裡的模組都還沒上線，不會多出連結。
     const links = within(sidebar()).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual(["總覽 Overview"]);
+    expect(links.map((link) => link.textContent)).toEqual([
+      "總覽 Overview",
+      "資料收集 Collection",
+      "K 線圖 Chart",
+    ]);
   });
 
   test("shows offline and unknown, never disabled, when the backend is unreachable", async () => {

@@ -15,7 +15,7 @@
 | Phase | 內容 | 狀態 |
 |---|---|---|
 | 1 | Project Foundation | ✅ 已完成並驗證 |
-| 2 | Market Data Engine | 🟡 後端已完成並驗證；前端頁面製作中 |
+| 2 | Market Data Engine | ✅ 已完成並驗證（後端、資料收集頁、K 線圖） |
 | 3 | SMC / ICT Rule Engine | ⬜ 尚未開始 |
 | 4 | Setup & Dataset Engine | ⬜ 尚未開始 |
 | 5 | ML Training | ⬜ 尚未開始 |

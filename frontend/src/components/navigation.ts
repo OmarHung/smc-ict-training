@@ -1,4 +1,4 @@
-import { OverviewIcon } from "./icons";
+import { CandlesIcon, DatabaseIcon, OverviewIcon } from "./icons";
 
 /** 側邊欄的導覽設定。新增頁面時只需要改這個檔案。 */
 
@@ -8,16 +8,37 @@ export interface NavItem {
   Icon: typeof OverviewIcon;
 }
 
-/** 目前已經實作的頁面。尚未實作的功能不在這裡，也不會有假的頁面。 */
-export const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", label: "總覽 Overview", Icon: OverviewIcon },
+export interface NavSection {
+  /** 區段的標題；沒有標題的區段直接列出頁面。 */
+  title: string | null;
+  items: readonly NavItem[];
+}
+
+/** 目前已經實作的頁面，依區段分組。尚未實作的功能不在這裡，也不會有假的頁面。 */
+export const NAV_SECTIONS: readonly NavSection[] = [
+  {
+    title: null,
+    items: [{ href: "/", label: "總覽 Overview", Icon: OverviewIcon }],
+  },
+  {
+    title: "市場資料 Market Data",
+    items: [
+      { href: "/market", label: "資料收集 Collection", Icon: DatabaseIcon },
+      { href: "/market/chart", label: "K 線圖 Chart", Icon: CandlesIcon },
+    ],
+  },
 ];
+
+/** 所有導覽項目，不分區段。 */
+export const NAV_ITEMS: readonly NavItem[] = NAV_SECTIONS.flatMap((section) => section.items);
 
 /**
  * 模組 key（來自 `/api/v1/system/info`）對應的頁面路徑。
  * 某個模組的頁面實作完成之後才在這裡登記；沒有登記的模組在側邊欄只顯示狀態，不能點擊。
  */
-export const MODULE_ROUTES: Readonly<Record<string, string>> = {};
+export const MODULE_ROUTES: Readonly<Record<string, string>> = {
+  market_data: "/market",
+};
 
 const ROOT_PATH = "/";
 
@@ -30,4 +51,16 @@ export function isActivePath(pathname: string | null, href: string): boolean {
     return pathname === ROOT_PATH;
   }
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/**
+ * 目前路徑對應的導覽項目。同時符合多個項目時（`/market/chart` 也在 `/market` 底下）
+ * 取路徑最長、也就是最具體的那一個，確保一次只有一個項目被標示為目前頁面。
+ */
+export function findActiveHref(pathname: string | null, hrefs: readonly string[]): string | null {
+  const matches = hrefs.filter((href) => isActivePath(pathname, href));
+  if (matches.length === 0) {
+    return null;
+  }
+  return matches.reduce((best, href) => (href.length > best.length ? href : best));
 }

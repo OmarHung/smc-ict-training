@@ -5,22 +5,32 @@ type ButtonVariant = "outline" | "text";
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
   // 外框比結構線亮一階，不需要填色也看得出可以點擊。
   outline:
-    "h-control rounded-control border border-control px-4 text-ink hover:border-muted active:bg-raised",
-  text: "text-ink underline decoration-control underline-offset-4 hover:decoration-ink",
+    "h-control rounded-control border border-control px-4 text-ink hover:border-muted active:bg-raised disabled:border-border disabled:hover:border-border",
+  text: "text-ink underline decoration-control underline-offset-4 hover:decoration-ink disabled:hover:decoration-control",
 };
 
 type ButtonProps = {
   variant?: ButtonVariant;
-  onClick: () => void;
+  /** 表單的送出按鈕用 `submit`，由表單的 onSubmit 處理，不需要 onClick。 */
+  type?: "button" | "submit";
+  disabled?: boolean;
+  onClick?: () => void;
   children: ReactNode;
 };
 
-export function Button({ variant = "outline", onClick, children }: ButtonProps) {
+export function Button({
+  variant = "outline",
+  type = "button",
+  disabled = false,
+  onClick,
+  children,
+}: ButtonProps) {
   return (
     <button
-      className={`inline-flex flex-none cursor-pointer items-center gap-2 text-body font-medium whitespace-nowrap transition-colors ${VARIANT_CLASSES[variant]}`}
+      className={`inline-flex flex-none cursor-pointer items-center gap-2 text-body font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:text-muted ${VARIANT_CLASSES[variant]}`}
+      disabled={disabled}
       onClick={onClick}
-      type="button"
+      type={type}
     >
       {children}
     </button>

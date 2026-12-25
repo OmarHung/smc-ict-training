@@ -6,23 +6,45 @@ import { describe, expect, test, vi } from "vitest";
 import { SidebarNav, SidebarNavView } from "./SidebarNav";
 
 vi.mock("next/link", () => import("@/test/LinkStub"));
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/market/chart" }));
 
 const OVERVIEW = "總覽 Overview";
+const COLLECTION = "資料收集 Collection";
+const CHART = "K 線圖 Chart";
+
+function currentPages(): (string | null)[] {
+  return screen
+    .getAllByRole("link")
+    .filter((link) => link.getAttribute("aria-current") === "page")
+    .map((link) => link.textContent);
+}
 
 describe("SidebarNavView", () => {
   test("offers only the pages that exist", () => {
     render(<SidebarNavView activePath="/" />);
 
     const links = screen.getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual([OVERVIEW]);
-    expect(links[0].getAttribute("href")).toBe("/");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      [OVERVIEW, "/"],
+      [COLLECTION, "/market"],
+      [CHART, "/market/chart"],
+    ]);
   });
 
-  test("marks the current page", () => {
+  test("groups the market data pages under a section heading", () => {
     render(<SidebarNavView activePath="/" />);
 
-    expect(screen.getByRole("link", { name: OVERVIEW }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("heading", { name: "市場資料 Market Data" })).toBeTruthy();
+  });
+
+  test.each([
+    ["/", OVERVIEW],
+    ["/market", COLLECTION],
+    ["/market/chart", CHART],
+  ])("marks only the page that is open for %s", (activePath, expected) => {
+    render(<SidebarNavView activePath={activePath} />);
+
+    expect(currentPages()).toEqual([expected]);
   });
 
   test.each([
@@ -31,7 +53,7 @@ describe("SidebarNavView", () => {
   ])("marks nothing as current when %s", (_label, activePath) => {
     render(<SidebarNavView activePath={activePath} />);
 
-    expect(screen.getByRole("link", { name: OVERVIEW }).hasAttribute("aria-current")).toBe(false);
+    expect(currentPages()).toEqual([]);
   });
 
   test("reports a navigation so the mobile menu can close", async () => {
@@ -39,7 +61,7 @@ describe("SidebarNavView", () => {
     const onNavigate = vi.fn();
     render(<SidebarNavView activePath="/" onNavigate={onNavigate} />);
 
-    await user.click(screen.getByRole("link", { name: OVERVIEW }));
+    await user.click(screen.getByRole("link", { name: CHART }));
 
     expect(onNavigate).toHaveBeenCalledOnce();
   });
@@ -49,6 +71,6 @@ describe("SidebarNav", () => {
   test("marks the page for the current pathname", () => {
     render(<SidebarNav />);
 
-    expect(screen.getByRole("link", { name: OVERVIEW }).getAttribute("aria-current")).toBe("page");
+    expect(currentPages()).toEqual([CHART]);
   });
 });

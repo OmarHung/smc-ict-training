@@ -45,6 +45,28 @@ export function OverviewIcon({ className }: IconProps) {
   );
 }
 
+/** 資料收集：三層資料。 */
+export function DatabaseIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <ellipse cx="8" cy="4" rx="5" ry="2" />
+      <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" />
+      <path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+    </IconFrame>
+  );
+}
+
+/** K 線圖：兩根帶影線的 K 線。 */
+export function CandlesIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M5 2v2.5M5 10.5V13M11 3v2.5M11 11.5V14" />
+      <rect height="6" width="3" x="3.5" y="4.5" />
+      <rect height="6" width="3" x="9.5" y="5.5" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

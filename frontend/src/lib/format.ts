@@ -6,13 +6,44 @@ const LATENCY_FORMATTER = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 1,
 });
 
+const COUNT_FORMATTER = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+/** 規格與數量最多顯示的小數位數，足以完整呈現交易所的 tick size 與 lot size。 */
+const MAX_DECIMAL_PLACES = 8;
+
+const DECIMAL_FORMATTER = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: MAX_DECIMAL_PLACES,
+});
+
 const ISO_DATE_LENGTH = 10;
 const ISO_TIME_START = 11;
+const ISO_MINUTE_END = 16;
 const ISO_TIME_END = 19;
 
 /** 延遲毫秒數，固定一位小數（例如 `1.2`、`1,234.5`），單位由畫面另外標示。 */
 export function formatLatencyMs(latencyMs: number): string {
   return Number.isFinite(latencyMs) ? LATENCY_FORMATTER.format(latencyMs) : EMPTY_VALUE;
+}
+
+/** 筆數：整數加上千分位（例如 `103,295`）。 */
+export function formatCount(count: number): string {
+  return Number.isFinite(count) ? COUNT_FORMATTER.format(count) : EMPTY_VALUE;
+}
+
+/** 一般的數值：加上千分位，小數照實顯示、不補零（例如 `0.01`、`8,828.6651`）。 */
+export function formatDecimal(value: number): string {
+  return Number.isFinite(value) ? DECIMAL_FORMATTER.format(value) : EMPTY_VALUE;
+}
+
+/** 固定小數位數的數值（例如價格依 tick size 顯示成 `49,456.30`）。 */
+export function formatFixed(value: number, fractionDigits: number): string {
+  if (!Number.isFinite(value)) {
+    return EMPTY_VALUE;
+  }
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
 }
 
 function toIsoString(value: string | number): string | null {
@@ -32,6 +63,15 @@ export function formatUtcDateTime(value: string | number): string {
     return EMPTY_VALUE;
   }
   return `${iso.slice(0, ISO_DATE_LENGTH)} ${iso.slice(ISO_TIME_START, ISO_TIME_END)} UTC`;
+}
+
+/** 精確到分鐘：`YYYY-MM-DD HH:mm UTC`。K 線的開盤、收盤時間都對齊整分鐘，不需要秒。 */
+export function formatUtcMinute(value: string | number): string {
+  const iso = toIsoString(value);
+  if (iso === null) {
+    return EMPTY_VALUE;
+  }
+  return `${iso.slice(0, ISO_DATE_LENGTH)} ${iso.slice(ISO_TIME_START, ISO_MINUTE_END)} UTC`;
 }
 
 /** 只取時間的部分：`HH:mm:ss UTC`。 */
