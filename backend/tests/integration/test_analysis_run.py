@@ -44,6 +44,7 @@ from app.services.analysis_run import (
     run_analysis,
 )
 from app.services.bootstrap import ensure_reference_data
+from app.services.job_runner import reopen
 from tests.fixtures.analysis import engine_output, priced_bars, store_bars
 from tests.fixtures.bars import bar_time, close_time, ohlc_bars
 from tests.unit.test_smc_engine import SCENARIO, SMALL
@@ -393,12 +394,30 @@ def test_failed_run_can_be_retried_after_the_data_arrives(
     with pytest.raises(AnalysisError):
         execute(db_session, run)
     store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    reopen(run)
+    db_session.flush()
 
     retried = execute(db_session, run)
 
     assert (retried.status, retried.attempts) == (JobStatus.SUCCEEDED, 2)
     assert retried.error_message is None
     assert retried.bars_processed == len(SCENARIO)
+
+
+def test_failed_run_is_not_executed_again_by_another_message(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    """同一個分析的訊息多送了幾則（重複按 retry、佇列重新投遞）：失敗的分析不會因此重跑。"""
+    run = new_run(db_session, symbol)
+    with pytest.raises(AnalysisError):
+        execute(db_session, run)
+    failure = (run.error_message, run.finished_at)
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+
+    again = execute(db_session, run)
+
+    assert (again.status, again.attempts) == (JobStatus.FAILED, 1)
+    assert (again.error_message, again.finished_at) == failure
 
 
 def test_finished_run_is_not_executed_again(db_session: Session, symbol: TradingSymbol) -> None:
@@ -657,6 +676,8 @@ def test_interrupted_run_can_be_executed_again(db_session: Session, symbol: Trad
     run.attempts = 1
     db_session.flush()
     fail_interrupted_runs(db_session)
+    reopen(run)
+    db_session.flush()
 
     execute(db_session, run)
 

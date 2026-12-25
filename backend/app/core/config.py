@@ -70,6 +70,12 @@ class Settings(BaseSettings):
     # 單次分析最多可以執行幾秒；超過時會停止並標記為失敗，不留下任何結果
     analysis_time_limit_seconds: int = Field(default=1800, ge=1)
 
+    # ---- 資料集建置 ----
+    # 單次建置最多讀取幾根 K 線（所有商品、所有時間框架合計）；超過時請縮小範圍
+    dataset_max_bars: int = Field(default=1_500_000, ge=1)
+    # 單次建置最多可以執行幾秒；超過時會停止並標記為失敗，不留下任何內容
+    dataset_time_limit_seconds: int = Field(default=3600, ge=1)
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 

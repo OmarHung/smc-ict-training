@@ -1,8 +1,12 @@
 """Celery 應用程式：所有耗時工作（資料同步、分析、訓練、回測）都在這裡執行。"""
 
+from typing import Any
+
 from celery import Celery
+from celery.signals import worker_process_init
 
 from app.core.config import get_settings
+from app.database.session import get_engine
 
 BROKER_CONNECT_TIMEOUT_SECONDS = 3
 RESULT_EXPIRES_SECONDS = 24 * 60 * 60
@@ -17,7 +21,12 @@ def create_celery_app() -> Celery:
         "smc_ict",
         broker=settings.broker_url,
         backend=settings.result_backend_url,
-        include=["app.workers.tasks", "app.workers.market_tasks", "app.workers.analysis_tasks"],
+        include=[
+            "app.workers.tasks",
+            "app.workers.market_tasks",
+            "app.workers.analysis_tasks",
+            "app.workers.dataset_tasks",
+        ],
     )
     app.conf.update(
         task_serializer="json",
@@ -42,3 +51,15 @@ def create_celery_app() -> Celery:
 
 
 celery_app = create_celery_app()
+
+
+@worker_process_init.connect
+def _drop_inherited_connections(**_: Any) -> None:
+    """prefork 的子行程啟動時：丟掉從父行程繼承來的資料庫連線池。
+
+    父行程在啟動時會用資料庫（檢查上次中斷的工作），連線留在連線池裡。之後才 fork 出來的
+    子行程（例如某個子行程被時間上限強制結束後的替補）會連同連線池一起複製，與父行程共用
+    同一個 socket——兩邊同時使用會讓資料錯亂。`close=False`：只丟掉子行程這一份，不關閉
+    socket，那條連線還是父行程的。
+    """
+    get_engine().dispose(close=False)

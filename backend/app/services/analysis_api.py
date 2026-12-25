@@ -63,6 +63,7 @@ from app.schemas.analysis import (
 from app.services.analysis_run import create_analysis_run
 from app.services.audit import record_audit
 from app.services.job_dispatch import JobDispatcher, dispatch_all
+from app.services.job_runner import reopen
 from app.workers.analysis_tasks import RUN_ANALYSIS_TASK
 
 ANALYSIS_AUDIT_ACTION = "analysis.run.request"
@@ -222,6 +223,7 @@ async def retry_analysis(
     - failed：改回 pending、清掉錯誤訊息，再派送。
     - pending / running：訊息可能遺失，或 worker 在中途停止——只重新派送，狀態交給 worker 決定
       （同一個分析同時只會有一個執行者；還在執行中的話，這次派送會被略過）。
+      多送的訊息不會造成重複執行：worker 只執行還沒結束的分析。
     - succeeded：結果已經存在，不能重新執行；想用別的設定或範圍，請建立新的分析。
     """
     row = (
@@ -240,9 +242,7 @@ async def retry_analysis(
             status_code=status.HTTP_409_CONFLICT,
         )
     if previous_status == JobStatus.FAILED.value:
-        run.status = JobStatus.PENDING.value
-        run.error_message = None
-        run.finished_at = None
+        reopen(run)
     record_audit(
         db,
         actor=actor,

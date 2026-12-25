@@ -4,7 +4,6 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import AwareDatetime
 
 from app.api.v1.params import (
     TIMEFRAME_DESCRIPTION,
@@ -16,7 +15,7 @@ from app.api.v1.params import (
     timeframe_param,
 )
 from app.core.security import require_admin
-from app.schemas.common import ApiResponse, ok
+from app.schemas.common import ApiResponse, SupportedTime, ok
 from app.schemas.market import (
     CandleOut,
     CapabilityOut,
@@ -50,9 +49,9 @@ async def get_candles(
     timeframe: Annotated[str, Query(description=TIMEFRAME_DESCRIPTION)],
     exchange: ExchangeQuery = None,
     start: Annotated[
-        AwareDatetime | None, Query(description="開盤時間 >= start（需含時區）")
+        SupportedTime | None, Query(description="開盤時間 >= start（需含時區）")
     ] = None,
-    end: Annotated[AwareDatetime | None, Query(description="開盤時間 < end（需含時區）")] = None,
+    end: Annotated[SupportedTime | None, Query(description="開盤時間 < end（需含時區）")] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_CANDLE_LIMIT)] = DEFAULT_CANDLE_LIMIT,
     include_unclosed: Annotated[
         bool, Query(description="是否包含尚未收盤的 K 線（預設不包含）")

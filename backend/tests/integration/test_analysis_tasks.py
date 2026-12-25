@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from celery.exceptions import SoftTimeLimitExceeded
 from celery.signals import worker_ready
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -13,6 +14,7 @@ from app.core.timeframes import Timeframe
 from app.database.locks import uuid_lock_key
 from app.models import AnalysisRun, TradingSymbol
 from app.repositories.market_data import find_symbol
+from app.services import analysis_run
 from app.services.analysis_run import AnalysisRunNotFoundError, create_analysis_run
 from app.services.bootstrap import ensure_reference_data
 from app.workers import analysis_tasks
@@ -180,3 +182,30 @@ def test_task_has_a_hard_time_limit_above_the_configured_one(settings: Settings)
 
     assert task.time_limit is not None
     assert task.time_limit > settings.analysis_time_limit_seconds
+
+
+def test_task_has_a_soft_time_limit_between_the_configured_and_the_hard_one(
+    settings: Settings,
+) -> None:
+    task = celery_app.tasks[analysis_tasks.RUN_ANALYSIS_TASK]
+
+    assert task.soft_time_limit is not None
+    assert settings.analysis_time_limit_seconds < task.soft_time_limit < task.time_limit
+
+
+def test_run_stopped_by_the_soft_time_limit_is_reported_as_a_failed_run(
+    db_session: Session, symbol: TradingSymbol, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stopped_by_the_worker(*_: object, **__: object) -> None:
+        raise SoftTimeLimitExceeded
+
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    run = pending_run(db_session, symbol)
+    monkeypatch.setattr(analysis_run, "_execute", stopped_by_the_worker)
+
+    result = analysis_tasks.run_analysis_task(str(run.id))
+
+    assert result["status"] == "failed"
+    assert "時間上限" in result["error"]
+    assert run.status == JobStatus.FAILED
+    assert "時間上限" in (run.error_message or "")

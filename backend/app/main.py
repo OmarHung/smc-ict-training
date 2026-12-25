@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import Response
 
 from app.api.v1.router import api_router
+from app.core.body_limit import MAX_REQUEST_BODY_BYTES, BodySizeLimitMiddleware
 from app.core.config import APP_VERSION, Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
@@ -41,6 +42,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    # 最先加入 = 最內層（緊貼路由）：超過上限時是在路由讀取內容的當下丟出例外，
+    # 中間不能隔著 BaseHTTPMiddleware（它會把例外包成 ExceptionGroup，變成 400）
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=MAX_REQUEST_BODY_BYTES)
     app.add_middleware(
         RateLimitMiddleware, limiter=SlidingWindowRateLimiter(settings.rate_limit_per_minute)
     )

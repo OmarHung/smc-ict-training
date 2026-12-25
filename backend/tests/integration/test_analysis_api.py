@@ -163,6 +163,17 @@ async def test_run_request_creates_and_dispatches_one_pending_run_per_timeframe(
     assert dispatched_jobs == [("analysis.run", run["id"]) for run in runs]
 
 
+async def test_run_exchange_code_is_not_case_sensitive(
+    api_client: AsyncClient, seeded: int, dispatched_jobs: list[tuple[str, str]]
+) -> None:
+    response = await api_client.post(
+        "/api/v1/analysis/run", json=run_payload(exchange="OKX"), headers=ADMIN
+    )
+
+    assert response.status_code == 202
+    assert len(dispatched_jobs) == len(response.json()["data"]) == 1
+
+
 async def test_run_request_is_recorded_in_the_audit_log(
     api_client: AsyncClient, seeded: int, async_db: AsyncSession
 ) -> None:
@@ -856,6 +867,9 @@ async def test_named_run_must_be_finished_and_belong_to_the_target(
         {"limit": 100_000},
         {"as_of": "2026-03-02T00:00:00"},  # 缺少時區
         {"run_id": "not-a-uuid"},
+        {"start": "0001-01-01T00:00:00+14:00"},  # 極端的時間
+        {"end": "9999-12-31T23:59:59-12:00"},
+        {"as_of": "9999-12-31T23:59:59-12:00"},
     ],
 )
 async def test_invalid_result_queries_are_rejected(

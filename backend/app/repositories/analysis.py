@@ -73,6 +73,12 @@ def iter_closed_bars(
         after = rows[-1].open_time
 
 
+def bar_signature(bar: Bar) -> bytes:
+    """一根 K 線的內容，用來計算「這次用了哪些資料」的雜湊。"""
+    values = (bar.open, bar.high, bar.low, bar.close, bar.volume)
+    return f"{bar.open_time.isoformat()}|{'|'.join(repr(value) for value in values)}\n".encode()
+
+
 # ---- 查詢分析結果 ----
 @dataclass(frozen=True, slots=True)
 class ResultWindow:

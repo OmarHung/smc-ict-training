@@ -4,6 +4,7 @@ import logging
 import uuid
 from typing import Any
 
+from celery.exceptions import SoftTimeLimitExceeded
 from celery.signals import worker_ready
 
 from app.core.config import get_settings
@@ -22,10 +23,14 @@ RUN_ANALYSIS_TASK = "analysis.run"
 # 分析本身會在設定的時間上限自行停止並留下清楚的訊息；這是它卡住（例如等不到資料庫）時的最後防線。
 # 被這個上限強制結束的分析會停在 running，由 `recover_interrupted_runs` 在 worker 下次啟動時處理。
 HARD_LIMIT_GRACE_SECONDS = 300
+# 軟性上限先到：在工作裡丟出例外，讓它照一般失敗的流程 rollback 並留下訊息。
+# 比設定的上限晚一點，正常情況由工作自己的檢查先停下來（訊息比較具體）。
+SOFT_LIMIT_GRACE_SECONDS = 60
 
 
 @celery_app.task(
     name=RUN_ANALYSIS_TASK,
+    soft_time_limit=get_settings().analysis_time_limit_seconds + SOFT_LIMIT_GRACE_SECONDS,
     time_limit=get_settings().analysis_time_limit_seconds + HARD_LIMIT_GRACE_SECONDS,
 )
 def run_analysis_task(run_id: str) -> dict[str, Any]:
@@ -39,6 +44,7 @@ def run_analysis_task(run_id: str) -> dict[str, Any]:
                 uuid.UUID(run_id),
                 max_bars=settings.analysis_max_bars,
                 time_limit_seconds=settings.analysis_time_limit_seconds,
+                stop_errors=(SoftTimeLimitExceeded,),
             )
         except AnalysisAlreadyRunningError:
             # 訊息被重新投遞，但原本的執行者還在工作：不重複執行

@@ -138,6 +138,17 @@ async def test_candle_response_includes_close_time(api_client: AsyncClient, seed
             "VALIDATION_ERROR",
         ),
         ({"symbol": SYMBOL, "timeframe": "1H", "limit": 0}, 422, "VALIDATION_ERROR"),
+        # 極端的時間：同一條規則適用於所有時間參數
+        (
+            {"symbol": SYMBOL, "timeframe": "1H", "start": "0001-01-01T00:00:00+14:00"},
+            422,
+            "VALIDATION_ERROR",
+        ),
+        (
+            {"symbol": SYMBOL, "timeframe": "1H", "end": "9999-12-31T23:59:59-12:00"},
+            422,
+            "VALIDATION_ERROR",
+        ),
         ({"timeframe": "1H"}, 422, "VALIDATION_ERROR"),
         # 控制字元要在驗證階段擋下，不可以傳到資料庫才出錯（500）
         ({"symbol": "BTC\x00", "timeframe": "1H"}, 422, "VALIDATION_ERROR"),
@@ -209,6 +220,17 @@ async def test_sync_creates_and_dispatches_one_job_per_target(
     assert {task for task, _ in dispatched_jobs} == {"market.run_sync_job"}
 
 
+async def test_sync_exchange_code_is_not_case_sensitive(
+    api_client: AsyncClient, seeded: int, dispatched_jobs: list[tuple[str, str]]
+) -> None:
+    response = await api_client.post(
+        "/api/v1/market/sync", json=sync_payload(exchange="OKX"), headers=ADMIN
+    )
+
+    assert response.status_code == 202
+    assert len(dispatched_jobs) == len(response.json()["data"]) == 3
+
+
 async def test_sync_request_is_recorded_in_the_audit_log(
     api_client: AsyncClient, seeded: int, async_db: AsyncSession
 ) -> None:
@@ -233,6 +255,8 @@ async def test_sync_request_is_recorded_in_the_audit_log(
         ({"mode": "snapshot"}, 422),  # snapshot 由系統依資料類型決定，不能由請求指定
         ({"mode": "incremental"}, 422),  # 增量同步的起點由系統決定，不接受 start
         ({"start": "2999-01-01T00:00:00Z", "end": None}, 422),  # 起點在未來
+        ({"start": "0001-01-01T00:00:00+14:00"}, 422),  # 極端的時間
+        ({"end": "9999-12-31T23:59:59-12:00"}, 422),
         ({"timeframes": ["1H"] * 50}, 422),
         ({"data_types": ["candles"] * 50}, 422),
         ({"symbols": ["NOPE-USDT-SWAP"]}, 404),

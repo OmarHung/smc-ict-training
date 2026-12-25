@@ -17,6 +17,13 @@ from app.models.analysis import (
     SwingPointRecord,
     TradingSessionRecord,
 )
+from app.models.dataset import (
+    DatasetVersion,
+    DetectedSetupRecord,
+    FeatureDataset,
+    FeatureRecord,
+    LabelRecord,
+)
 from app.models.market import (
     DataQualityReport,
     DataSyncJob,
@@ -34,10 +41,15 @@ __all__ = [
     "Base",
     "DataQualityReport",
     "DataSyncJob",
+    "DatasetVersion",
+    "DetectedSetupRecord",
     "DisplacementRecord",
     "Exchange",
     "FairValueGapRecord",
+    "FeatureDataset",
+    "FeatureRecord",
     "FundingRateRecord",
+    "LabelRecord",
     "LiquidityEventRecord",
     "LiquidityZoneRecord",
     "MarketCandle",

@@ -1,8 +1,11 @@
 """統一的 API 回應格式（envelope）。"""
 
-from typing import Any, Generic, TypeVar
+from datetime import datetime
+from typing import Annotated, Any, Generic, TypeVar
 
-from pydantic import BaseModel
+from pydantic import AfterValidator, AwareDatetime, BaseModel
+
+from app.core.timeframes import UNSUPPORTED_TIME_MESSAGE, is_supported_time
 
 T = TypeVar("T")
 
@@ -12,6 +15,26 @@ MAX_SYMBOL_LENGTH = 64
 MAX_EXCHANGE_LENGTH = 32
 SYMBOL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
 EXCHANGE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"
+
+
+def _require_supported_time(value: datetime) -> datetime:
+    if not is_supported_time(value):
+        raise ValueError(UNSUPPORTED_TIME_MESSAGE)
+    return value
+
+
+# 所有時間參數共用：必須帶時區，而且落在系統接受的年份之內
+SupportedTime = Annotated[AwareDatetime, AfterValidator(_require_supported_time)]
+
+
+def _require_storable_text(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("不可包含 NUL 字元（\\u0000）")
+    return value
+
+
+# 使用者輸入、會存進資料庫的自由文字：資料庫的文字欄位不接受 NUL，在驗證階段就拒絕
+StorableText = Annotated[str, AfterValidator(_require_storable_text)]
 
 
 class ErrorInfo(BaseModel):

@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from pydantic import AwareDatetime
 
 from app.api.v1.params import (
     TIMEFRAME_DESCRIPTION,
@@ -23,7 +22,10 @@ from app.api.v1.params import (
 from app.core.errors import AppError
 from app.core.jobs import JobStatus
 from app.core.security import require_admin
+from app.core.trading import TradeDirection
+from app.modules.setups.types import SetupStatus
 from app.repositories.analysis import ResultWindow
+from app.repositories.datasets import SetupFilter
 from app.schemas.analysis import (
     AnalysisRequest,
     AnalysisRunDetailOut,
@@ -35,8 +37,9 @@ from app.schemas.analysis import (
     StructureOut,
     ZoneOut,
 )
-from app.schemas.common import ApiResponse, ok
-from app.services import analysis_api
+from app.schemas.common import ApiResponse, SupportedTime, ok
+from app.schemas.dataset import SetupDefinitionOut, SetupOut
+from app.services import analysis_api, dataset_api
 from app.services.analysis_api import RunContext
 from app.services.job_dispatch import JobDispatcher, get_job_dispatcher
 
@@ -46,6 +49,7 @@ DEFAULT_RESULT_LIMIT = 500
 MAX_RESULT_LIMIT = 5000
 DEFAULT_LIST_LIMIT = 50
 MAX_LIST_LIMIT = 200
+DEFINITION_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
 TimeframeQuery = Annotated[str, Query(description=TIMEFRAME_DESCRIPTION)]
 OpenOnly = Annotated[
@@ -68,10 +72,10 @@ async def result_query(
     run_id: Annotated[
         uuid.UUID | None, Query(description="指定某一次分析；省略時使用最新完成的一次")
     ] = None,
-    start: Annotated[AwareDatetime | None, Query(description="視窗起點（含，需含時區）")] = None,
-    end: Annotated[AwareDatetime | None, Query(description="視窗終點（不含，需含時區）")] = None,
+    start: Annotated[SupportedTime | None, Query(description="視窗起點（含，需含時區）")] = None,
+    end: Annotated[SupportedTime | None, Query(description="視窗終點（不含，需含時區）")] = None,
     as_of: Annotated[
-        AwareDatetime | None, Query(description="只看這個時刻已經確認的結果（需含時區）")
+        SupportedTime | None, Query(description="只看這個時刻已經確認的結果（需含時區）")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_RESULT_LIMIT)] = DEFAULT_RESULT_LIMIT,
 ) -> ResultQuery:
@@ -272,3 +276,66 @@ async def get_snapshot(
         bias_timeframes=chosen,
     )
     return ok(snapshot)
+
+
+@router.get(
+    "/setups",
+    response_model=ApiResponse[list[SetupOut]],
+    summary="交易 Setup：進場區域、停損、停利、條件與事後的結果",
+)
+async def get_setups(
+    db: Db,
+    settings: AppSettings,
+    symbol: SymbolQuery,
+    exchange: ExchangeQuery = None,
+    timeframe: Annotated[str | None, Query(description=TIMEFRAME_DESCRIPTION)] = None,
+    dataset_version_id: Annotated[
+        uuid.UUID | None,
+        Query(description="指定資料集版本；省略時使用最新建好、而且包含這個標的的版本"),
+    ] = None,
+    definition: Annotated[
+        str | None, Query(pattern=DEFINITION_PATTERN, description="Setup 定義的名稱")
+    ] = None,
+    direction: TradeDirection | None = None,
+    setup_status: Annotated[
+        SetupStatus | None,
+        Query(alias="status", description="valid / rejected / excluded；省略時全部回傳"),
+    ] = None,
+    start: Annotated[
+        SupportedTime | None, Query(description="成立時間不早於這個時刻（需含時區）")
+    ] = None,
+    end: Annotated[
+        SupportedTime | None, Query(description="成立時間早於這個時刻（需含時區）")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_RESULT_LIMIT)] = DEFAULT_RESULT_LIMIT,
+) -> ApiResponse[list[SetupOut]]:
+    """Setup 來自資料集的建置（`POST /datasets/build`），不是即時偵測。
+
+    每個 Setup 的內容是成立當下已經知道的事；`label` 與 `invalidated_at` 是之後才發生的。
+    """
+    context = await dataset_api.resolve_version(
+        db,
+        exchange_code=exchange or settings.default_exchange,
+        symbol=symbol,
+        version_id=dataset_version_id,
+    )
+    filters = SetupFilter(
+        symbol=symbol,
+        timeframe=timeframe_param(timeframe).value if timeframe else None,
+        definition=definition,
+        direction=direction.value if direction else None,
+        status=setup_status.value if setup_status else None,
+        start=start,
+        end=end,
+    )
+    setups, truncated = await dataset_api.list_setups(db, context, filters, limit=limit)
+    return ok(setups, meta=dataset_api.setups_meta(context, truncated=truncated))
+
+
+@router.get(
+    "/setup-definitions",
+    response_model=ApiResponse[list[SetupDefinitionOut]],
+    summary="隨程式提供的 Setup 定義（可以用名稱放進資料集配方）",
+)
+async def get_setup_definitions() -> ApiResponse[list[SetupDefinitionOut]]:
+    return ok(dataset_api.list_setup_definitions())

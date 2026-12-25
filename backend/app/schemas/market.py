@@ -5,7 +5,6 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Self
 
 from pydantic import (
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -20,6 +19,7 @@ from app.schemas.common import (
     MAX_EXCHANGE_LENGTH,
     MAX_SYMBOL_LENGTH,
     SYMBOL_PATTERN,
+    SupportedTime,
 )
 from app.services.market_sync import SyncDataType, SyncMode
 
@@ -83,8 +83,8 @@ class SyncRequest(BaseModel):
         max_length=len(SyncDataType),
     )
     mode: SyncMode = SyncMode.BACKFILL
-    start: AwareDatetime | None = None
-    end: AwareDatetime | None = None
+    start: SupportedTime | None = None
+    end: SupportedTime | None = None
 
     @field_validator("timeframes", mode="before")
     @classmethod
