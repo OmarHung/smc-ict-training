@@ -1,5 +1,6 @@
 """流動性價位、Raid / Sweep，以及前一日 / 週 / 月高低點的測試。"""
 
+import random
 from datetime import UTC, datetime
 
 import pytest
@@ -422,6 +423,91 @@ class TestEqualHighsAndLows:
         events = book.add_swing(swing(SwingKind.LOW, 100.0, 8), atr=2.0)
 
         assert [level.kind for level in levels_of(events)] == [LiquidityKind.SWING]
+
+
+class ScanningBook(LiquidityBook):
+    """對照組：逐一檢查每一個價位來找 Equal 的對象——最直接、也最慢的做法。"""
+
+    def _closest_equal(
+        self, side: LiquiditySide, scope: Scope, price: float, atr: float | None
+    ) -> LiquidityLevel | None:
+        if atr is None or atr <= 0:
+            return None
+        tolerance = self._config.equal_tolerance_atr * atr
+        candidates = [
+            level
+            for level in self.levels()
+            if level.side is side
+            and level.scope is scope
+            and level.status is LiquidityStatus.INTACT
+            and level.kind in (LiquidityKind.SWING, LiquidityKind.EQUAL)
+            and abs(level.price - price) <= tolerance
+        ]
+        if not candidates:
+            return None
+        return max(candidates, key=lambda level: (level.touches, -abs(level.price - price)))
+
+
+class TestChoosingTheEqualLevel:
+    def test_among_equally_close_levels_the_earliest_one_is_matched(self) -> None:
+        book = LiquidityBook(LiquidityConfig(equal_tolerance_atr=0.5))  # 容許 1.0
+        book.add_swing(swing(SwingKind.HIGH, 100.0, 1), atr=2.0)
+        book.add_swing(swing(SwingKind.HIGH, 102.0, 8), atr=2.0)  # 與 100 相差 2，不是 Equal
+
+        _, equal_level = levels_of(book.add_swing(swing(SwingKind.HIGH, 101.0, 15), atr=2.0))
+
+        assert equal_level.time == bar_time(1)  # 兩個都相差 1.0：取較早建立的 100
+        assert (equal_level.price, equal_level.lower, equal_level.touches) == (101.0, 100.0, 2)
+
+    def test_level_with_more_touches_is_matched_before_a_closer_one(self) -> None:
+        book = LiquidityBook(LiquidityConfig(equal_tolerance_atr=0.5))  # 容許 1.0
+        book.add_swing(swing(SwingKind.HIGH, 100.0, 1), atr=2.0)
+        book.add_swing(swing(SwingKind.HIGH, 100.1, 8), atr=2.0)  # EQH×2 @ 100.1
+        book.add_swing(swing(SwingKind.HIGH, 101.5, 15), atr=2.0)  # 距離 1.4，獨立的高點
+
+        _, equal_level = levels_of(book.add_swing(swing(SwingKind.HIGH, 100.9, 22), atr=2.0))
+
+        # 101.5 比較近（0.6），但 EQH×2 已經有兩次觸碰：延伸它而不是另起一組
+        assert (equal_level.touches, equal_level.label) == (3, "EQH×3")
+        assert (equal_level.price, equal_level.time) == (100.9, bar_time(1))
+
+    @pytest.mark.parametrize("seed", [1, 2, 3])
+    def test_matching_gives_the_same_levels_as_checking_every_level(self, seed: int) -> None:
+        """找 Equal 對象時只看價格相近的價位；結果必須與逐一檢查全部價位完全相同。"""
+        config = LiquidityConfig(equal_tolerance_atr=0.25, reclaim_window=2)
+        book, reference = LiquidityBook(config), ScanningBook(config)
+        randomness = random.Random(seed)
+        price = 100.0
+        produced: list[list[EngineEvent]] = []
+        expected: list[list[EngineEvent]] = []
+
+        for index in range(600):
+            # 價格取到小數一位：容易出現距離相同、需要用先後順序決定的情況
+            close = round(price + randomness.uniform(-1.5, 1.5), 1)
+            high = round(max(price, close) + randomness.uniform(0.0, 1.0), 1)
+            low = round(min(price, close) - randomness.uniform(0.0, 1.0), 1)
+            candle = make_bar(index, price, high, low, close)
+            produced.append(book.update(candle))
+            expected.append(reference.update(candle))
+            if randomness.random() < 0.6:
+                kind = randomness.choice([SwingKind.HIGH, SwingKind.LOW])
+                found = swing(
+                    kind,
+                    high if kind is SwingKind.HIGH else low,
+                    index,
+                    confirmed=index,
+                    scope=randomness.choice([Scope.INTERNAL, Scope.EXTERNAL]),
+                )
+                atr = randomness.choice([None, 1.0, 2.0, 4.0])
+                produced.append(book.add_swing(found, atr))
+                expected.append(reference.add_swing(found, atr))
+            price = close
+
+        assert produced == expected
+        assert book.levels() == reference.levels()
+        equal_levels = [level for level in book.levels() if level.kind is LiquidityKind.EQUAL]
+        taken = [level for level in book.levels() if level.status is not LiquidityStatus.INTACT]
+        assert len(equal_levels) > 20 and len(taken) > 100  # 這段資料確實有東西可以比
 
 
 def period_bars(

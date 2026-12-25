@@ -1,7 +1,7 @@
 """分析用的資料存取：讀取已收盤的 K 線（給規則引擎），以及查詢分析結果。"""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -83,6 +83,9 @@ class ResultWindow:
       也就是建立時間 < end，而且在 start 之前還沒有結束（失效、過期或被取走）。
     - `as_of`：只看那個時刻已經確認的結果。
     - `open_only`：只留在 `as_of`（省略時為分析結束時）仍然有效的區域 / 尚未被取走的價位。
+
+    `start` 不可以晚於 `as_of`：視窗從 `as_of` 之後才開始時，「哪些項目在視窗內還存在」
+    取決於 `as_of` 之後才發生的事（它們何時失效、何時被取走），等於透露了未來。
     """
 
     start: datetime | None = None
@@ -90,6 +93,12 @@ class ResultWindow:
     as_of: datetime | None = None
     limit: int = 500
     open_only: bool = False
+
+    def __post_init__(self) -> None:
+        if self.limit < 1:
+            raise ValueError("limit 必須 >= 1")
+        if self.start is not None and self.as_of is not None and self.start > self.as_of:
+            raise ValueError("start 不可晚於 as_of：視窗不能從 as_of 之後才開始")
 
 
 def latest_succeeded_run_stmt(symbol_id: int, timeframe: Timeframe) -> Select[tuple[AnalysisRun]]:
@@ -106,8 +115,13 @@ def latest_succeeded_run_stmt(symbol_id: int, timeframe: Timeframe) -> Select[tu
 
 
 def _newest(stmt: Select[Any], model: Any, limit: int) -> Select[Any]:
-    """最新的 `limit` 筆（呼叫端再反轉成由舊到新）。"""
-    return stmt.order_by(model.confirmed_at.desc(), model.id.desc()).limit(limit)
+    """最新的 `limit` 筆，另外多取一筆讓呼叫端知道結果有沒有被截斷（見 `newest_rows`）。"""
+    return stmt.order_by(model.confirmed_at.desc(), model.id.desc()).limit(limit + 1)
+
+
+def newest_rows(rows: Sequence[Any], limit: int) -> tuple[list[Any], bool]:
+    """把查詢結果整理成（由舊到新的最新 `limit` 筆, 是否還有更舊的沒有回傳）。"""
+    return list(reversed(rows[:limit])), len(rows) > limit
 
 
 def events_stmt(model: Any, run_id: uuid.UUID, window: ResultWindow) -> Select[Any]:

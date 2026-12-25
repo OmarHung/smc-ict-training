@@ -4,13 +4,14 @@
 """
 
 import uuid
+from collections import Counter
 from datetime import datetime
 from typing import Any
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -20,12 +21,14 @@ from app.core.timeframes import Timeframe
 from app.models import AnalysisRun, AuditLog
 from app.modules.smc.config import SmcConfig
 from app.modules.smc.config_io import config_from_dict
-from app.modules.smc.types import Bar
+from app.modules.smc.types import Bar, EngineEvent, EventType
 from app.repositories.market_data import find_symbol
 from app.schemas.analysis import AnalysisRequest
 from app.services import analysis_api
-from app.services.analysis_run import run_analysis
+from app.services.analysis_run import AnalysisError, create_analysis_run, run_analysis
 from app.services.bootstrap import ensure_reference_data
+from app.services.job_dispatch import DISPATCH_FAILED_MESSAGE, dispatch_all
+from app.workers.analysis_tasks import RUN_ANALYSIS_TASK
 from tests.conftest import TEST_ADMIN_KEY
 from tests.fixtures.analysis import engine_output, priced_bars, store_bars
 from tests.fixtures.bars import bar_time, close_time, ohlc_bars
@@ -39,6 +42,15 @@ ADMIN = {"X-API-Key": TEST_ADMIN_KEY}
 MAX_BARS = 10_000
 SMALL_SETTINGS = SMALL.to_dict()
 TARGET = {"symbol": SYMBOL, "timeframe": "15m"}
+# 每筆事件各自存成一列的結果類型（區域與流動性價位存的是最後的狀態，另外比對）
+COUNTED_EVENTS = (
+    EventType.SWING,
+    EventType.STRUCTURE_BREAK,
+    EventType.DISPLACEMENT,
+    EventType.DEALING_RANGE,
+    EventType.SESSION_CLOSED,
+    EventType.OPEN_PRICE,
+)
 
 
 def iso(moment: datetime) -> str:
@@ -230,6 +242,16 @@ async def test_run_request_without_settings_uses_the_defaults(
         ({"start": iso(bar_time(100))}, 422, "NO_CANDLES"),
         ({"symbol": "NOPE-USDT-SWAP"}, 404, "NOT_FOUND"),
         ({"exchange": "unknown-exchange"}, 404, "NOT_FOUND"),
+        # 打錯的欄位名稱不可以被忽略（否則會對全部歷史執行）
+        ({"timeframe": "15m"}, 422, "VALIDATION_ERROR"),
+        ({"from": iso(bar_time(4))}, 422, "VALIDATION_ERROR"),
+        # 極端的時間、控制字元：要在驗證階段擋下，不可以變成 500
+        ({"start": "0001-01-01T00:00:00+14:00"}, 422, "VALIDATION_ERROR"),
+        ({"end": "9999-12-31T23:59:59-12:00"}, 422, "VALIDATION_ERROR"),
+        ({"symbol": "BTC\x00USDT"}, 422, "VALIDATION_ERROR"),
+        ({"exchange": "okx\x00"}, 422, "VALIDATION_ERROR"),
+        ({"config": {"displacement": {"min_body_atr": "inf"}}}, 422, "VALIDATION_ERROR"),
+        ({"config": {"history_size": 10**30}}, 422, "VALIDATION_ERROR"),
     ],
 )
 async def test_invalid_run_requests_create_nothing(
@@ -304,6 +326,225 @@ async def test_dispatch_failure_marks_the_runs_failed_and_reports_it(
     (run,) = (await async_db.scalars(select(AnalysisRun))).all()
     assert run.status == "failed"
     assert "secret" not in (run.error_message or "")
+
+
+async def test_dispatch_failure_reports_which_runs_were_sent(
+    async_db: AsyncSession, settings: Settings
+) -> None:
+    await seed(
+        async_db,
+        settings,
+        {
+            Timeframe.M15: ohlc_bars(SCENARIO),
+            Timeframe.H1: ohlc_bars(SCENARIO, timeframe=Timeframe.H1),
+        },
+    )
+    sent: list[str] = []
+
+    def queue_that_goes_down(task_name: str, job_id: str) -> str:
+        if sent:
+            raise ConnectionError("連線中斷")
+        sent.append(job_id)
+        return "task-1"
+
+    with pytest.raises(AppError) as caught:
+        await analysis_api.request_analysis(
+            async_db,
+            AnalysisRequest(symbol=SYMBOL, timeframes=["15m", "1H"]),
+            exchange_code=settings.default_exchange,
+            actor="admin",
+            request_ip=None,
+            dispatch=queue_that_goes_down,
+            max_bars=MAX_BARS,
+        )
+
+    runs = {run.timeframe: run for run in (await async_db.scalars(select(AnalysisRun))).all()}
+    assert caught.value.details == {
+        "dispatched": [str(runs["15m"].id)],
+        "not_dispatched": [str(runs["1H"].id)],
+    }
+    assert (runs["15m"].status, runs["1H"].status) == ("pending", "failed")
+
+
+async def test_dispatch_failure_leaves_a_run_the_worker_already_started(
+    async_db: AsyncSession, seeded: int
+) -> None:
+    """佇列回報失敗、訊息其實已經送達時，worker 可能已經在執行：它的狀態不可以被蓋成失敗。"""
+
+    def unreachable_queue(task_name: str, job_id: str) -> str:
+        raise TimeoutError("等不到佇列的回應")
+
+    run = await async_db.run_sync(
+        lambda session: create_analysis_run(
+            session,
+            symbol_id=seeded,
+            timeframe=Timeframe.M15,
+            config=SMALL,
+            requested_by="admin",
+            range_start=None,
+            range_end=None,
+        )
+    )
+    await async_db.commit()
+    # worker 在另一個連線把它改成執行中；API 手上的物件還停在 pending
+    await async_db.execute(
+        update(AnalysisRun)
+        .where(AnalysisRun.id == run.id)
+        .values(status="running")
+        .execution_options(synchronize_session=False)
+    )
+
+    with pytest.raises(AppError):
+        await dispatch_all(
+            async_db, [run], RUN_ANALYSIS_TASK, unreachable_queue, description="分析"
+        )
+
+    await async_db.refresh(run)
+    assert (run.status, run.error_message) == ("running", None)
+
+
+# ---- 重新執行 ----
+async def created_run(api_client: AsyncClient) -> dict[str, Any]:
+    response = await api_client.post("/api/v1/analysis/run", json=run_payload(), headers=ADMIN)
+    assert response.status_code == 202, response.text
+    (run,) = response.json()["data"]
+    return run
+
+
+async def fail_run(async_db: AsyncSession, run_id: str) -> None:
+    """讓分析真的失敗一次：K 線數量超過這次執行允許的上限。"""
+
+    def work(session: Session) -> None:
+        with pytest.raises(AnalysisError):
+            run_analysis(session, uuid.UUID(run_id), max_bars=1)
+
+    await async_db.run_sync(work)
+    await async_db.commit()
+
+
+async def retry(api_client: AsyncClient, run_id: str, **kwargs: Any) -> Any:
+    return await api_client.post(f"/api/v1/analysis/runs/{run_id}/retry", **kwargs)
+
+
+async def test_retry_requires_the_admin_key(
+    api_client: AsyncClient,
+    async_db: AsyncSession,
+    seeded: int,
+    dispatched_jobs: list[tuple[str, str]],
+) -> None:
+    run = await created_run(api_client)
+    await fail_run(async_db, run["id"])
+
+    response = await retry(api_client, run["id"])
+
+    assert response.status_code == 401
+    assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])]  # 只有建立時的那一次
+    assert (await async_db.scalars(select(AnalysisRun.status))).all() == ["failed"]
+
+
+async def test_failed_run_can_be_run_again(
+    api_client: AsyncClient,
+    async_db: AsyncSession,
+    seeded: int,
+    dispatched_jobs: list[tuple[str, str]],
+) -> None:
+    run = await created_run(api_client)
+    await fail_run(async_db, run["id"])
+
+    response = await retry(api_client, run["id"], headers=ADMIN)
+
+    retried = response.json()["data"]
+    assert response.status_code == 202, response.text
+    assert (retried["id"], retried["status"]) == (run["id"], "pending")
+    assert (retried["error_message"], retried["finished_at"]) == (None, None)
+    assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])] * 2
+
+    await execute_pending(async_db, [run["id"]])
+    detail = (await api_client.get(f"/api/v1/analysis/runs/{run['id']}")).json()["data"]
+    assert (detail["status"], detail["attempts"], detail["error_message"]) == ("succeeded", 2, None)
+    assert detail["bars_processed"] == len(SCENARIO)
+
+
+async def test_retry_is_recorded_in_the_audit_log(
+    api_client: AsyncClient, async_db: AsyncSession, seeded: int
+) -> None:
+    run = await created_run(api_client)
+    await fail_run(async_db, run["id"])
+
+    await retry(api_client, run["id"], headers=ADMIN)
+
+    entry = (
+        await async_db.scalars(select(AuditLog).where(AuditLog.action == "analysis.run.retry"))
+    ).one()
+    assert (entry.actor, entry.target_type, entry.target_id) == ("admin", "analysis_run", run["id"])
+    assert entry.detail == {"previous_status": "failed"}
+
+
+@pytest.mark.parametrize("stuck_status", ["pending", "running"])
+async def test_run_that_never_finished_is_sent_to_the_worker_again(
+    api_client: AsyncClient,
+    async_db: AsyncSession,
+    seeded: int,
+    dispatched_jobs: list[tuple[str, str]],
+    stuck_status: str,
+) -> None:
+    """訊息遺失（pending）或 worker 中斷（running）：再送一次，狀態交給 worker 決定。"""
+    run = await created_run(api_client)
+    await async_db.execute(update(AnalysisRun).values(status=stuck_status))
+    await async_db.commit()
+
+    response = await retry(api_client, run["id"], headers=ADMIN)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["data"]["status"] == stuck_status
+    assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])] * 2
+
+
+async def test_finished_run_cannot_be_run_again(
+    api_client: AsyncClient,
+    async_db: AsyncSession,
+    seeded: int,
+    dispatched_jobs: list[tuple[str, str]],
+) -> None:
+    (run,) = await analyse(api_client, async_db)
+
+    response = await retry(api_client, run["id"], headers=ADMIN)
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "RUN_ALREADY_SUCCEEDED"
+    assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])]
+    assert (await async_db.scalars(select(AuditLog.action))).all() == ["analysis.run.request"]
+
+
+async def test_retry_of_an_unknown_run_is_404(api_client: AsyncClient, seeded: int) -> None:
+    response = await retry(api_client, str(uuid.uuid4()), headers=ADMIN)
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+async def test_retry_that_cannot_be_dispatched_leaves_the_run_failed(
+    api_client: AsyncClient, async_db: AsyncSession, seeded: int
+) -> None:
+    def unreachable_queue(task_name: str, job_id: str) -> str:
+        raise ConnectionError("連線被拒絕")
+
+    run = await created_run(api_client)
+    await fail_run(async_db, run["id"])
+
+    with pytest.raises(AppError) as caught:
+        await analysis_api.retry_analysis(
+            async_db,
+            uuid.UUID(run["id"]),
+            actor="admin",
+            request_ip=None,
+            dispatch=unreachable_queue,
+        )
+
+    assert (caught.value.code, caught.value.status_code) == ("DISPATCH_FAILED", 503)
+    stored = (await async_db.scalars(select(AnalysisRun))).one()
+    await async_db.refresh(stored)
+    assert (stored.status, stored.error_message) == ("failed", DISPATCH_FAILED_MESSAGE)
 
 
 # ---- 分析紀錄 ----
@@ -388,6 +629,7 @@ async def test_structure_returns_swings_breaks_and_displacements_in_time_order(
         "config_fingerprint": SMALL.fingerprint(),
         "analysed_until": iso(close_time(8)),
         "as_of": iso(close_time(8)),
+        "truncated": False,
     }
 
 
@@ -622,6 +864,74 @@ async def test_invalid_result_queries_are_rejected(
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("runs", {"symbol": "BTC\x00"}),
+        ("structure", {"symbol": "BTC\x00", "timeframe": "15m"}),
+        ("fvg", {"symbol": SYMBOL, "timeframe": "15m", "exchange": "okx\x00"}),
+        ("snapshot", {"symbol": "BTC\x00"}),
+        ("snapshot", {"symbol": SYMBOL, "exchange": "o kx"}),
+    ],
+)
+async def test_names_with_unexpected_characters_are_rejected(
+    api_client: AsyncClient, analysed: str, path: str, params: dict[str, str]
+) -> None:
+    response = await api_client.get(f"/api/v1/analysis/{path}", params=params)
+
+    assert response.status_code == 422
+
+
+# ---- 視窗與 as_of：不可以透露 as_of 之後的事 ----
+@pytest.mark.leakage
+@pytest.mark.parametrize(
+    "path", ["fvg", "order-blocks", "liquidity", "structure", "premium-discount", "sessions"]
+)
+async def test_window_starting_after_as_of_is_rejected(
+    api_client: AsyncClient, analysed: str, path: str
+) -> None:
+    """視窗從 as_of 之後才開始時，「哪些區域還在」取決於 as_of 之後發生的事，所以不接受。"""
+    response = await api_client.get(
+        f"/api/v1/analysis/{path}",
+        params={**TARGET, "as_of": iso(close_time(5)), "start": iso(close_time(8))},
+    )
+
+    assert response.status_code == 422
+    assert "as_of" in response.json()["error"]["message"]
+
+
+@pytest.mark.leakage
+async def test_window_cannot_reveal_what_happens_after_as_of(
+    api_client: AsyncClient, analysed: str
+) -> None:
+    """第 5 根收盤時缺口 2 仍然有效；視窗怎麼設，都看不出它之後會在第 7 根失效。"""
+    moment = iso(close_time(5))
+
+    gaps = (await get(api_client, "fvg", as_of=moment, start=moment))["data"]
+    levels = (await get(api_client, "liquidity", as_of=moment, start=moment))["data"]["levels"]
+
+    assert [(g["id"], g["status"], g["invalidated_at"]) for g in gaps] == [(2, "active", None)]
+    # 價位 2 在第 8 根才被取走：此刻仍然是未被取走的
+    assert [(lv["id"], lv["status"], lv["raided_at"]) for lv in levels] == [(2, "intact", None)]
+
+
+# ---- 筆數上限 ----
+async def test_meta_says_when_results_were_cut_by_the_limit(
+    api_client: AsyncClient, analysed: str
+) -> None:
+    cut = await get(api_client, "structure", limit=2)  # 有 3 個 Swing
+    whole = await get(api_client, "structure")
+    exactly = await get(api_client, "fvg", limit=3)  # 正好 3 個缺口：沒有被截斷
+    one_short = await get(api_client, "fvg", limit=2)
+
+    assert cut["meta"]["truncated"] is True
+    assert whole["meta"]["truncated"] is False
+    assert exactly["meta"]["truncated"] is False
+    assert [g["id"] for g in exactly["data"]] == [2, 3, 5]
+    assert one_short["meta"]["truncated"] is True
+    assert [g["id"] for g in one_short["data"]] == [3, 5]
+
+
 # ---- 預設設定：Dealing Range、時段、開盤價 ----
 @pytest_asyncio.fixture
 async def default_run(
@@ -664,34 +974,64 @@ async def test_sessions_endpoint_returns_closed_sessions_and_opening_prices(
     assert all(item["price"] == by_open_time[item["candle_time"]] for item in daily)
 
 
+def time_text(moment: datetime | None) -> str | None:
+    return iso(moment) if moment else None
+
+
+def count_by_type(events: list[EngineEvent]) -> Counter[EventType]:
+    return Counter(event.type for event in events)
+
+
 @pytest.mark.leakage
 async def test_as_of_results_equal_an_analysis_that_never_saw_later_candles(
     api_client: AsyncClient, default_run: tuple[str, list[Bar]]
 ) -> None:
-    """API 回傳的「T 時刻狀態」必須和「只給到 T 為止的 K 線」直接執行引擎的結果一致。"""
+    """API 回傳的「T 時刻狀態」必須和「只給到 T 為止的 K 線」直接執行引擎的結果一致。
+
+    比對每個區域與價位的狀態和所有時間欄位，以及每一類事件的筆數。
+    """
     _, bars = default_run
 
-    for cut in (60, 150, 275, 399):
+    for cut in range(40, len(bars) + 1, 24):
         moment = bars[cut - 1].close_time
-        engine, _ = engine_output(bars[:cut], SmcConfig())
+        engine, events = engine_output(bars[:cut], SmcConfig())
+        expected = count_by_type(events)
         params = {"as_of": iso(moment), "limit": 5000}
 
         gaps = (await get(api_client, "fvg", **params))["data"]
         blocks = (await get(api_client, "order-blocks", **params))["data"]
         liquidity = (await get(api_client, "liquidity", **params))["data"]
         structure = (await get(api_client, "structure", **params))["data"]
+        ranges = (await get(api_client, "premium-discount", **params))["data"]
+        sessions = (await get(api_client, "sessions", **params))["data"]
 
         zones = {zone["id"]: zone for zone in [*gaps, *blocks]}
         assert sorted(zones) == [zone.id for zone in engine.zones()], cut
         for zone in engine.zones():
             shown = zones[zone.id]
             assert shown["status"] == zone.status.value, (cut, zone.id)
-            assert shown["mitigated_at"] == (zone.mitigated_at and iso(zone.mitigated_at))
-            assert shown["invalidated_at"] == (zone.invalidated_at and iso(zone.invalidated_at))
-            assert shown["filled_at"] == (zone.filled_at and iso(zone.filled_at))
-        assert [(level["id"], level["status"]) for level in liquidity["levels"]] == [
-            (level.id, level.status.value) for level in engine.liquidity_levels()
+            assert shown["mitigated_at"] == time_text(zone.mitigated_at), (cut, zone.id)
+            assert shown["invalidated_at"] == time_text(zone.invalidated_at), (cut, zone.id)
+            assert shown["filled_at"] == time_text(zone.filled_at), (cut, zone.id)
+            assert shown["expired_at"] == time_text(zone.expired_at), (cut, zone.id)
+        assert [
+            (level["id"], level["status"], level["raided_at"], level["swept_at"])
+            for level in liquidity["levels"]
+        ] == [
+            (level.id, level.status.value, time_text(level.raided_at), time_text(level.swept_at))
+            for level in engine.liquidity_levels()
         ], cut
+        assert {
+            EventType.SWING: len(structure["swings"]),
+            EventType.STRUCTURE_BREAK: len(structure["breaks"]),
+            EventType.DISPLACEMENT: len(structure["displacements"]),
+            EventType.DEALING_RANGE: len(ranges),
+            EventType.SESSION_CLOSED: len(sessions["sessions"]),
+            EventType.OPEN_PRICE: len(sessions["opens"]),
+        } == {kind: expected[kind] for kind in COUNTED_EVENTS}, cut
+        assert len(liquidity["events"]) == (
+            expected[EventType.LIQUIDITY_RAID] + expected[EventType.LIQUIDITY_SWEEP]
+        ), cut
         latest = max(
             item["confirmed_at"]
             for group in (structure["swings"], structure["breaks"], liquidity["events"])

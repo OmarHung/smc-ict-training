@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from celery.signals import worker_ready
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -109,3 +110,73 @@ def test_worker_loads_the_analysis_task() -> None:
 
     assert analysis_tasks.RUN_ANALYSIS_TASK in celery_app.tasks
     assert "app.workers.analysis_tasks" in celery_app.conf.include
+
+
+def test_worker_startup_marks_interrupted_runs_as_failed(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    """worker 被強制結束時，執行到一半的分析會停在 running；下次啟動時要如實標成失敗。"""
+    run = pending_run(db_session, symbol)
+    run.status = JobStatus.RUNNING.value
+    db_session.flush()
+
+    analysis_tasks.recover_interrupted_runs()
+
+    assert run.status == JobStatus.FAILED
+    assert "中斷" in (run.error_message or "")
+
+
+def test_worker_startup_recovery_never_stops_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken_factory() -> None:
+        raise RuntimeError("資料庫連不上")
+
+    monkeypatch.setattr(analysis_tasks, "get_session_factory", lambda: broken_factory)
+
+    analysis_tasks.recover_interrupted_runs()  # 不拋出例外
+
+
+def test_worker_startup_recovery_survives_a_failing_check(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def failing_check(session: Session) -> list[uuid.UUID]:
+        raise RuntimeError("查詢失敗")
+
+    monkeypatch.setattr(analysis_tasks, "fail_interrupted_runs", failing_check)
+
+    analysis_tasks.recover_interrupted_runs()  # 不拋出例外
+
+    assert "檢查中斷的分析時發生錯誤" in caplog.text
+
+
+def test_interrupted_runs_are_checked_when_the_worker_is_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(analysis_tasks, "recover_interrupted_runs", lambda: calls.append("checked"))
+
+    worker_ready.send(sender="test-worker")
+
+    assert calls == ["checked"]
+
+
+def test_task_passes_the_configured_time_limit(
+    db_session: Session,
+    symbol: TradingSymbol,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    run = pending_run(db_session, symbol)
+    monkeypatch.setattr(settings, "analysis_time_limit_seconds", 0)
+
+    result = analysis_tasks.run_analysis_task(str(run.id))
+
+    assert result["status"] == "failed"
+    assert "時間上限" in result["error"]
+
+
+def test_task_has_a_hard_time_limit_above_the_configured_one(settings: Settings) -> None:
+    task = celery_app.tasks[analysis_tasks.RUN_ANALYSIS_TASK]
+
+    assert task.time_limit is not None
+    assert task.time_limit > settings.analysis_time_limit_seconds

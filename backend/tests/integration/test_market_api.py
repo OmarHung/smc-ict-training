@@ -139,6 +139,9 @@ async def test_candle_response_includes_close_time(api_client: AsyncClient, seed
         ),
         ({"symbol": SYMBOL, "timeframe": "1H", "limit": 0}, 422, "VALIDATION_ERROR"),
         ({"timeframe": "1H"}, 422, "VALIDATION_ERROR"),
+        # 控制字元要在驗證階段擋下，不可以傳到資料庫才出錯（500）
+        ({"symbol": "BTC\x00", "timeframe": "1H"}, 422, "VALIDATION_ERROR"),
+        ({"symbol": SYMBOL, "timeframe": "1H", "exchange": "okx\x00"}, 422, "VALIDATION_ERROR"),
     ],
 )
 async def test_invalid_candle_queries_are_rejected(
@@ -148,6 +151,23 @@ async def test_invalid_candle_queries_are_rejected(
 
     assert response.status_code == status
     assert response.json()["error"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("symbols", {"exchange": "okx\x00"}),
+        ("sync-jobs", {"symbol": "BTC\x00"}),
+        ("quality-reports", {"symbol": "BTC\x00"}),
+        ("capabilities", {"exchange": "okx\x00"}),
+    ],
+)
+async def test_names_with_control_characters_are_rejected(
+    api_client: AsyncClient, seeded: int, path: str, params: dict[str, str]
+) -> None:
+    response = await api_client.get(f"/api/v1/market/{path}", params=params)
+
+    assert response.status_code == 422
 
 
 # ---- sync ----
@@ -217,6 +237,8 @@ async def test_sync_request_is_recorded_in_the_audit_log(
         ({"data_types": ["candles"] * 50}, 422),
         ({"symbols": ["NOPE-USDT-SWAP"]}, 404),
         ({"exchange": "unknown-exchange"}, 404),
+        ({"symbols": ["BTC\x00USDT"]}, 422),
+        ({"exchange": "okx\x00"}, 422),
     ],
 )
 async def test_invalid_sync_requests_create_no_jobs(

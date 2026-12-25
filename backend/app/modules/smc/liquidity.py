@@ -18,6 +18,7 @@ Sweep 的條件可以調整（`LiquidityConfig`）：碰到就算或必須越過
 價位在建立它的那根 K 線收盤後才存在，只會被之後的 K 線取走；每個價位只會被取走一次。
 """
 
+import bisect
 import heapq
 from dataclasses import replace
 from datetime import datetime
@@ -40,11 +41,33 @@ from app.modules.smc.windows import Period, WindowRange, period_window, zone_inf
 
 _SIDE_OF_SWING = {SwingKind.HIGH: LiquiditySide.BUY_SIDE, SwingKind.LOW: LiquiditySide.SELL_SIDE}
 _EQUAL_LABEL = {LiquiditySide.BUY_SIDE: "EQH", LiquiditySide.SELL_SIDE: "EQL"}
+# 可以與新的 Swing 組成 Equal Highs / Lows 的價位種類
+_EQUAL_SOURCES = (LiquidityKind.SWING, LiquidityKind.EQUAL)
+# 依價格排序的（價格, 價位 id）
+PricedIds = list[tuple[float, int]]
 # 取走上方流動性之後的反轉是向下的 MSS；取走下方流動性之後是向上的 MSS
 _SIDE_CONFIRMED_BY = {
     Direction.BEARISH: LiquiditySide.BUY_SIDE,
     Direction.BULLISH: LiquiditySide.SELL_SIDE,
 }
+
+
+def _within(sources: PricedIds, price: float, tolerance: float) -> PricedIds:
+    """`sources`（依價格排序）之中，與 `price` 的差距不超過 `tolerance` 的項目。
+
+    從 `price` 的位置往兩邊走，遇到第一個超出範圍的就停——離得更遠的只會差得更多。
+    """
+    start = bisect.bisect_left(sources, price, key=lambda item: item[0])
+    found: PricedIds = []
+    index = start - 1
+    while index >= 0 and abs(sources[index][0] - price) <= tolerance:
+        found.append(sources[index])
+        index -= 1
+    index = start
+    while index < len(sources) and abs(sources[index][0] - price) <= tolerance:
+        found.append(sources[index])
+        index += 1
+    return found
 
 
 def _is_reclaimed(level: LiquidityLevel, bar: Bar) -> bool:
@@ -61,6 +84,9 @@ class LiquidityBook:
         # 尚未被取走的價位：BSL 由低到高、SSL 由高到低，離現價最近的在最前面
         self._buy_heap: list[tuple[float, int]] = []
         self._sell_heap: list[tuple[float, int]] = []
+        # 尚未被取走的 Swing / Equal 價位，依（方向、層級）分開並依價格排序。
+        # 找 Equal 的對象時只需要看價格相近的幾個，不必每次掃過歷來所有的價位。
+        self._equal_sources: dict[tuple[LiquiditySide, Scope], PricedIds] = {}
         # 已被越過、還在收回期限內的價位：id → 剩餘可收回的 K 線數
         self._awaiting_reclaim: dict[int, int] = {}
         # 已收回、還在等反方向 MSS 的價位：id → 剩餘的 K 線數
@@ -112,6 +138,8 @@ class LiquidityBook:
             heapq.heappush(self._buy_heap, (price, level.id))
         else:
             heapq.heappush(self._sell_heap, (-price, level.id))
+        if scope is not None and kind in _EQUAL_SOURCES:
+            bisect.insort(self._equal_sources.setdefault((side, scope), []), (price, level.id))
         return EngineEvent(EventType.LIQUIDITY_CREATED, created_at, level)
 
     def add_swing(self, swing: SwingPoint, atr: float | None) -> list[EngineEvent]:
@@ -164,18 +192,15 @@ class LiquidityBook:
         if atr is None or atr <= 0 or self._config.equal_tolerance_atr <= 0:
             return None
         tolerance = self._config.equal_tolerance_atr * atr
-        candidates = [
-            level
-            for level in self._levels.values()
-            if level.side is side
-            and level.scope is scope
-            and level.status is LiquidityStatus.INTACT
-            and level.kind in (LiquidityKind.SWING, LiquidityKind.EQUAL)
-            and abs(level.price - price) <= tolerance
-        ]
-        if not candidates:
+        nearby = _within(self._equal_sources.get((side, scope), []), price, tolerance)
+        if not nearby:
             return None
-        return max(candidates, key=lambda level: (level.touches, -abs(level.price - price)))
+        # 觸碰次數最多 → 最接近 → 最早建立（id 最小）
+        _, best_id = max(
+            nearby,
+            key=lambda item: (self._levels[item[1]].touches, -abs(item[0] - price), -item[1]),
+        )
+        return self._levels[best_id]
 
     # ---- 取走流動性 ----
     def update(self, bar: Bar) -> list[EngineEvent]:
@@ -227,6 +252,7 @@ class LiquidityBook:
     def _raid(self, level: LiquidityLevel, bar: Bar) -> list[EngineEvent]:
         raided = replace(level, status=LiquidityStatus.RAIDED, raided_at=bar.close_time)
         self._levels[level.id] = raided
+        self._forget_equal_source(level)
         self._last_raid[level.side] = bar.close_time
         events = [EngineEvent(EventType.LIQUIDITY_RAID, bar.close_time, raided)]
 
@@ -240,6 +266,13 @@ class LiquidityBook:
         elif config.reclaim_window > 1:
             self._awaiting_reclaim[level.id] = config.reclaim_window - 1
         return events
+
+    def _forget_equal_source(self, level: LiquidityLevel) -> None:
+        """被取走的價位不能再與新的 Swing 組成 Equal。"""
+        if level.scope is None or level.kind not in _EQUAL_SOURCES:
+            return
+        sources = self._equal_sources[(level.side, level.scope)]
+        del sources[bisect.bisect_left(sources, (level.price, level.id))]
 
     def _reclaimed(self, level: LiquidityLevel, bar: Bar) -> list[EngineEvent]:
         """收回的條件已成立：直接算 Sweep，或開始等待反方向的 MSS。"""

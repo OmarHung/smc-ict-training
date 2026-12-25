@@ -270,5 +270,7 @@ class ResultWriter:
     def _send(self, model: type[Base]) -> None:
         buffer = self._buffers[model]
         if buffer:
-            self._session.execute(insert(model), buffer)
+            # render_nulls：空值照樣寫成 NULL。少了它，ORM 會依「哪些欄位是空的」把同一批
+            # 拆成許多小批，選填時間欄位多的資料表（區域、流動性價位）幾乎變成逐列寫入。
+            self._session.execute(insert(model).execution_options(render_nulls=True), buffer)
             self._buffers[model] = []

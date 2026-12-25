@@ -9,7 +9,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
@@ -155,3 +155,40 @@ async def test_api_connections_always_use_utc(database_defaulting_to_taipei_time
         get_async_engine.cache_clear()
 
     assert moment.utcoffset() == timedelta(0)
+
+
+FAILING_STATEMENT = text("SELECT 1 / :divisor, :note")
+PRIVATE_VALUE = "private-value-123"
+
+
+def test_worker_database_errors_do_not_show_the_values_that_were_sent(
+    migrated_database: str,
+) -> None:
+    """失敗的 SQL 會被記進日誌；語句可以出現，隨語句送出的資料不行。"""
+    get_engine.cache_clear()
+    engine = get_engine()
+    try:
+        with engine.connect() as connection, pytest.raises(DBAPIError) as caught:
+            connection.execute(FAILING_STATEMENT, {"divisor": 0, "note": PRIVATE_VALUE})
+    finally:
+        engine.dispose()
+        get_engine.cache_clear()
+
+    assert "SELECT 1 /" in str(caught.value)
+    assert PRIVATE_VALUE not in str(caught.value)
+
+
+async def test_api_database_errors_do_not_show_the_values_that_were_sent(
+    migrated_database: str,
+) -> None:
+    get_async_engine.cache_clear()
+    engine = get_async_engine()
+    try:
+        async with engine.connect() as connection:
+            with pytest.raises(DBAPIError) as caught:
+                await connection.execute(FAILING_STATEMENT, {"divisor": 0, "note": PRIVATE_VALUE})
+    finally:
+        await engine.dispose()
+        get_async_engine.cache_clear()
+
+    assert PRIVATE_VALUE not in str(caught.value)

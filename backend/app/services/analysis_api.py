@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from fastapi import status
 from sqlalchemy import select
@@ -37,6 +37,7 @@ from app.repositories.analysis import (
     events_stmt,
     latest_succeeded_run_stmt,
     liquidity_levels_stmt,
+    newest_rows,
     zones_stmt,
 )
 from app.repositories.market_data import symbol_stmt
@@ -65,7 +66,19 @@ from app.services.job_dispatch import JobDispatcher, dispatch_all
 from app.workers.analysis_tasks import RUN_ANALYSIS_TASK
 
 ANALYSIS_AUDIT_ACTION = "analysis.run.request"
+RETRY_AUDIT_ACTION = "analysis.run.retry"
 UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class Page(Generic[T]):
+    """一次結果查詢的內容，以及它有沒有被筆數上限截斷。"""
+
+    data: T
+    truncated: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +207,55 @@ async def request_analysis(
     return [AnalysisRunOut(**_run_fields(run, symbol.symbol, exchange_code)) for run in runs]
 
 
+async def retry_analysis(
+    db: AsyncSession,
+    run_id: uuid.UUID,
+    *,
+    actor: str,
+    request_ip: str | None,
+    dispatch: JobDispatcher,
+) -> AnalysisRunOut:
+    """把沒有完成的分析再交給 worker 一次。
+
+    - failed：改回 pending、清掉錯誤訊息，再派送。
+    - pending / running：訊息可能遺失，或 worker 在中途停止——只重新派送，狀態交給 worker 決定
+      （同一個分析同時只會有一個執行者；還在執行中的話，這次派送會被略過）。
+    - succeeded：結果已經存在，不能重新執行；想用別的設定或範圍，請建立新的分析。
+    """
+    row = (
+        await db.execute(
+            _runs_stmt().where(AnalysisRun.id == run_id).with_for_update(of=AnalysisRun)
+        )
+    ).first()
+    if row is None:
+        raise NotFoundError(f"找不到分析 {run_id}")
+    run, symbol, exchange_code = row
+    previous_status = run.status
+    if previous_status == JobStatus.SUCCEEDED.value:
+        raise AppError(
+            "RUN_ALREADY_SUCCEEDED",
+            f"分析 {run_id} 已經完成，不需要重新執行；要改用別的設定或範圍，請建立新的分析",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    if previous_status == JobStatus.FAILED.value:
+        run.status = JobStatus.PENDING.value
+        run.error_message = None
+        run.finished_at = None
+    record_audit(
+        db,
+        actor=actor,
+        action=RETRY_AUDIT_ACTION,
+        target_type="analysis_run",
+        target_id=str(run.id),
+        request_ip=request_ip,
+        detail={"previous_status": previous_status},
+    )
+    await db.commit()
+
+    await dispatch_all(db, [run], RUN_ANALYSIS_TASK, dispatch, description="分析")
+    return AnalysisRunOut(**_run_fields(run, symbol, exchange_code))
+
+
 # ---- 分析紀錄 ----
 def _runs_stmt() -> Any:
     return (
@@ -267,7 +329,8 @@ def effective_as_of(run: AnalysisRun, window: ResultWindow) -> datetime | None:
     return min(window.as_of, run.analysed_until)
 
 
-def result_meta(context: RunContext, window: ResultWindow) -> dict[str, Any]:
+def result_meta(context: RunContext, window: ResultWindow, *, truncated: bool) -> dict[str, Any]:
+    """`truncated`：有更舊的結果因為 `limit` 沒有回傳（回傳的是最新的幾筆）。"""
     run = context.run
     return {
         "run_id": run.id,
@@ -278,13 +341,14 @@ def result_meta(context: RunContext, window: ResultWindow) -> dict[str, Any]:
         "config_fingerprint": run.config_fingerprint,
         "analysed_until": run.analysed_until,
         "as_of": effective_as_of(run, window),
+        "truncated": truncated,
     }
 
 
 # ---- 分析結果 ----
-async def _rows(db: AsyncSession, stmt: Any) -> list[Any]:
-    """查詢取的是最新的幾筆；回傳時改成由舊到新。"""
-    return list(reversed((await db.scalars(stmt)).all()))
+async def _rows(db: AsyncSession, stmt: Any, limit: int) -> tuple[list[Any], bool]:
+    """（由舊到新的最新 `limit` 筆, 是否被截斷）。"""
+    return newest_rows((await db.scalars(stmt)).all(), limit)
 
 
 def _known(moment: datetime | None, as_of: datetime | None) -> datetime | None:
@@ -356,65 +420,82 @@ def _level_out(row: LiquidityZoneRecord, as_of: datetime | None) -> LiquidityLev
     )
 
 
-async def get_structure(db: AsyncSession, run: AnalysisRun, window: ResultWindow) -> StructureOut:
-    swings = await _rows(db, events_stmt(SwingPointRecord, run.id, window))
-    breaks = await _rows(db, events_stmt(MarketStructureRecord, run.id, window))
-    displacements = await _rows(db, events_stmt(DisplacementRecord, run.id, window))
-    return StructureOut(
+async def get_structure(
+    db: AsyncSession, run: AnalysisRun, window: ResultWindow
+) -> Page[StructureOut]:
+    limit = window.limit
+    swings, more_swings = await _rows(db, events_stmt(SwingPointRecord, run.id, window), limit)
+    breaks, more_breaks = await _rows(db, events_stmt(MarketStructureRecord, run.id, window), limit)
+    displacements, more_displacements = await _rows(
+        db, events_stmt(DisplacementRecord, run.id, window), limit
+    )
+    data = StructureOut(
         swings=[SwingOut.model_validate(row) for row in swings],
         breaks=[StructureBreakOut.model_validate(row) for row in breaks],
         displacements=[DisplacementOut.model_validate(row) for row in displacements],
     )
+    return Page(data, more_swings or more_breaks or more_displacements)
 
 
 async def _get_zones(
     db: AsyncSession, model: Any, run: AnalysisRun, window: ResultWindow
-) -> list[ZoneOut]:
+) -> Page[list[ZoneOut]]:
     as_of = window.as_of
     # 深入比例沒有對應的時間：只有在查詢「分析結束時」的狀態時才提供
     is_final = as_of is None or (run.analysed_until is not None and as_of >= run.analysed_until)
-    rows = await _rows(db, zones_stmt(model, run.id, window))
-    return [_zone_out(row, as_of, is_final) for row in rows]
+    rows, truncated = await _rows(db, zones_stmt(model, run.id, window), window.limit)
+    return Page([_zone_out(row, as_of, is_final) for row in rows], truncated)
 
 
 async def get_fair_value_gaps(
     db: AsyncSession, run: AnalysisRun, window: ResultWindow
-) -> list[ZoneOut]:
+) -> Page[list[ZoneOut]]:
     return await _get_zones(db, FairValueGapRecord, run, window)
 
 
 async def get_order_blocks(
     db: AsyncSession, run: AnalysisRun, window: ResultWindow
-) -> list[ZoneOut]:
+) -> Page[list[ZoneOut]]:
     return await _get_zones(db, OrderBlockRecord, run, window)
 
 
-async def get_liquidity(db: AsyncSession, run: AnalysisRun, window: ResultWindow) -> LiquidityOut:
-    levels = await _rows(db, liquidity_levels_stmt(run.id, window))
-    events = await _rows(db, events_stmt(LiquidityEventRecord, run.id, window))
-    return LiquidityOut(
+async def get_liquidity(
+    db: AsyncSession, run: AnalysisRun, window: ResultWindow
+) -> Page[LiquidityOut]:
+    limit = window.limit
+    levels, more_levels = await _rows(db, liquidity_levels_stmt(run.id, window), limit)
+    events, more_events = await _rows(db, events_stmt(LiquidityEventRecord, run.id, window), limit)
+    data = LiquidityOut(
         levels=[_level_out(row, window.as_of) for row in levels],
         events=[LiquidityEventOut.model_validate(row) for row in events],
     )
+    return Page(data, more_levels or more_events)
 
 
 async def get_dealing_ranges(
     db: AsyncSession, run: AnalysisRun, window: ResultWindow
-) -> list[DealingRangeOut]:
-    rows = await _rows(db, events_stmt(PremiumDiscountZoneRecord, run.id, window))
-    return [DealingRangeOut.model_validate(row) for row in rows]
+) -> Page[list[DealingRangeOut]]:
+    rows, truncated = await _rows(
+        db, events_stmt(PremiumDiscountZoneRecord, run.id, window), window.limit
+    )
+    return Page([DealingRangeOut.model_validate(row) for row in rows], truncated)
 
 
-async def get_sessions(db: AsyncSession, run: AnalysisRun, window: ResultWindow) -> SessionsOut:
-    sessions = await _rows(db, events_stmt(TradingSessionRecord, run.id, window))
-    opens = await _rows(db, events_stmt(OpeningPriceRecord, run.id, window))
-    return SessionsOut(
+async def get_sessions(
+    db: AsyncSession, run: AnalysisRun, window: ResultWindow
+) -> Page[SessionsOut]:
+    limit = window.limit
+    sessions, more_sessions = await _rows(
+        db, events_stmt(TradingSessionRecord, run.id, window), limit
+    )
+    opens, more_opens = await _rows(db, events_stmt(OpeningPriceRecord, run.id, window), limit)
+    data = SessionsOut(
         sessions=[SessionOut.model_validate(row) for row in sessions],
         opens=[OpeningPriceOut.model_validate(row) for row in opens],
     )
+    return Page(data, more_sessions or more_opens)
 
 
-# ---- 多時間框架的標準化輸出 ----
 async def get_snapshot(
     db: AsyncSession,
     *,

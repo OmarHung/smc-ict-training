@@ -4,8 +4,9 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
-from typing import Protocol
+from typing import Any, Protocol
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
@@ -60,23 +61,46 @@ async def dispatch_all(
 
     第一次失敗後就不再嘗試其餘的工作：佇列連不上時每次嘗試都要等到逾時，
     逐一嘗試會讓請求卡住很久，期間的工作又都停在 pending。
+    錯誤的 `details` 列出哪些已經送出、哪些沒有。
     """
-    failed: Sequence[DispatchableJob] = ()
+    not_sent: Sequence[DispatchableJob] = ()
     for index, job in enumerate(jobs):
         try:
             job.task_id = await asyncio.to_thread(dispatch, task_name, str(job.id))
         except Exception as exc:
             # 例外訊息可能含有佇列的連線字串，只記錄類別名稱
             logger.error("無法派送%s %s：%s", description, job.id, type(exc).__name__)
-            failed = jobs[index:]
+            not_sent = jobs[index:]
             break
-    for job in failed:
-        job.status = JobStatus.FAILED.value
-        job.error_message = DISPATCH_FAILED_MESSAGE
+    for job in not_sent:
+        await _mark_not_dispatched(db, job)
     await db.commit()
-    if failed:
-        raise AppError(
-            "DISPATCH_FAILED",
-            f"{len(failed)} 個{description}無法派送到背景工作佇列（請確認 Redis 與 worker 狀態）",
-            status_code=503,
-        )
+    if not not_sent:
+        return
+    for job in not_sent:
+        await db.refresh(job)
+    sent = jobs[: len(jobs) - len(not_sent)]
+    raise AppError(
+        "DISPATCH_FAILED",
+        f"{len(not_sent)} 個{description}無法派送到背景工作佇列（請確認 Redis 與 worker 狀態）",
+        status_code=503,
+        details={
+            "dispatched": [str(job.id) for job in sent],
+            "not_dispatched": [str(job.id) for job in not_sent],
+        },
+    )
+
+
+async def _mark_not_dispatched(db: AsyncSession, job: DispatchableJob) -> None:
+    """把沒送出去的工作標成失敗——只在它仍是 pending 的時候。
+
+    佇列回報失敗時，訊息有可能其實已經送達（例如只是等不到回應）。這時 worker 也許已經開始、
+    甚至做完了；以資料庫當下的狀態為準，不可以用手上的舊狀態把 worker 寫的結果蓋掉。
+    """
+    model: Any = type(job)
+    await db.execute(
+        update(model)
+        .where(model.id == job.id, model.status == JobStatus.PENDING.value)
+        .values(status=JobStatus.FAILED.value, error_message=DISPATCH_FAILED_MESSAGE)
+        .execution_options(synchronize_session=False)
+    )

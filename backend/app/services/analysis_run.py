@@ -4,15 +4,19 @@
 規則版本、完整設定與識別碼、實際使用的 K 線範圍與根數、缺漏根數、輸入資料的雜湊。
 
 結果只在整段分析成功後才 commit；中途失敗時不會留下任何一筆結果。
+worker 被強制結束時，執行到一半的分析會停在 running；
+`fail_interrupted_runs` 負責把它們如實標成失敗。
 """
 
 import hashlib
 import logging
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.jobs import JobStatus
@@ -30,6 +34,9 @@ logger = logging.getLogger(__name__)
 
 MAX_ERROR_MESSAGE_LENGTH = 1000
 INTERNAL_ERROR_MESSAGE = "內部錯誤，詳細內容請查看 worker 日誌"
+INTERRUPTED_MESSAGE = "執行中斷：worker 在分析完成前停止，沒有留下任何結果。請重新執行這次分析"
+# 每處理這麼多根 K 線檢查一次是否超過時間上限
+DEADLINE_CHECK_EVERY = 500
 
 
 class AnalysisError(Exception):
@@ -93,7 +100,13 @@ def _exclusive_run(session: Session, run_id: uuid.UUID) -> Iterator[None]:
         raise AnalysisAlreadyRunningError(f"分析 {run_id} 正在執行中") from exc
 
 
-def run_analysis(session: Session, run_id: uuid.UUID, *, max_bars: int) -> AnalysisRun:
+def run_analysis(
+    session: Session,
+    run_id: uuid.UUID,
+    *,
+    max_bars: int,
+    time_limit_seconds: float | None = None,
+) -> AnalysisRun:
     """執行分析。失敗時把狀態與錯誤訊息寫回，再把例外往上拋。
 
     已經成功的分析不會重跑（訊息被重新投遞時直接回傳）；失敗的分析可以再執行一次。
@@ -105,10 +118,50 @@ def run_analysis(session: Session, run_id: uuid.UUID, *, max_bars: int) -> Analy
         session.refresh(run)  # 取得鎖之後再確認一次狀態
         if run.status == JobStatus.SUCCEEDED.value:
             return run
-        return _run_locked(session, run, max_bars)
+        return _run_locked(session, run, max_bars, time_limit_seconds)
 
 
-def _run_locked(session: Session, run: AnalysisRun, max_bars: int) -> AnalysisRun:
+def fail_interrupted_runs(session: Session) -> list[uuid.UUID]:
+    """把「狀態是 running、卻沒有任何執行者」的分析標成失敗；回傳被標記的分析。
+
+    執行中的分析持有以分析 ID 為鍵的 advisory lock。拿得到鎖，就代表沒有人在執行它——
+    原本的執行者已經不在了（worker 被強制結束、容器重啟）。還在執行的分析不會被動到。
+    """
+    stmt = (
+        select(AnalysisRun.id)
+        .where(AnalysisRun.status == JobStatus.RUNNING.value)
+        .order_by(AnalysisRun.created_at, AnalysisRun.id)
+    )
+    marked: list[uuid.UUID] = []
+    for run_id in session.scalars(stmt).all():
+        try:
+            with advisory_lock(session, uuid_lock_key(run_id)):
+                if _mark_interrupted(session, run_id):
+                    marked.append(run_id)
+        except LockNotAcquiredError:
+            continue  # 有人正在執行
+    return marked
+
+
+def _mark_interrupted(session: Session, run_id: uuid.UUID) -> bool:
+    run = session.get(AnalysisRun, run_id)
+    if run is None:
+        return False
+    session.refresh(run)  # 取得鎖之後再確認一次狀態
+    if run.status != JobStatus.RUNNING.value:
+        return False
+    run.status = JobStatus.FAILED.value
+    run.finished_at = _utc_now()
+    run.error_message = INTERRUPTED_MESSAGE
+    session.commit()
+    logger.warning("分析 %s 在上次執行時中斷，已標記為失敗", run_id)
+    return True
+
+
+def _run_locked(
+    session: Session, run: AnalysisRun, max_bars: int, time_limit_seconds: float | None
+) -> AnalysisRun:
+    started = time.monotonic()
     run.status = JobStatus.RUNNING.value
     run.attempts += 1
     run.started_at = _utc_now()
@@ -117,7 +170,7 @@ def _run_locked(session: Session, run: AnalysisRun, max_bars: int) -> AnalysisRu
     session.commit()
 
     try:
-        _execute(session, run, max_bars)
+        _execute(session, run, max_bars, started, time_limit_seconds)
     except Exception as exc:
         session.rollback()  # 捨棄這次分析已送出但尚未 commit 的所有結果
         _mark_failed(session, run, exc)
@@ -153,9 +206,29 @@ def _mark_failed(session: Session, run: AnalysisRun, exc: Exception) -> None:
 
 def _restore_config(run: AnalysisRun) -> SmcConfig:
     try:
-        return config_from_dict(run.config)
+        config = config_from_dict(run.config)
     except ValueError as exc:
         raise AnalysisError(f"這次分析儲存的設定無法使用：{exc}") from exc
+    if config.fingerprint() != run.config_fingerprint:
+        # 設定在建立之後被改過或損毀：結果就不再是這個識別碼所代表的那一套定義
+        raise AnalysisError("這次分析儲存的設定與它的識別碼不符，無法確定原本使用的定義")
+    return config
+
+
+def _check_deadline(started: float, limit: float | None) -> None:
+    if limit is not None and time.monotonic() - started >= limit:
+        raise AnalysisError(
+            f"分析超過時間上限（{limit:g} 秒）已停止，沒有留下任何結果。請縮小時間範圍後重新執行"
+        )
+
+
+def _check_bar(bar: Bar, timeframe: Timeframe) -> None:
+    """K 線的收盤時間必須等於開盤時間加上時間框架；不符代表儲存的資料有問題。"""
+    if bar.close_time - bar.open_time != timeframe.delta:
+        raise AnalysisError(
+            f"K 線 {bar.open_time.isoformat()} 的收盤時間與時間框架 {timeframe.value} 不符，"
+            "無法分析；請檢查這段市場資料"
+        )
 
 
 def _bar_signature(bar: Bar) -> bytes:
@@ -163,7 +236,13 @@ def _bar_signature(bar: Bar) -> bytes:
     return f"{bar.open_time.isoformat()}|{'|'.join(repr(value) for value in values)}\n".encode()
 
 
-def _execute(session: Session, run: AnalysisRun, max_bars: int) -> None:
+def _execute(
+    session: Session,
+    run: AnalysisRun,
+    max_bars: int,
+    started: float,
+    time_limit_seconds: float | None,
+) -> None:
     config = _restore_config(run)
     timeframe = Timeframe(run.timeframe)
     start, end = run.range_start, run.range_end
@@ -182,7 +261,11 @@ def _execute(session: Session, run: AnalysisRun, max_bars: int) -> None:
     first: Bar | None = None
     previous: Bar | None = None
     missing = 0
-    for bar in iter_closed_bars(session, run.symbol_id, timeframe, start=start, end=end):
+    bars = iter_closed_bars(session, run.symbol_id, timeframe, start=start, end=end)
+    for index, bar in enumerate(bars):
+        if index % DEADLINE_CHECK_EVERY == 0:
+            _check_deadline(started, time_limit_seconds)
+        _check_bar(bar, timeframe)
         if previous is None:
             first = bar
         else:

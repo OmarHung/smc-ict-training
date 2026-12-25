@@ -12,15 +12,35 @@ from typing import Any, Self
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.timeframes import Timeframe, parse_timeframe
+from app.schemas.common import (
+    EXCHANGE_PATTERN,
+    MAX_EXCHANGE_LENGTH,
+    MAX_SYMBOL_LENGTH,
+    SYMBOL_PATTERN,
+)
 
-MAX_SYMBOL_LENGTH = 64
+# 分析範圍可接受的年份。極端的時間換算成 UTC 會超出可表示的範圍，在驗證階段就拒絕
+MIN_YEAR = 2000
+MAX_YEAR = 2100
 
 
 class AnalysisRequest(BaseModel):
-    """建立分析。每個時間框架產生一次獨立的分析。"""
+    """建立分析。每個時間框架產生一次獨立的分析。
 
-    exchange: str | None = Field(default=None, description="省略時使用預設交易所")
-    symbol: str = Field(min_length=1, max_length=MAX_SYMBOL_LENGTH)
+    不認得的欄位會被拒絕：打錯欄位名稱（例如把 `start` 寫成 `from`）時，
+    不可以默默忽略而對全部歷史執行分析。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    exchange: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_EXCHANGE_LENGTH,
+        pattern=EXCHANGE_PATTERN,
+        description="省略時使用預設交易所",
+    )
+    symbol: str = Field(min_length=1, max_length=MAX_SYMBOL_LENGTH, pattern=SYMBOL_PATTERN)
     timeframes: list[Timeframe] = Field(min_length=1, max_length=len(Timeframe))
     start: AwareDatetime | None = Field(
         default=None, description="只分析開盤時間 >= start 的 K 線；省略表示從最早的資料開始"
@@ -45,6 +65,13 @@ class AnalysisRequest(BaseModel):
     def _drop_duplicates(cls, value: list[Timeframe]) -> list[Timeframe]:
         return list(dict.fromkeys(value))
 
+    @field_validator("start", "end", mode="after")
+    @classmethod
+    def _reasonable_year(cls, value: datetime | None) -> datetime | None:
+        if value is not None and not MIN_YEAR <= value.year < MAX_YEAR:
+            raise ValueError(f"時間必須介於 {MIN_YEAR} 年與 {MAX_YEAR} 年之間")
+        return value
+
     @model_validator(mode="after")
     def _check_range(self) -> Self:
         if self.start and self.end and self.end <= self.start:
@@ -53,7 +80,7 @@ class AnalysisRequest(BaseModel):
 
 
 class TimeframeSummaryOut(BaseModel):
-    """分析結束時的狀態摘要（各欄位的定義見 docs/SMC_RULES.md）。"""
+    """分析結束時的狀態摘要（各欄位的定義見 docs/concepts/SMC_RULES.md）。"""
 
     as_of: datetime | None
     bias: str | None

@@ -2,15 +2,32 @@
 
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Self
+from typing import Annotated, Any, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.core.timeframes import Timeframe, parse_timeframe
+from app.schemas.common import (
+    EXCHANGE_PATTERN,
+    MAX_EXCHANGE_LENGTH,
+    MAX_SYMBOL_LENGTH,
+    SYMBOL_PATTERN,
+)
 from app.services.market_sync import SyncDataType, SyncMode
 
 MAX_SYMBOLS_PER_REQUEST = 20
 REQUESTABLE_SYNC_MODES = frozenset({SyncMode.BACKFILL, SyncMode.INCREMENTAL})
+SymbolCode = Annotated[
+    str, StringConstraints(min_length=1, max_length=MAX_SYMBOL_LENGTH, pattern=SYMBOL_PATTERN)
+]
 
 
 class SymbolOut(BaseModel):
@@ -51,8 +68,14 @@ class CandleOut(BaseModel):
 class SyncRequest(BaseModel):
     """建立同步工作。每個「標的 × 資料類型（× 時間框架）」會產生一個獨立的工作。"""
 
-    exchange: str | None = Field(default=None, description="省略時使用預設交易所")
-    symbols: list[str] = Field(min_length=1, max_length=MAX_SYMBOLS_PER_REQUEST)
+    exchange: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_EXCHANGE_LENGTH,
+        pattern=EXCHANGE_PATTERN,
+        description="省略時使用預設交易所",
+    )
+    symbols: list[SymbolCode] = Field(min_length=1, max_length=MAX_SYMBOLS_PER_REQUEST)
     timeframes: list[Timeframe] = Field(default_factory=list, max_length=len(Timeframe))
     data_types: list[SyncDataType] = Field(
         default_factory=lambda: [SyncDataType.INSTRUMENT, SyncDataType.CANDLES],

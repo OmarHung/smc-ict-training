@@ -6,6 +6,13 @@ from pydantic import BaseModel
 
 T = TypeVar("T")
 
+# 標的與交易所代碼只接受一般的識別字元。這些字串會進入資料庫查詢與日誌，
+# 控制字元（例如 NUL）在這裡就要擋下，不可以一路傳到資料庫才出錯。
+MAX_SYMBOL_LENGTH = 64
+MAX_EXCHANGE_LENGTH = 32
+SYMBOL_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+EXCHANGE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"
+
 
 class ErrorInfo(BaseModel):
     code: str

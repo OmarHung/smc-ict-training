@@ -3,7 +3,7 @@
 > 只描述**已經存在於 migration 中**的資料表。後續階段的資料表在實作時才會加入本文件。
 > 規劃中的資料表分組見 [ARCHITECTURE.md §5.2](ARCHITECTURE.md)。
 
-最後更新：2026-12-26（migration head：`0002`）
+最後更新：2026-12-26（migration head：`0003`）
 
 ---
 
@@ -32,6 +32,17 @@ erDiagram
     trading_symbols ||--o{ data_sync_jobs : "symbol_id"
     trading_symbols ||--o{ data_quality_reports : "symbol_id"
     data_sync_jobs ||--o{ data_quality_reports : "sync_job_id"
+    trading_symbols ||--o{ analysis_runs : "symbol_id"
+    analysis_runs ||--o{ swing_points : "run_id"
+    analysis_runs ||--o{ market_structures : "run_id"
+    analysis_runs ||--o{ displacements : "run_id"
+    analysis_runs ||--o{ fair_value_gaps : "run_id"
+    analysis_runs ||--o{ order_blocks : "run_id"
+    analysis_runs ||--o{ liquidity_zones : "run_id"
+    analysis_runs ||--o{ liquidity_events : "run_id"
+    analysis_runs ||--o{ premium_discount_zones : "run_id"
+    analysis_runs ||--o{ trading_sessions : "run_id"
+    analysis_runs ||--o{ opening_prices : "run_id"
     exchanges {
         int id PK
         varchar code UK
@@ -167,7 +178,26 @@ erDiagram
         jsonb gaps
         jsonb issues
     }
+    analysis_runs {
+        uuid id PK
+        int symbol_id FK
+        varchar timeframe
+        timestamptz range_start
+        timestamptz range_end
+        varchar status
+        varchar rule_version
+        varchar config_fingerprint
+        jsonb config
+        int bars_processed
+        timestamptz analysed_until
+        int missing_bars
+        varchar input_checksum
+        jsonb result_counts
+        jsonb summary
+    }
 ```
+
+分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。
 
 ---
 
@@ -399,6 +429,191 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 報告以串流方式讀取資料庫（一次一批，只取 `open_time` 與 `is_closed`），
 記憶體用量與 K 線數量無關。
 
+### 3.11 `analysis_runs`
+
+一次 SMC / ICT 分析：對某個標的 × 時間框架的一段已收盤 K 線，用一份固定的規則設定執行規則引擎。
+所有偵測結果都屬於某一次分析，所以任何一筆結果都能追溯到「用哪些資料、哪一套定義算出來的」。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `symbol_id` | int | NOT NULL, FK（RESTRICT） | |
+| `timeframe` | varchar(8) | NOT NULL | |
+| `range_start` / `range_end` | timestamptz | NULL | 請求的範圍：開盤時間落在 `[start, end)` 的 K 線；NULL 表示不限制 |
+| `status` | varchar(16) | NOT NULL, default `pending` | `pending` → `running` → `succeeded` / `failed`。`failed` 可以經由重新執行回到 `pending`；`succeeded` 之後不再變動。worker 在途中被強制結束時會停在 `running`，下次 worker 啟動時改為 `failed` |
+| `rule_version` | varchar(16) | NOT NULL | 規則引擎的版本 |
+| `config_fingerprint` | varchar(64) | NOT NULL | 規則版本與全部參數的雜湊 |
+| `config` | jsonb | NOT NULL | 完整的規則設定（含所有預設值）。執行時由這裡還原設定，並核對它的雜湊與 `config_fingerprint` 相同，不同就拒絕執行 |
+| `bars_processed` | int | NOT NULL, default 0 | 實際分析的 K 線根數 |
+| `first_bar_time` / `last_bar_time` | timestamptz | NULL | 第一根與最後一根 K 線的開盤時間 |
+| `analysed_until` | timestamptz | NULL | 最後一根 K 線的收盤時間：結果「截至」這個時刻 |
+| `missing_bars` | int | NOT NULL, default 0 | 第一根到最後一根之間缺漏的 K 線根數 |
+| `input_checksum` | varchar(64) | NULL | 所用 K 線（時間與 OHLCV）的 SHA-256 |
+| `result_counts` | jsonb | NULL | 各結果資料表寫入的筆數 |
+| `summary` | jsonb | NULL | 分析結束時的狀態摘要（欄位定義見 SMC_RULES.md 第 10.1 節） |
+| `attempts` | int | NOT NULL, default 0 | 執行次數（重新執行會增加） |
+| `error_message` | text | NULL | 失敗原因。可以透過 API 讀到，所以只有分析模組自己定義的錯誤會保留訊息；其他例外只存類別名稱 |
+| `task_id` | varchar(64) | NULL | Celery task ID |
+| `requested_by` | varchar(64) | NOT NULL | 發起者 |
+| `created_at` / `started_at` / `finished_at` | timestamptz | | |
+
+索引：`ix_analysis_runs_target (symbol_id, timeframe, status, finished_at)`（找最新完成的一次）、
+`ix_analysis_runs_status_created (status, created_at)`。
+
+**寫入方式：**
+
+- 執行時先把狀態改成 `running` 並 commit，然後在**單一交易**內寫入全部結果與完成狀態。
+  中途失敗時結果全部 rollback，只留下 `failed` 與原因——不會有只寫了一半的分析。
+- 完成（`succeeded`）的分析不會被重新執行，內容不再變動。失敗的分析被再次執行時會重新計算。
+- 執行期間持有以分析 ID 為鍵的 advisory lock（與 `data_sync_jobs` 相同的機制），不會同時被執行兩次。
+- K 線以每批 5,000 根串流讀取，結果以每批 2,000 筆寫入，記憶體用量不隨資料量線性成長
+  （價格區域與流動性價位除外：它們的最終狀態要到分析結束才知道，執行期間留在記憶體裡）。
+
+### 3.12 分析結果：共通欄位
+
+十張結果資料表都有下列欄位：
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `run_id` | uuid | NOT NULL, FK → `analysis_runs.id`（CASCADE） | 所屬的分析 |
+| `confirmed_at` | timestamptz | NOT NULL | 這筆結果最早可以被知道的時刻（確認它的那根 K 線的收盤時間） |
+
+每張表都有索引 `ix_<table>_run_confirmed (run_id, confirmed_at)`。
+查詢「時刻 T 已知的結果」的條件一律是 `confirmed_at <= T`。
+
+有 `candle_time` 的資料表（型態所在的 K 線的開盤時間）都有檢查約束 `confirmed_at > candle_time`
+（`liquidity_zones`、`opening_prices` 除外）。
+
+規格書要求每筆規則結果保留的資訊，對應如下：
+
+| 規格書的項目 | 存放位置 |
+|---|---|
+| Detection Result | 該筆資料本身（`kind`、`direction`、`label`…） |
+| Detection Timestamp、Confirmation Timestamp | `confirmed_at`。引擎只輸出已確認的結果，偵測與確認是同一個時刻；尚未確認的候選不寫入資料庫 |
+| Source Candle | `candle_time`（搭配分析的標的與時間框架） |
+| Reference Price | `price` / `level` / `top`、`bottom` / `high`、`low` |
+| Invalidation Price | 價格區域的 `invalidation_price`。流動性價位的 `price` 本身就是被取走的界線；Swing、結構突破等事件是已發生的事實，沒有失效價位 |
+| Timeframe | `analysis_runs.timeframe` |
+| Detection Parameters | `analysis_runs.config`、`config_fingerprint`、`rule_version` |
+| Validity Status | 價格區域與流動性價位的 `status` 與各個時間欄位；事件型的結果確認後不會改變 |
+
+### 3.13 分析結果：事件
+
+確認之後不會再改變的結果，引擎產生時就寫入。
+
+**`swing_points`** — 已確認的 Swing High / Low
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `kind` | varchar(8) | `high` / `low` |
+| `scope` | varchar(8) | `internal` / `external` |
+| `price` | numeric | |
+| `candle_time` | timestamptz | Swing 所在的 K 線 |
+| `label` | varchar(4), NULL | `HH` / `LH` / `EQH` / `HL` / `LL` / `EQL`；第一個 Swing 為 NULL |
+
+**`market_structures`** — 結構突破（BOS / CHoCH / MSS 各自一筆）
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `kind` | varchar(8) | `bos` / `choch` / `mss` |
+| `scope` | varchar(8) | `internal` / `external` |
+| `direction` | varchar(8) | `bullish` / `bearish` |
+| `level` / `level_time` | numeric / timestamptz | 被突破的價位，以及形成它的 Swing 所在的 K 線 |
+| `candle_time` | timestamptz | 完成突破的 K 線 |
+| `trend_before` | varchar(8), NULL | 突破之前的趨勢 |
+| `with_displacement` / `after_sweep` | bool | 是否伴隨 Displacement、之前是否取走反方向的流動性 |
+
+**`displacements`**
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `direction` | varchar(8) | |
+| `candle_time` | timestamptz | |
+| `body_atr` / `body_ratio` | float | 實體相對於 ATR 的倍數、占整根範圍的比例 |
+| `volume_ratio` / `relative_body` | float, NULL | 沒有足夠的歷史資料時為 NULL |
+| `consecutive` | int | 連續同方向的 K 線根數（含這根） |
+
+**`liquidity_events`** — 流動性被取走的事件
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `level_id` | int | 對應同一次分析的 `liquidity_zones.level_id` |
+| `event_type` | varchar(8) | `raid` / `sweep` |
+| `side` / `kind` / `price` / `label` | | 事件發生時價位的內容（複製一份，查詢事件時不必 join） |
+
+**`premium_discount_zones`** — Dealing Range。每一筆從 `confirmed_at` 起生效，直到下一筆出現為止
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `low` / `low_time`、`high` / `high_time` | numeric / timestamptz | 區間的兩端與所在的 K 線；檢查約束 `high > low` |
+| `direction` | varchar(8) | 低點在前為 `bullish` |
+| `equilibrium` | numeric | 中點 |
+| `ote_low` / `ote_high` | numeric | OTE 區域的下緣與上緣 |
+
+**`trading_sessions`** — 已結束的時段與它的高低點。`confirmed_at` 是時段結束的時間
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `name` | varchar(64) | 時段名稱 |
+| `category` | varchar(16) | `session` / `killzone` / `macro` |
+| `start_time` / `end_time` | timestamptz | UTC；檢查約束 `end_time > start_time` |
+| `high` / `low` | numeric | 檢查約束 `high >= low` |
+
+**`opening_prices`** — 固定時刻的開盤價
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `name` | varchar(64) | `midnight_open`、`daily_open`… |
+| `candle_time` | timestamptz | 那個時刻開盤的 K 線 |
+| `price` | numeric | 該 K 線的開盤價 |
+
+### 3.14 分析結果：價格區域
+
+`fair_value_gaps`（FVG 與 Inverse FVG）與 `order_blocks`（Order Block 與 Breaker Block）欄位相同，
+以 `kind` 區分。這類結果有生命週期，所以在分析結束時才寫入，存的是**最後的狀態**加上每次狀態變化的時間。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `zone_id` | int | 引擎在這次分析內給的編號（四種區域共用）；`(run_id, zone_id)` 唯一 |
+| `kind` | varchar(16) | `fvg` / `inverse_fvg`；`order_block` / `breaker` |
+| `direction` | varchar(8) | |
+| `top` / `bottom` | numeric | 檢查約束 `top > bottom` |
+| `invalidation_price` | numeric | 越過就失效：多方區域是下緣，空方區域是上緣 |
+| `candle_time` | timestamptz | FVG 中間那根 / Order Block 那根 K 線；反轉產生的區域沿用原區域的 |
+| `status` | varchar(16) | **分析結束時**的狀態：`active` / `mitigated` / `invalidated` / `expired` |
+| `fill_ratio` | float | 分析結束時的最大深入比例。**沒有對應的時間欄位** |
+| `mitigated_at` / `filled_at` / `invalidated_at` / `expired_at` | timestamptz, NULL | 各個狀態變化的時間 |
+| `origin_zone_id` | int, NULL | Inverse FVG / Breaker 的來源區域（同一次分析內的 `zone_id`） |
+| `with_displacement` | bool, NULL | 見 SMC_RULES.md；反轉產生的區域為 NULL |
+
+`order_blocks` 另有 `scope`、`break_kind`（`bos` / `choch`）、`with_fvg`。
+
+**過去某個時刻 T 的狀態不讀 `status`，而是由時間欄位重建**：`confirmed_at > T` 時不存在；
+否則依序檢查 `invalidated_at`、`expired_at`、`mitigated_at` 是否 ≤ T。
+重建的邏輯只有一份（`app/modules/smc/types.py` 的 `zone_status_at`），引擎與 API 共用。
+`fill_ratio` 無法重建，所以不可以用在任何「過去時刻」的計算裡。
+
+### 3.15 分析結果：流動性價位
+
+**`liquidity_zones`** — 同樣在分析結束時寫入最後的狀態。
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `level_id` | int | 引擎在這次分析內給的編號；`(run_id, level_id)` 唯一 |
+| `side` | varchar(16) | `buy_side` / `sell_side` |
+| `kind` | varchar(16) | `swing` / `equal` / `previous_day` / `previous_week` / `previous_month` / `session` |
+| `price` | numeric | 越過這個價位才算取走流動性 |
+| `upper` / `lower` | numeric | 價位的範圍（Equal Highs / Lows 有寬度）；檢查約束 `upper >= lower` |
+| `candle_time` | timestamptz | Swing 價位：該 Swing 所在的 K 線。Equal 價位：其中最早的那個 Swing。日 / 週 / 月與時段的價位：那段期間的開始時間 |
+| `label` | varchar(64) | `HH`、`EQH×2`、`PDH`、`asia_high`… |
+| `touches` | int | 組成這個價位的 Swing 個數 |
+| `scope` | varchar(8), NULL | Swing 形成的價位才有 |
+| `status` | varchar(8) | **分析結束時**的狀態：`intact` / `raided` / `swept` |
+| `raided_at` / `swept_at` | timestamptz, NULL | 過去某個時刻的狀態由這兩個欄位重建（`liquidity_status_at`） |
+
+`confirmed_at` 是價位成立的時間：Swing 與 Equal 價位是 Swing 確認的時間，日 / 週 / 月與時段的價位是那段期間結束的時間。
+
 ---
 
 ## 4. 資料保留政策
@@ -408,9 +623,21 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `exchanges`、`trading_symbols` | 永久保留；停用以 `is_active=false` 表示，不刪除（歷史資料仍需參照） |
 | `audit_logs` | 永久保留 |
 | `system_events` | 建議保留 180 天；清除機制會在 Phase 8（監控）一併實作，**目前尚未有自動清除** |
-
 | `market_candles`、`funding_rates`、`open_interest` | 永久保留。這些是所有分析、資料集與回測可重現性的基礎，刪除會讓既有的資料集版本無法重建 |
 | `order_book_snapshots` | 目前資料量很小（手動觸發）；Phase 7 開始連續收集時再訂定保留期限 |
 | `data_sync_jobs`、`data_quality_reports` | 永久保留（資料來源的追溯紀錄）；**目前尚未有自動清除** |
+| `analysis_runs` 與十張結果資料表 | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由 K 線與設定重新算出來，所以它們不是不可取代的資料；但後續階段的 Setup 與資料集會參照特定的分析，被參照的分析不可以刪除。刪除一筆 `analysis_runs` 會連帶刪除它的全部結果（CASCADE） |
 
-分析結果、資料集等的保留政策，會在對應資料表建立時補上。
+分析結果的資料量（實測，預設設定，BTC-USDT-SWAP）：
+
+| 時間框架 | K 線根數 | 結果筆數 |
+|---|---|---|
+| 5m | 103,305 | 254,306 |
+| 15m | 34,435 | 90,731 |
+| 1H | 26,152 | 85,126 |
+| 4H | 6,538 | 27,153 |
+| 1D | 1,089 | 9,808 |
+
+每建立一次分析就多一份完整的結果，重複建立會讓資料量持續增加。保留期限與清除機制會在 Phase 8 一併訂定。
+
+資料集等的保留政策，會在對應資料表建立時補上。

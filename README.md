@@ -16,7 +16,7 @@
 |---|---|---|
 | 1 | Project Foundation | ✅ 已完成並驗證 |
 | 2 | Market Data Engine | ✅ 已完成並驗證（後端、資料收集頁、K 線圖） |
-| 3 | SMC / ICT Rule Engine | ⬜ 尚未開始 |
+| 3 | SMC / ICT Rule Engine | 🟡 後端已完成並驗證（規則引擎、分析 API）；前端進行中 |
 | 4 | Setup & Dataset Engine | ⬜ 尚未開始 |
 | 5 | ML Training | ⬜ 尚未開始 |
 | 6 | Backtesting | ⬜ 尚未開始 |
@@ -28,8 +28,12 @@
 - 以 Docker Compose 啟動整個系統、查看系統健康狀態與設定。
 - 指定標的與日期區間，從 OKX 下載歷史 K 線（回補與增量同步）、合約規格、資金費率，並以 API 查詢。
 - 檢查資料品質（缺漏、重複、不合理的 K 線），匯入 / 匯出 CSV、Parquet、TradingView 檔案。
+- 對已下載的 K 線執行 SMC / ICT 分析：Swing、BOS / CHoCH / MSS、Displacement、FVG、Order Block / Breaker、
+  流動性與 Sweep、Premium / Discount / OTE、交易時段與 Kill Zone。每個概念的定義都可以用參數調整。
+- 查詢任何過去時刻「當時已經確認」的分析結果（`as_of`）——分析不使用未來的資料，並有測試驗證。
 
-**目前還不能做的事**：SMC / ICT 分析、Setup 偵測、訓練、回測、Paper Trading（Phase 3–8）。
+**目前還不能做的事**：ICT 進場模型（Silver Bullet、Judas Swing…）、Setup 偵測、訓練、回測、Paper Trading（Phase 4–8）。
+規則引擎只輸出偵測結果，**不產生交易訊號，也沒有經過獲利能力的驗證**。
 **永遠不會做的事**：實盤下單。系統沒有任何下單程式碼，也不需要交易所的 API Key。
 
 詳細任務、驗收標準與驗證紀錄見 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)。
@@ -73,7 +77,23 @@ curl  http://127.0.0.1:8000/api/v1/market/quality-reports          # 資料品�
 curl "http://127.0.0.1:8000/api/v1/market/candles?symbol=BTC-USDT-SWAP&timeframe=1D&limit=5"
 ```
 
-沒有網路時，可以改匯入 repo 內附的真實資料（[`data/raw/demo/`](data/raw/demo/README.md)）：
+### 執行 SMC / ICT 分析
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/analysis/run \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"symbol":"BTC-USDT-SWAP","timeframes":["1H","4H","1D"]}'
+
+curl "http://127.0.0.1:8000/api/v1/analysis/runs?symbol=BTC-USDT-SWAP"          # 進度
+curl "http://127.0.0.1:8000/api/v1/analysis/snapshot?symbol=BTC-USDT-SWAP"      # 各時間框架的摘要
+curl "http://127.0.0.1:8000/api/v1/analysis/fvg?symbol=BTC-USDT-SWAP&timeframe=1H&open_only=true&limit=20"
+```
+
+規則的定義與可調整的參數見 [docs/concepts/SMC_RULES.md](docs/concepts/SMC_RULES.md)。
+
+### 沒有網路時
+
+可以改匯入 repo 內附的真實資料（[`data/raw/demo/`](data/raw/demo/README.md)）：
 
 ```bash
 docker compose exec backend python -m scripts.import_candles \
@@ -113,11 +133,11 @@ backend/
     services/      應用層流程
     repositories/  資料存取
     adapters/      外部系統實作（交易所…）
-    modules/       領域邏輯（各階段陸續加入）
+    modules/       領域邏輯：market_data（資料驗證與同步策略）、smc（規則引擎）；其餘各階段陸續加入
     workers/       Celery 工作
   alembic/         資料庫 migration
   scripts/         維運腳本
-  tests/           unit / integration
+  tests/           unit / integration / leakage（資料洩漏防護）
 frontend/          Next.js 管理介面
 docs/              文件
 infra/             監控設定
@@ -150,6 +170,8 @@ make frontend-check  # 前端：lint + 測試 + 建置
 - 整合測試使用獨立的 `<POSTGRES_DB>_test` 資料庫。
 - 測試會驗證：migration 可往返（upgrade → downgrade → upgrade）、ORM model 與 migration 一致。
 - 市場資料的測試使用假的資料來源與 mock transport，不需要網路；另有以 repo 內附的真實資料（`data/raw/demo/`）進行的匯入測試。
+- 規則引擎的測試：以合成 K 線建立「結果可以事先推算」的案例逐一比對；`tests/leakage/` 驗證不使用未來資料
+  （只給前 N 根與給全部，在第 N 根的結果相同；改變未來的 K 線不影響過去的結果），並以內附的真實 K 線再驗證一次。
 
 ---
 
@@ -161,7 +183,8 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) | 系統架構、模組邊界、防止 look-ahead 的設計 |
 | [DATABASE_DESIGN.md](docs/architecture/DATABASE_DESIGN.md) | 資料表、索引、約束、保留政策 |
 | [API_REFERENCE.md](docs/api/API_REFERENCE.md) | 已實作的 API |
+| [SMC_RULES.md](docs/concepts/SMC_RULES.md) | SMC / ICT 規則的實際定義、參數、驗證方式與已知限制 |
 | [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) | 安裝、設定、操作、備份 |
 
 以下文件會在對應功能實作時建立（**目前不存在**，不建立空白文件）：
-`SMC_RULES.md`、`ICT_MODELS.md`、`FEATURE_ENGINEERING.md`、`LABEL_GENERATION.md`、`ML_TRAINING.md`、`BACKTESTING.md`、`RISK_MANAGEMENT.md`、`PAPER_TRADING.md`。
+`ICT_MODELS.md`、`FEATURE_ENGINEERING.md`、`LABEL_GENERATION.md`、`ML_TRAINING.md`、`BACKTESTING.md`、`RISK_MANAGEMENT.md`、`PAPER_TRADING.md`。

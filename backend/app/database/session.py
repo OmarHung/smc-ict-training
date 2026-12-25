@@ -24,6 +24,9 @@ from app.core.config import get_settings
 # 每條連線都固定使用 UTC，不受資料庫伺服器或資料庫本身的預設時區影響：
 # 讀出來的時間一律是 UTC 表示，API 與報告的輸出才會一致。
 CONNECT_ARGS = {"options": "-c timezone=utc"}
+# 資料庫錯誤的訊息與日誌不附上 SQL 的參數值：參數是實際的資料（設定內容、價格、使用者輸入），
+# 不應該因為一次寫入失敗就整批出現在日誌裡。SQL 語句本身仍然會記錄，足以判斷是哪一步出錯。
+HIDE_PARAMETERS = True
 
 
 @lru_cache
@@ -36,6 +39,7 @@ def get_engine() -> Engine:
         max_overflow=settings.db_max_overflow,
         pool_pre_ping=True,
         connect_args=CONNECT_ARGS,
+        hide_parameters=HIDE_PARAMETERS,
     )
 
 
@@ -49,6 +53,7 @@ def get_async_engine() -> AsyncEngine:
         max_overflow=settings.db_max_overflow,
         pool_pre_ping=True,
         connect_args=CONNECT_ARGS,
+        hide_parameters=HIDE_PARAMETERS,
     )
 
 

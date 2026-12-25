@@ -5,7 +5,7 @@ from collections import Counter
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import event, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -19,6 +19,7 @@ from app.models import (
     FairValueGapRecord,
     LiquidityEventRecord,
     LiquidityZoneRecord,
+    MarketCandle,
     MarketStructureRecord,
     OpeningPriceRecord,
     OrderBlockRecord,
@@ -39,6 +40,7 @@ from app.services.analysis_run import (
     AnalysisError,
     AnalysisRunNotFoundError,
     create_analysis_run,
+    fail_interrupted_runs,
     run_analysis,
 )
 from app.services.bootstrap import ensure_reference_data
@@ -536,3 +538,126 @@ def test_candles_are_read_in_batches_without_skipping_or_repeating(
     )
 
     assert loaded == bars
+
+
+# ---- 寫入效率 ----
+def test_results_are_written_in_batches_not_row_by_row(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    """區域與流動性價位有許多選填的時間欄位；不可以因為每一列空值的位置不同就拆成逐列寫入。"""
+    store_bars(db_session, symbol.id, priced_bars(400, seed=11))
+    run = new_run(db_session, symbol, SmcConfig())
+    inserts: Counter[str] = Counter()
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:  # type: ignore[no-untyped-def]
+        if statement.startswith("INSERT INTO"):
+            inserts[statement.split()[2]] += 1
+
+    connection = db_session.connection()
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        execute(db_session, run)
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    stored = row_counts(db_session, run)
+    assert stored["fair_value_gaps"] > 50 and stored["liquidity_zones"] > 50
+    for model in RESULT_MODELS:
+        assert inserts[model.__tablename__] <= 2, (model.__tablename__, inserts)
+
+
+# ---- 輸入的防護 ----
+def test_candle_whose_close_time_does_not_match_the_timeframe_stops_the_run(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    db_session.execute(
+        update(MarketCandle)
+        .where(MarketCandle.symbol_id == symbol.id, MarketCandle.open_time == bar_time(4))
+        .values(close_time=close_time(4) - timedelta(milliseconds=1))
+    )
+    run = new_run(db_session, symbol)
+
+    with pytest.raises(AnalysisError, match="收盤時間"):
+        execute(db_session, run)
+
+    assert run.status == JobStatus.FAILED
+    assert sum(row_counts(db_session, run).values()) == 0
+
+
+def test_settings_that_no_longer_match_their_fingerprint_are_refused(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    """儲存的設定被改過（或損毀）時，結果就不再是識別碼所代表的那一套定義。"""
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    run = new_run(db_session, symbol)
+    run.config = {**run.config, "history_size": 400}
+    db_session.flush()
+
+    with pytest.raises(AnalysisError, match="識別碼"):
+        execute(db_session, run)
+
+    assert run.status == JobStatus.FAILED
+
+
+def test_run_that_exceeds_the_time_limit_fails_with_a_clear_message(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    run = new_run(db_session, symbol)
+
+    with pytest.raises(AnalysisError, match="時間上限"):
+        run_analysis(db_session, run.id, max_bars=MAX_BARS, time_limit_seconds=0)
+
+    assert run.status == JobStatus.FAILED
+    assert "時間上限" in (run.error_message or "")
+    assert sum(row_counts(db_session, run).values()) == 0
+
+
+# ---- 執行到一半就中斷的分析 ----
+def test_run_left_running_by_a_dead_worker_is_marked_failed(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    run = new_run(db_session, symbol)
+    untouched = new_run(db_session, symbol)
+    run.status = JobStatus.RUNNING.value
+    db_session.flush()
+
+    marked = fail_interrupted_runs(db_session)
+
+    assert marked == [run.id]
+    assert run.status == JobStatus.FAILED
+    assert "中斷" in (run.error_message or "")
+    assert run.finished_at is not None
+    assert untouched.status == JobStatus.PENDING
+
+
+def test_run_that_is_still_being_executed_is_left_alone(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    run = new_run(db_session, symbol)
+    run.status = JobStatus.RUNNING.value
+    db_session.flush()
+    worker = db_session.get_bind().engine.connect()
+    try:
+        worker.execute(text("SELECT pg_advisory_lock(:key)"), {"key": uuid_lock_key(run.id)})
+
+        marked = fail_interrupted_runs(db_session)
+    finally:
+        worker.close()
+
+    assert marked == []
+    assert run.status == JobStatus.RUNNING
+
+
+def test_interrupted_run_can_be_executed_again(db_session: Session, symbol: TradingSymbol) -> None:
+    store_bars(db_session, symbol.id, ohlc_bars(SCENARIO))
+    run = new_run(db_session, symbol)
+    run.status = JobStatus.RUNNING.value
+    run.attempts = 1
+    db_session.flush()
+    fail_interrupted_runs(db_session)
+
+    execute(db_session, run)
+
+    assert (run.status, run.attempts, run.error_message) == (JobStatus.SUCCEEDED, 2, None)

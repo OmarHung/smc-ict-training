@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     # ---- SMC / ICT 分析 ----
     # 單次分析最多處理幾根 K 線；超過時請縮小時間範圍
     analysis_max_bars: int = Field(default=300_000, ge=1)
+    # 單次分析最多可以執行幾秒；超過時會停止並標記為失敗，不留下任何結果
+    analysis_time_limit_seconds: int = Field(default=1800, ge=1)
 
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False

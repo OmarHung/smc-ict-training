@@ -11,6 +11,8 @@ from app.api.v1.params import (
     AppSettings,
     Db,
     ExchangeQuery,
+    OptionalSymbolQuery,
+    SymbolQuery,
     timeframe_param,
 )
 from app.core.security import require_admin
@@ -44,7 +46,7 @@ async def list_symbols(db: Db, exchange: ExchangeQuery = None) -> ApiResponse[li
 async def get_candles(
     db: Db,
     settings: AppSettings,
-    symbol: Annotated[str, Query(min_length=1, max_length=64)],
+    symbol: SymbolQuery,
     timeframe: Annotated[str, Query(description=TIMEFRAME_DESCRIPTION)],
     exchange: ExchangeQuery = None,
     start: Annotated[
@@ -108,7 +110,7 @@ async def request_sync(
 async def list_sync_jobs(
     db: Db,
     job_status: Annotated[str | None, Query(alias="status")] = None,
-    symbol: str | None = None,
+    symbol: OptionalSymbolQuery = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
 ) -> ApiResponse[list[SyncJobOut]]:
     return ok(await market_api.list_sync_jobs(db, status=job_status, symbol=symbol, limit=limit))
@@ -135,7 +137,7 @@ async def get_coverage(db: Db) -> ApiResponse[list[CoverageOut]]:
 )
 async def list_quality_reports(
     db: Db,
-    symbol: str | None = None,
+    symbol: OptionalSymbolQuery = None,
     timeframe: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
 ) -> ApiResponse[list[QualityReportOut]]:

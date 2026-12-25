@@ -16,13 +16,15 @@ from app.api.v1.params import (
     AppSettings,
     Db,
     ExchangeQuery,
+    OptionalSymbolQuery,
+    SymbolQuery,
     timeframe_param,
 )
+from app.core.errors import AppError
 from app.core.jobs import JobStatus
 from app.core.security import require_admin
 from app.repositories.analysis import ResultWindow
 from app.schemas.analysis import (
-    MAX_SYMBOL_LENGTH,
     AnalysisRequest,
     AnalysisRunDetailOut,
     AnalysisRunOut,
@@ -45,7 +47,6 @@ MAX_RESULT_LIMIT = 5000
 DEFAULT_LIST_LIMIT = 50
 MAX_LIST_LIMIT = 200
 
-SymbolQuery = Annotated[str, Query(min_length=1, max_length=MAX_SYMBOL_LENGTH)]
 TimeframeQuery = Annotated[str, Query(description=TIMEFRAME_DESCRIPTION)]
 OpenOnly = Annotated[
     bool, Query(description="只回傳在 as_of（省略時為分析結束時）仍然有效 / 尚未被取走的項目")
@@ -82,7 +83,13 @@ async def result_query(
         timeframe=timeframe_param(timeframe),
         run_id=run_id,
     )
-    return ResultQuery(context, ResultWindow(start=start, end=end, as_of=as_of, limit=limit))
+    try:
+        window = ResultWindow(start=start, end=end, as_of=as_of, limit=limit)
+    except ValueError as exc:
+        raise AppError(
+            "VALIDATION_ERROR", str(exc), status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
+        ) from exc
+    return ResultQuery(context, window)
 
 
 Results = Annotated[ResultQuery, Depends(result_query)]
@@ -115,10 +122,34 @@ async def request_analysis(
     return ok(runs)
 
 
+@router.post(
+    "/runs/{run_id}/retry",
+    response_model=ApiResponse[AnalysisRunOut],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="重新執行沒有完成的分析",
+)
+async def retry_analysis(
+    run_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    actor: Annotated[str, Depends(require_admin)],
+    dispatch: Annotated[JobDispatcher, Depends(get_job_dispatcher)],
+) -> ApiResponse[AnalysisRunOut]:
+    """失敗、卡在等待或執行中的分析可以再交給 worker 一次；已完成的分析不行（409）。"""
+    run = await analysis_api.retry_analysis(
+        db,
+        run_id,
+        actor=actor,
+        request_ip=request.client.host if request.client else None,
+        dispatch=dispatch,
+    )
+    return ok(run)
+
+
 @router.get("/runs", response_model=ApiResponse[list[AnalysisRunOut]], summary="分析紀錄清單")
 async def list_runs(
     db: Db,
-    symbol: Annotated[str | None, Query(max_length=MAX_SYMBOL_LENGTH)] = None,
+    symbol: OptionalSymbolQuery = None,
     timeframe: Annotated[str | None, Query(description=TIMEFRAME_DESCRIPTION)] = None,
     run_status: Annotated[JobStatus | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
@@ -148,8 +179,9 @@ async def get_run(run_id: uuid.UUID, db: Db) -> ApiResponse[AnalysisRunDetailOut
     summary="市場結構：Swing、BOS / CHoCH / MSS、Displacement",
 )
 async def get_structure(db: Db, query: Results) -> ApiResponse[StructureOut]:
-    data = await analysis_api.get_structure(db, query.context.run, query.window)
-    return ok(data, meta=analysis_api.result_meta(query.context, query.window))
+    page = await analysis_api.get_structure(db, query.context.run, query.window)
+    meta = analysis_api.result_meta(query.context, query.window, truncated=page.truncated)
+    return ok(page.data, meta=meta)
 
 
 @router.get(
@@ -161,8 +193,9 @@ async def get_liquidity(
     db: Db, query: Results, open_only: OpenOnly = False
 ) -> ApiResponse[LiquidityOut]:
     window = replace(query.window, open_only=open_only)
-    data = await analysis_api.get_liquidity(db, query.context.run, window)
-    return ok(data, meta=analysis_api.result_meta(query.context, window))
+    page = await analysis_api.get_liquidity(db, query.context.run, window)
+    meta = analysis_api.result_meta(query.context, window, truncated=page.truncated)
+    return ok(page.data, meta=meta)
 
 
 @router.get(
@@ -174,8 +207,9 @@ async def get_order_blocks(
     db: Db, query: Results, open_only: OpenOnly = False
 ) -> ApiResponse[list[ZoneOut]]:
     window = replace(query.window, open_only=open_only)
-    data = await analysis_api.get_order_blocks(db, query.context.run, window)
-    return ok(data, meta=analysis_api.result_meta(query.context, window))
+    page = await analysis_api.get_order_blocks(db, query.context.run, window)
+    meta = analysis_api.result_meta(query.context, window, truncated=page.truncated)
+    return ok(page.data, meta=meta)
 
 
 @router.get(
@@ -185,8 +219,9 @@ async def get_fair_value_gaps(
     db: Db, query: Results, open_only: OpenOnly = False
 ) -> ApiResponse[list[ZoneOut]]:
     window = replace(query.window, open_only=open_only)
-    data = await analysis_api.get_fair_value_gaps(db, query.context.run, window)
-    return ok(data, meta=analysis_api.result_meta(query.context, window))
+    page = await analysis_api.get_fair_value_gaps(db, query.context.run, window)
+    meta = analysis_api.result_meta(query.context, window, truncated=page.truncated)
+    return ok(page.data, meta=meta)
 
 
 @router.get(
@@ -195,8 +230,9 @@ async def get_fair_value_gaps(
     summary="Dealing Range、Equilibrium 與 OTE",
 )
 async def get_dealing_ranges(db: Db, query: Results) -> ApiResponse[list[DealingRangeOut]]:
-    data = await analysis_api.get_dealing_ranges(db, query.context.run, query.window)
-    return ok(data, meta=analysis_api.result_meta(query.context, query.window))
+    page = await analysis_api.get_dealing_ranges(db, query.context.run, query.window)
+    meta = analysis_api.result_meta(query.context, query.window, truncated=page.truncated)
+    return ok(page.data, meta=meta)
 
 
 @router.get(
@@ -205,8 +241,9 @@ async def get_dealing_ranges(db: Db, query: Results) -> ApiResponse[list[Dealing
     summary="已結束的交易時段（含高低點）與固定時刻的開盤價",
 )
 async def get_sessions(db: Db, query: Results) -> ApiResponse[SessionsOut]:
-    data = await analysis_api.get_sessions(db, query.context.run, query.window)
-    return ok(data, meta=analysis_api.result_meta(query.context, query.window))
+    page = await analysis_api.get_sessions(db, query.context.run, query.window)
+    meta = analysis_api.result_meta(query.context, query.window, truncated=page.truncated)
+    return ok(page.data, meta=meta)
 
 
 @router.get(

@@ -7,8 +7,9 @@
 
 import hashlib
 import json
+import math
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import time
 from typing import Any, Literal
 
@@ -27,6 +28,17 @@ ZoneBoundary = Literal["wick", "body"]
 MAX_NAME_LENGTH = 32
 MAX_SESSIONS = 50
 MAX_OPENS = 20
+# 數值參數的上限。設定可以由 API 傳入：沒有上限的話，一個極端的值就能讓引擎配置大量記憶體、
+# 或讓一次分析變得非常慢。這些上限遠大於任何有意義的用法。
+MAX_BAR_COUNT = 10_000
+"""以 K 線根數計的參數（左右根數、期間、回溯與等待的根數）。"""
+MAX_HISTORY_SIZE = 10_000
+MAX_AGE_BARS = 1_000_000
+MAX_MULTIPLE = 1_000.0
+"""ATR 倍數與比例。"""
+MAX_PERCENT = 100.0
+MAX_ECHO_LENGTH = 80
+"""錯誤訊息裡引用輸入值時最多顯示幾個字元。"""
 _NAME_PATTERN = re.compile(rf"[A-Za-z0-9_-]{{1,{MAX_NAME_LENGTH}}}")
 
 
@@ -35,10 +47,39 @@ def _require(condition: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def shorten(value: object) -> str:
+    """錯誤訊息裡引用輸入值：過長的內容只顯示開頭，避免把大量輸入原樣寫進訊息與日誌。"""
+    shown = repr(value) if not isinstance(value, str) else value
+    if len(shown) <= MAX_ECHO_LENGTH:
+        return shown
+    return f"{shown[:MAX_ECHO_LENGTH]}…（共 {len(shown)} 個字元）"
+
+
 def _require_name(name: str) -> None:
     _require(
         isinstance(name, str) and _NAME_PATTERN.fullmatch(name) is not None,
-        f"名稱 {name!r} 不合規則：只能使用英數字、底線與連字號，長度 1 到 {MAX_NAME_LENGTH}",
+        f"名稱 {shorten(name)!r} 不合規則：只能使用英數字、底線與連字號，"
+        f"長度 1 到 {MAX_NAME_LENGTH}",
+    )
+
+
+def _require_finite(config: object) -> None:
+    """NaN 與無限大無法存成 JSON，拿來比較時也不會得到預期的結果。"""
+    for item in fields(config):  # type: ignore[arg-type]
+        value = getattr(config, item.name)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError(f"{item.name} 必須是有限的數值")
+
+
+def _require_at_most(maximum: float, **values: float | None) -> None:
+    for name, value in values.items():
+        _require(value is None or value <= maximum, f"{name} 不可超過 {maximum:g}")
+
+
+def _require_local_time(name: str, value: object) -> None:
+    _require(
+        isinstance(value, time) and value.tzinfo is None,
+        f"{name} 必須是不帶時區的當地時間（例如 09:30:00）；時區請用 timezone 欄位指定",
     )
 
 
@@ -57,6 +98,10 @@ class SwingConfig:
     def __post_init__(self) -> None:
         sizes = (self.internal_left, self.internal_right, self.external_left, self.external_right)
         _require(all(size >= 1 for size in sizes), "Swing 的左右根數必須 >= 1")
+        _require(
+            all(size <= MAX_BAR_COUNT for size in sizes),
+            f"Swing 的左右根數不可超過 {MAX_BAR_COUNT}",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +129,15 @@ class StructureConfig:
     mss_sweep_lookback: int = 20
 
     def __post_init__(self) -> None:
+        _require_finite(self)
         _require(self.min_break_atr >= 0 and self.min_break_pct >= 0, "最小突破距離不可為負")
+        _require_at_most(MAX_MULTIPLE, min_break_atr=self.min_break_atr)
+        _require_at_most(MAX_PERCENT, min_break_pct=self.min_break_pct)
+        _require_at_most(
+            MAX_BAR_COUNT,
+            mss_displacement_lookback=self.mss_displacement_lookback,
+            mss_sweep_lookback=self.mss_sweep_lookback,
+        )
         _require(self.mss_displacement_lookback >= 1, "mss_displacement_lookback 必須 >= 1")
         _require(self.mss_sweep_lookback >= 1, "mss_sweep_lookback 必須 >= 1")
 
@@ -113,8 +166,26 @@ class DisplacementConfig:
     所以啟用後 Displacement 的確認時間會晚一根。"""
 
     def __post_init__(self) -> None:
+        _require_finite(self)
         periods = (self.atr_period, self.volume_period, self.momentum_period)
         _require(all(period >= 1 for period in periods), "期間必須 >= 1")
+        _require_at_most(
+            MAX_BAR_COUNT,
+            atr_period=self.atr_period,
+            volume_period=self.volume_period,
+            momentum_period=self.momentum_period,
+            min_consecutive=self.min_consecutive,
+        )
+        _require_at_most(
+            MAX_MULTIPLE,
+            min_body_atr=self.min_body_atr,
+            min_volume_ratio=self.min_volume_ratio,
+            min_relative_body=self.min_relative_body,
+        )
+        _require(
+            self.min_volume_ratio is None or self.min_volume_ratio >= 0,
+            "min_volume_ratio 不可為負",
+        )
         _require(self.min_consecutive >= 1, "min_consecutive 必須 >= 1")
         _require(
             self.min_relative_body is None or self.min_relative_body > 0,
@@ -143,8 +214,12 @@ class FvgConfig:
     """有效期：建立之後經過幾根 K 線仍未失效就視為過期；None 表示不會過期。"""
 
     def __post_init__(self) -> None:
+        _require_finite(self)
         _require(self.min_size_atr >= 0 and self.min_size_pct >= 0, "最小缺口不可為負")
         _require(self.max_age_bars is None or self.max_age_bars >= 1, "max_age_bars 必須 >= 1")
+        _require_at_most(MAX_MULTIPLE, min_size_atr=self.min_size_atr)
+        _require_at_most(MAX_PERCENT, min_size_pct=self.min_size_pct)
+        _require_at_most(MAX_AGE_BARS, max_age_bars=self.max_age_bars)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +243,8 @@ class OrderBlockConfig:
     def __post_init__(self) -> None:
         _require(self.max_lookback >= 1, "max_lookback 必須 >= 1")
         _require(self.max_age_bars is None or self.max_age_bars >= 1, "max_age_bars 必須 >= 1")
+        _require_at_most(MAX_BAR_COUNT, max_lookback=self.max_lookback)
+        _require_at_most(MAX_AGE_BARS, max_age_bars=self.max_age_bars)
         _require(len(self.scopes) > 0, "scopes 不可為空")
 
 
@@ -198,8 +275,15 @@ class LiquidityConfig:
     track_sessions: bool = True
 
     def __post_init__(self) -> None:
+        _require_finite(self)
         zone_info(self.period_timezone)
         _require(self.equal_tolerance_atr >= 0, "equal_tolerance_atr 不可為負")
+        _require_at_most(MAX_MULTIPLE, equal_tolerance_atr=self.equal_tolerance_atr)
+        _require_at_most(
+            MAX_BAR_COUNT,
+            reclaim_window=self.reclaim_window,
+            sweep_mss_window=self.sweep_mss_window,
+        )
         _require(self.reclaim_window >= 1, "reclaim_window 必須 >= 1")
         _require(self.sweep_mss_window >= 1, "sweep_mss_window 必須 >= 1")
         needs_later_bar = self.sweep_requires_reclaim and not self.allow_wick_sweep
@@ -225,6 +309,7 @@ class PremiumDiscountConfig:
     """OTE：從走勢終點往回折返的比例區間。"""
 
     def __post_init__(self) -> None:
+        _require_finite(self)
         zone_info(self.timezone)
         _require(0 < self.ote_min < self.ote_max < 1, "OTE 必須滿足 0 < ote_min < ote_max < 1")
 
@@ -243,6 +328,8 @@ class SessionDefinition:
     def __post_init__(self) -> None:
         _require_name(self.name)
         zone_info(self.timezone)
+        _require_local_time("start", self.start)
+        _require_local_time("end", self.end)
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,6 +343,7 @@ class OpenDefinition:
     def __post_init__(self) -> None:
         _require_name(self.name)
         zone_info(self.timezone)
+        _require_local_time("time", self.time)
 
 
 _NEW_YORK = "America/New_York"
@@ -308,6 +396,7 @@ class SmcConfig:
 
     def __post_init__(self) -> None:
         _require(self.history_size >= 50, "history_size 必須 >= 50")
+        _require_at_most(MAX_HISTORY_SIZE, history_size=self.history_size)
 
     def to_dict(self) -> dict[str, Any]:
         """可序列化成 JSON 的完整設定（含規則版本）。"""
@@ -326,4 +415,6 @@ def _jsonable(value: Any) -> Any:
         return [_jsonable(item) for item in value]
     if isinstance(value, time):
         return value.isoformat()
+    if isinstance(value, float):
+        return value + 0.0  # -0.0 與 0.0 是同一個值，存進 JSONB 再讀回來也會變成 0.0
     return value

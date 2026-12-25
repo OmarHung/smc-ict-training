@@ -3,7 +3,7 @@
 > 本文件描述目前可實際執行的部署方式：**單機 Docker Compose**（研究用途）。
 > 尚未提供、也未驗證過任何雲端或多節點部署方式。
 
-最後更新：2026-12-25（Phase 1）
+最後更新：2026-12-26（Phase 3）
 
 ---
 
@@ -75,6 +75,8 @@ curl http://127.0.0.1:8000/api/v1/health
 | `DEFAULT_SYMBOLS` | | `BTC-USDT-SWAP,ETH-USDT-SWAP` | 逗號分隔 |
 | `DEFAULT_TIMEFRAMES` | | `1m,5m,15m,1H,4H,1D` | 逗號分隔 |
 | `RATE_LIMIT_PER_MINUTE` | | `600` | 每個來源 IP 每分鐘的請求上限；`0` 為停用 |
+| `ANALYSIS_MAX_BARS` | | `300000` | 單次 SMC / ICT 分析最多處理幾根 K 線；超過時請求會被拒絕（`TOO_MANY_BARS`） |
+| `ANALYSIS_TIME_LIMIT_SECONDS` | | `1800` | 單次分析最多執行幾秒；超過時停止並標記為 `failed`，不留下結果。worker 另有一道比這個值多 300 秒的強制上限，用來處理完全卡住的情況 |
 | `LIVE_TRADING_ENABLED` | | `false` | **設為 `true` 會讓後端拒絕啟動**（本版本未實作實盤下單） |
 
 ### 啟動前檢查
@@ -132,6 +134,55 @@ curl  http://127.0.0.1:8000/api/v1/market/quality-reports
 - 資料量參考：1 年的 1m K 線約 52 萬根 / 標的；5m 約 10 萬根。
 - **增量同步目前需要手動觸發**（或自行以 cron 呼叫上面的 API）；自動排程會在 Phase 7 與即時資料流程一起實作。
 - 工作失敗時 `status=failed` 並帶有 `error_message`；重新送出相同的請求即可，已寫入的資料不會重複。
+
+### 執行 SMC / ICT 分析
+
+分析也是背景工作，而且只讀資料庫裡**已收盤**的 K 線——請先完成上面的資料同步。
+每個時間框架產生一次獨立的分析；資料更新後要看新的結果，就再建立一次。
+
+```bash
+# 建立分析（省略 start / end 表示分析全部已收盤的 K 線；config 省略時使用預設的規則設定）
+curl -X POST http://127.0.0.1:8000/api/v1/analysis/run \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"symbol":"BTC-USDT-SWAP","timeframes":["5m","15m","1H","4H","1D"]}'
+
+# 進度與結果
+curl "http://127.0.0.1:8000/api/v1/analysis/runs?symbol=BTC-USDT-SWAP"
+curl "http://127.0.0.1:8000/api/v1/analysis/snapshot?symbol=BTC-USDT-SWAP"
+curl "http://127.0.0.1:8000/api/v1/analysis/structure?symbol=BTC-USDT-SWAP&timeframe=1H&limit=50"
+```
+
+也可以在前端的「SMC / ICT 分析」頁操作，並在 K 線圖上疊加結果。
+規則的定義與可調整的參數見 [`docs/concepts/SMC_RULES.md`](../concepts/SMC_RULES.md)，
+API 的完整說明見 [`docs/api/API_REFERENCE.md`](../api/API_REFERENCE.md)。
+
+實測（2026-12-26，BTC-USDT-SWAP，預設設定，worker 併發數 2，Apple M4 Pro 上的 Docker；
+兩個標的共十個分析同時送出）：
+
+| 時間框架 | K 線根數 | 產生的結果筆數 | 執行時間 |
+|---|---|---|---|
+| 5m | 103,305 | 254,306 | 12.4 秒 |
+| 15m | 34,435 | 90,731 | 4.1 秒 |
+| 1H | 26,152 | 85,126 | 3.5 秒 |
+| 4H | 6,538 | 27,153 | 1.0 秒 |
+| 1D | 1,089 | 9,808 | 0.3 秒 |
+
+執行時間大致與 K 線根數成正比。以合成資料單獨量測規則引擎（不含資料庫）：30 萬根約 22 秒。
+
+- 分析與資料同步共用同一組 worker；大量回補進行中時，分析會排在後面。
+- 分析失敗時 `status=failed` 並帶有 `error_message`。訊息是「…內部錯誤…」時，細節在 `docker compose logs worker`
+  （日誌會記錄失敗的 SQL 語句，但不含隨語句送出的資料）。
+- 沒有完成的分析可以重新執行（使用原本的設定與範圍）：
+
+  ```bash
+  curl -X POST http://127.0.0.1:8000/api/v1/analysis/runs/$RUN_ID/retry -H "X-API-Key: $KEY"
+  ```
+
+- **worker 在分析途中被停止或重啟時**（例如 `docker compose up -d --build worker`），那次分析不會留下任何結果，
+  狀態會停在 `running`。worker 下次啟動時會自動把它標記為 `failed`（訊息說明是執行中斷），再用上面的指令重新執行即可。
+- 分析超過 `ANALYSIS_TIME_LIMIT_SECONDS` 會自行停止並標記為 `failed`；請縮小時間範圍，或調高上限。
+- **分析結果不會自動清除**，也沒有刪除的 API；每建立一次就多一份完整的結果（資料量見
+  [`DATABASE_DESIGN.md`](../architecture/DATABASE_DESIGN.md) 第 4 節）。
 
 ### 匯入與匯出 K 線檔案
 
@@ -265,6 +316,11 @@ make frontend-check   # 前端 lint + 測試 + 建置
 | `backend` 一直重啟，日誌顯示「設定檢查未通過」 | 依訊息修正 `.env`，見第 3 節「啟動前檢查」 |
 | health 的 `migrations` 為 `down` | 資料庫版本落後於程式碼：執行 `docker compose up -d migrate` |
 | health 的 `worker` 為 `down` | `docker compose logs worker` 查看原因 |
+| 建立分析得到 `NO_CANDLES` | 那個時間框架在指定的範圍內沒有已收盤的 K 線：先同步資料，或調整 `start` / `end` |
+| 建立分析得到 `TOO_MANY_BARS` | 縮小 `start` / `end` 的範圍，或調高 `.env` 的 `ANALYSIS_MAX_BARS` 後重新建立 `backend` 與 `worker` |
+| 分析一直停在 `pending` | worker 沒有在執行，或正忙於其他工作：`make ps`、`docker compose logs worker`。worker 正常而分析仍沒有開始時（訊息遺失），用 `POST /analysis/runs/{id}/retry` 再送一次 |
+| 分析一直停在 `running` | worker 在途中被強制結束。重啟 worker 後它會被標記為 `failed`；也可以直接用 retry 重新執行 |
+| 分析失敗，訊息是「超過時間上限」 | 縮小 `start` / `end` 的範圍，或調高 `.env` 的 `ANALYSIS_TIME_LIMIT_SECONDS` 後重新建立 `worker` |
 
 ---
 

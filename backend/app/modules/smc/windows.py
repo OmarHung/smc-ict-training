@@ -32,12 +32,16 @@ Period = Literal["day", "week", "month"]
 _ONE_DAY = timedelta(days=1)
 
 
+MAX_SHOWN_NAME = 80
+
+
 def zone_info(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name)
     except (ZoneInfoNotFoundError, ValueError, OSError, TypeError) as exc:
         # OSError：名稱剛好是時區資料庫裡的目錄（例如 "America"）
-        raise ValueError(f"無法辨識的時區 {name!r}（請使用 IANA 名稱）") from exc
+        shown = str(name)[:MAX_SHOWN_NAME]  # 輸入可能很長，訊息裡只引用開頭
+        raise ValueError(f"無法辨識的時區 {shown!r}（請使用 IANA 名稱）") from exc
 
 
 @dataclass(frozen=True, slots=True)

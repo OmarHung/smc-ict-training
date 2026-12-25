@@ -3,7 +3,7 @@
 > 本文件同時包含「已實作的架構」與「後續階段的設計」。
 > 每一節標題都會標示狀態：**［已實作］** 或 **［設計，尚未實作］**。設計內容在實作時可能調整，調整後會回頭更新本文件。
 
-最後更新：2026-12-26（Phase 2）
+最後更新：2026-12-26（Phase 3）
 
 ---
 
@@ -98,7 +98,7 @@ backend/app/
 
 ## 3. 模組邊界
 
-### 3.1 資料流［Market Data 已實作；其餘為設計］
+### 3.1 資料流［Market Data、Rule Engine、Multi-Timeframe Context 已實作；其餘為設計］
 
 ```mermaid
 flowchart TD
@@ -124,10 +124,10 @@ flowchart TD
 
 | 模組 | 階段 | 負責 | 輸入 | 輸出 | 不可以做的事 |
 |---|---|---|---|---|---|
-| `market_data` | 2 | 收集、驗證、儲存市場資料 | 交易所 API、檔案 | 已驗證的 K 線等 | 產生不存在的資料；把未收盤 K 線當成已確認 |
-| `smc` | 3 | 結構、流動性、OB、FVG、Displacement、Premium/Discount | 已收盤 K 線 | 帶有確認時間的偵測結果 | 讀取未來 K 線；依賴 ML 或資料庫 |
-| `ict` | 3 | Sessions / Kill Zones、ICT 模型 plugin | K 線、`smc` 結果 | 同上 | 把 UTC 時段寫死 |
-| `multi_timeframe` | 3 | 依「收盤時間」對齊各時間框架 | 各時間框架的引擎狀態 | 某一時刻的市場脈絡 | 讓低週期看到尚未收盤的高週期 K 線 |
+| `market_data` | 2 ✅ | 收集、驗證、儲存市場資料 | 交易所 API、檔案 | 已驗證的 K 線等 | 產生不存在的資料；把未收盤 K 線當成已確認 |
+| `smc` | 3 ✅ | 結構、流動性、OB、FVG、Displacement、Premium/Discount、Sessions / Kill Zones / 開盤價 | 已收盤 K 線 | 帶有確認時間的偵測結果 | 讀取未來 K 線；依賴 ML 或資料庫；把 UTC 時段寫死 |
+| `smc.multi_timeframe` | 3 ✅ | 依「收盤時間」對齊各時間框架 | 各時間框架的引擎狀態 | 某一時刻的市場脈絡 | 讓低週期看到尚未收盤的高週期 K 線 |
+| `ict`（模型 plugin） | 4 | Judas Swing、Silver Bullet、Power of Three 等進場模型，各自獨立的規則與測試 | `smc` 的結果與市場脈絡 | 同上 | 修改 `smc` 的核心判定 |
 | `setup_detection` | 4 | 依設定檔判斷交易 Setup | 市場脈絡 | Setup（進場區、SL、TP、條件明細） | 用單一總分決定進場 |
 | `feature_engineering` | 4 | 產生可重現、有版本的特徵 | 市場脈絡 | 特徵向量 | 使用該時間點之後的任何資訊 |
 | `labeling` | 4 | Triple Barrier 標籤 | Setup + 之後的 K 線 | 標籤與產生依據 | 把標籤資訊回流到特徵；假設 TP 先成交 |
@@ -182,7 +182,52 @@ workers/market_tasks.py     Celery 工作：自動重試、從進度游標繼續
 | 資料庫連線固定使用 UTC | 讀出的時間不受伺服器或資料庫預設時區影響 |
 | 資料來源不支援的資料類型拋出 `UnsupportedDataError` | 明確回報「沒有」，而不是回傳空值或假資料 |
 
-### 3.4 四個責任的分離
+### 3.4 SMC / ICT 規則引擎模組［已實作］
+
+```
+modules/smc/                    純領域邏輯（不碰資料庫、不知道是哪一家交易所）
+  types.py                      不可變的領域型別：Bar、SwingPoint、StructureBreak、Zone、LiquidityLevel…
+                                以及「由時間欄位重建歷史狀態」的函式
+  config.py / config_io.py      規則設定、規則版本、識別碼；由 JSON 還原並嚴格驗證
+  indicators.py                 遞增式的 ATR 與移動平均
+  swings.py                     Swing High / Low
+  structure.py                  BOS / CHoCH / MSS
+  displacement.py               Displacement
+  fvg.py / order_blocks.py      FVG 與 Order Block 的判定
+  zones.py                      價格區域的生命週期：回測、填補、失效、反轉、過期
+  liquidity.py                  流動性價位、Raid、Sweep
+  premium_discount.py           Dealing Range、Premium / Discount、OTE
+  windows.py / sessions.py      時間視窗（日 / 週 / 月、交易時段）、開盤價；時區與日光節約時間
+  engine.py                     SmcEngine：依固定順序組合以上元件；每根 K 線結束時自我檢查
+  multi_timeframe.py            依收盤時間合併多個時間框架
+  summary.py                    狀態摘要（標準化輸出）
+repositories/analysis.py        讀取已收盤的 K 線；查詢結果（時間視窗、as_of）
+repositories/analysis_rows.py   引擎結果 → 資料列；批次寫入
+services/analysis_run.py        一次分析的執行流程（worker 內，同步）
+services/analysis_api.py        API 用的查詢與「建立分析 → 派送」（非同步）
+workers/analysis_tasks.py       Celery 工作
+```
+
+規則的定義見 [`docs/concepts/SMC_RULES.md`](../concepts/SMC_RULES.md)。關鍵設計：
+
+| 設計 | 原因 |
+|---|---|
+| 引擎是逐根更新的狀態機，對外只有 `on_bar(已收盤的 K 線)` | 結構上拿不到未來的資料，不是靠「小心撰寫」來避免 |
+| 每根 K 線處理完後，檢查這根產生的每筆結果的確認時間都落在這根 K 線內 | 規則的實作有誤時立刻失敗（`LookAheadError`），不會悄悄產生有洩漏的結果 |
+| 一次分析是不可變的快照，記錄規則版本、完整設定、輸入 K 線的檢查碼 | 結果可以重現；不同定義的結果可以並存而不混淆 |
+| 一次分析的全部結果在單一交易內寫入 | 失敗時不會留下只寫了一半的結果 |
+| 有生命週期的結果只存「最後的狀態 + 每次變化的時間」，歷史狀態由一份共用的函式重建 | 不必為每根 K 線存一份狀態，仍然能回答任何時刻的狀態；引擎與 API 不會各寫一套而不一致 |
+| 所有結果查詢都支援 `as_of` | 圖表、之後的 Setup 偵測與除錯，都能重現「當時看得到什麼」 |
+| 由 JSON 還原設定時，不認得的參數、錯誤的型別與範圍一律拒絕；型別不做轉換，數值有上限 | 打錯參數名稱時不會被默默忽略，讓人以為設定已經生效；極端的值不能拿來耗盡記憶體或時間 |
+| 執行前重新核對設定的識別碼、每根 K 線的收盤時間 | 設定或資料被改壞時直接失敗，不產生「看起來正常」的結果 |
+| 單次分析有 K 線根數上限（`ANALYSIS_MAX_BARS`）與時間上限（`ANALYSIS_TIME_LIMIT_SECONDS`） | 避免一次請求長時間占用 worker 與資料庫 |
+| 執行中的分析持有 advisory lock；worker 啟動時把「狀態是執行中、卻沒有人持有鎖」的分析標成失敗 | worker 被強制結束後，狀態不會永遠停在執行中；仍在執行的分析不會被誤判 |
+| 派送失敗時，只把資料庫裡仍是 `pending` 的工作標成失敗 | 佇列回報失敗但訊息其實已送達時，不會蓋掉 worker 已經寫入的狀態 |
+| 查詢結果的視窗不可以從 `as_of` 之後開始 | 否則有生命週期的結果會透露 `as_of` 之後才發生的事 |
+| 尋找 Equal Highs / Lows 的對象時，只查價格相近、尚未被取走的價位（依價格排序的索引） | 處理時間與 K 線數量成正比；原本每次掃過歷來所有價位，資料一多就變成平方成長 |
+| 規則引擎不 import 資料庫、FastAPI 或交易所的程式碼 | 之後的資料集產生、回測與 Paper Trading 可以直接使用同一份引擎 |
+
+### 3.5 四個責任的分離
 
 ```
 Rule Engine   辨識市場結構、產生 Setup            → 確定性、可重現
@@ -195,41 +240,55 @@ LLM 只能用於解釋分析結果與產生報告，不能取代以上任何一�
 
 ---
 
-## 4. 防止 Look-ahead 的核心設計［設計，Phase 3 實作］
+## 4. 防止 Look-ahead 的核心設計［4.1–4.3 已實作；4.4 為設計］
 
-這是整個系統最重要的設計決策，因此在動工前先確定。
+這是整個系統最重要的設計決策。
 
-### 4.1 時間語意
+### 4.1 時間語意［已實作］
 
 - 一根 `open_time = t`、時間框架為 `tf` 的 K 線，在 `close_time = t + tf` 才算「可知」。
 - 每個偵測結果都有兩個時間：
-  - `detected_at`：造成這個結果的**來源 K 線**的開盤時間（例如 Swing High 那根 K 線）。
+  - `candle_time`（程式內的欄位名稱是 `time`）：型態所在的**來源 K 線**的開盤時間（例如 Swing High 那根 K 線）。
   - `confirmed_at`：這個結果**實際可以被知道**的時間（例如 Swing High 右側第 N 根 K 線的收盤時間）。
 - 任何特徵、Setup、交易決策在時間 `T` 只能使用 `confirmed_at <= T` 的結果。
+- 引擎只輸出已確認的結果。尚未確認的候選（例如右側還沒走完的 Swing）只能另外查詢供顯示，不會寫入資料庫。
 
-### 4.2 遞增式引擎
+### 4.2 遞增式引擎［已實作］
 
 規則引擎不是對整段歷史做向量化運算，而是狀態機：
 
 ```
-engine.update(closed_candle) -> 新產生的事件
+SmcEngine.on_bar(closed_bar) -> 這根 K 線產生的事件
 ```
 
-- 引擎永遠只收到已收盤的 K 線，**結構上**無法取得未來資料，而不是靠「小心撰寫」來避免。
-- 回測、資料集產生與 Paper Trading 使用完全相同的引擎程式碼，三者的結果可以互相驗證。
-- 資料洩漏測試因此可以寫成通用形式（prefix invariance）：
-  以 `candles[:n]` 執行得到的狀態，必須等於以 `candles[:m]`（`m > n`）執行到第 `n` 根時的狀態。
+- 引擎永遠只收到已收盤的 K 線，**結構上**無法取得未來資料。
+- 每根 K 線處理完後自我檢查：這根產生的每一筆結果，`confirmed_at` 必須落在
+  「前一根的收盤時間（不含）到這一根的收盤時間（含）」之間，否則丟出 `LookAheadError`。
+- 目前使用引擎的是分析流程（`services/analysis_run.py`）。之後的資料集產生、回測與 Paper Trading
+  會使用同一份引擎程式碼，三者的結果才能互相驗證［設計］。
+- 資料洩漏測試（`backend/tests/leakage/`）以通用形式撰寫：
+  - **確認時間**：每筆結果都在產生它的那根 K 線內確認，而且結果裡沒有任何時間欄位晚於確認時間。
+    以五個時間框架的合成 K 線（含有缺漏的序列）、三組不同的規則設定、以及 repo 內附的真實 OKX K 線（15m / 1H / 4H / 1D，預設設定）檢查。
+  - **prefix invariance**：以 `bars[:n]` 執行得到的結果與狀態，必須等於以全部 K 線執行到第 `n` 根時的結果與狀態（合成 K 線，三個切點）。
+  - **改變未來不影響過去**：修改第 `n` 根之後的 K 線，前 `n` 根的結果不變（合成 K 線，三個切點）。
+  - **歷史狀態可重建**：由時間欄位重建的狀態，等於當時引擎實際的狀態（三組不同的規則設定）。
+  - 經過資料庫與 API 之後再驗證一次（`tests/integration/test_analysis_api.py`）：API 的 `as_of` 查詢結果，等於只給到那個時刻為止的 K 線直接執行引擎的結果。
 
-### 4.3 多時間框架對齊
+### 4.3 多時間框架對齊［引擎已實作；Setup 評估為 Phase 4］
 
-把所有時間框架的 K 線依 `close_time` 排序成單一事件流。在時間 `T`：
+把所有時間框架的 K 線依 `close_time` 排序成單一事件流（`merge_bars`）；同一時刻收盤時，較大的時間框架先處理。在時間 `T`：
 
 1. 先把所有 `close_time == T` 的 K 線（不論時間框架）送進各自的引擎。
-2. 再以當下的各引擎狀態評估 Setup。
+2. 再以當下的各引擎狀態評估 Setup［Phase 4］。
 
 因此 15m 在 10:15 做判斷時，1H 引擎只處理到 10:00 收盤的那根，不可能看到 11:00 才收盤的 1H K 線。
+`MultiTimeframeEngine` 另外維護一個共用的時鐘，收盤時間早於時鐘的 K 線一律拒絕。
 
-### 4.4 標籤與特徵的隔離
+目前 API 的 `GET /analysis/snapshot` **不是**用這個方式組成的：它把各時間框架「最新一次完成的分析」的摘要放在一起，
+每個時間框架各有自己的 `as_of`，只用來檢視目前的狀態。需要某個過去時刻的多時間框架脈絡時
+（Phase 4 的 Setup 偵測與資料集），必須使用 `MultiTimeframeEngine` 逐根執行。
+
+### 4.4 標籤與特徵的隔離［設計，Phase 4］
 
 標籤（Triple Barrier）必然需要未來 K 線，所以它是獨立模組：
 特徵在 Setup 的 `confirmed_at` 當下就被快照下來，標籤在之後才計算並另外儲存，兩者不共用任何中間狀態。
@@ -238,7 +297,7 @@ engine.update(closed_candle) -> 新產生的事件
 
 ## 5. 核心資料模型
 
-### 5.1 已實作（Phase 1–2）
+### 5.1 已實作（Phase 1–3）
 
 ```mermaid
 erDiagram
@@ -249,6 +308,29 @@ erDiagram
     trading_symbols ||--o{ order_book_snapshots : "has"
     trading_symbols ||--o{ data_sync_jobs : "has"
     data_sync_jobs ||--o{ data_quality_reports : "produces"
+    trading_symbols ||--o{ analysis_runs : "has"
+    analysis_runs ||--o{ swing_points : "produces"
+    analysis_runs ||--o{ market_structures : "produces"
+    analysis_runs ||--o{ displacements : "produces"
+    analysis_runs ||--o{ fair_value_gaps : "produces"
+    analysis_runs ||--o{ order_blocks : "produces"
+    analysis_runs ||--o{ liquidity_zones : "produces"
+    analysis_runs ||--o{ liquidity_events : "produces"
+    analysis_runs ||--o{ premium_discount_zones : "produces"
+    analysis_runs ||--o{ trading_sessions : "produces"
+    analysis_runs ||--o{ opening_prices : "produces"
+    analysis_runs {
+        uuid id PK
+        int symbol_id FK
+        string timeframe
+        string status
+        string rule_version
+        string config_fingerprint "規則版本 + 全部參數的雜湊"
+        jsonb config "完整的規則設定"
+        timestamptz analysed_until "結果截至這個時刻"
+        string input_checksum "所用 K 線的 SHA-256"
+        jsonb summary
+    }
     market_candles {
         int symbol_id PK
         string timeframe PK
@@ -326,10 +408,11 @@ erDiagram
 
 每個階段會新增一支 migration；資料表在該階段實作時才建立，避免出現沒有程式碼使用的空表。
 Market Data 的六張表（`market_candles`、`funding_rates`、`open_interest`、`order_book_snapshots`、`data_sync_jobs`、`data_quality_reports`）已在 Phase 2 建立。
+SMC / ICT 的十一張表已在 Phase 3 建立：`analysis_runs`，以及 `swing_points`、`market_structures`、`displacements`、`fair_value_gaps`、`order_blocks`、`liquidity_zones`、`liquidity_events`、`premium_discount_zones`、`trading_sessions`、`opening_prices`。
+比原本的規劃多了三張：`analysis_runs`（每筆結果所屬的分析）、`displacements`、`opening_prices`。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| SMC / ICT | `swing_points`、`market_structures`、`liquidity_zones`、`liquidity_events`、`order_blocks`、`fair_value_gaps`、`premium_discount_zones`、`trading_sessions` | 3 |
 | Setup | `detected_setups` | 4 |
 | Machine Learning | `feature_datasets`、`feature_records`、`labels`、`dataset_versions`、`training_jobs`、`model_registry`、`model_evaluations`、`prediction_records` | 4–5 |
 | Backtesting | `backtest_jobs`、`backtest_results`、`backtest_trades`、`backtest_equity_curves`、`backtest_metrics` | 6 |
@@ -340,17 +423,22 @@ Market Data 的六張表（`market_candles`、`funding_rates`、`open_interest`�
 
 - SMC / ICT 結構的核心欄位（價格、時間、方向、狀態）一律正規化成欄位；只有「可變動的參數與附加資訊」才放 JSONB。
 - 所有時間以 UTC `timestamptz` 儲存。
-- 每一筆偵測結果都帶有 `rule_version` 與參數雜湊，不同定義的結果可以並存。
+- 每一筆偵測結果都屬於某一次分析（`analysis_runs`）；分析記錄了 `rule_version`、參數雜湊與完整設定，所以不同定義的結果可以並存。［已實作］
 
-### 5.3 可追溯鏈［設計，逐階段實作］
+### 5.3 可追溯鏈［前兩段已實作；其餘為設計］
 
 ```
-market_candles → swing_points / market_structures / … → detected_setups
+market_candles → analysis_runs（輸入檢查碼、規則版本、完整設定）
+  → swing_points / market_structures / fair_value_gaps / …        ← 目前實作到這裡
+  → detected_setups
   → feature_records → model_registry（版本） → prediction_records
   → trading_signals（風險決策） → trading_orders → trading_positions（最終結果）
 ```
 
 每一段都以外鍵或版本欄位連到前一段，任何一筆交易訊號都能一路回溯到原始 K 線。
+
+目前已實作的兩段：偵測結果以外鍵連到分析（`run_id`）；分析記錄標的、時間框架、範圍與所用 K 線的檢查碼。
+結果與個別 K 線之間沒有外鍵，而是以「標的 × 時間框架 × `candle_time`」對應到 `market_candles` 的主鍵——已收盤的 K 線不可覆寫，所以這個對應是穩定的。
 
 ---
 
