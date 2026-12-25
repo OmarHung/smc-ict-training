@@ -78,6 +78,16 @@ export function StructureIcon({ className }: IconProps) {
   );
 }
 
+/** 資料集：一列一筆樣本的表格，欄位是特徵與標籤。 */
+export function DatasetIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <rect height="11" width="12" x="2" y="2.5" />
+      <path d="M2 6h12M2 9.5h12M6.5 6v7.5" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

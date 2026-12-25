@@ -127,7 +127,7 @@ function ChartNotes({ history, bars, firstBar, includeUnclosed }: ChartNotesProp
 
 type CandleChartSectionProps = {
   history: CandleHistory;
-  /** 這組 K 線的分析疊加：最新完成的分析、開啟的圖層與它們的結果。 */
+  /** 這組 K 線的分析疊加：最新完成的分析、開啟的圖層與它們的結果，以及資料集裡的 Setup。 */
   overlay: AnalysisOverlay;
   symbol: MarketSymbol;
   timeframe: Timeframe;
@@ -199,6 +199,7 @@ function LoadedChart({
       <OverlayDetailPanel
         pricePrecision={pricePrecision}
         selection={selection}
+        setups={overlay.setups}
         view={overlay.view}
       />
     </div>

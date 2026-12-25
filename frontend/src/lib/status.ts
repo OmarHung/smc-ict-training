@@ -1,4 +1,5 @@
 import type { AnalysisRunStatus } from "@/types/analysis";
+import type { DatasetStatus } from "@/types/dataset";
 import type { QualityStatus, SyncJobStatus } from "@/types/market";
 import type {
   ComponentStatus,
@@ -59,6 +60,10 @@ export const SYNC_JOB_STATUS_PRESENTATION: Record<SyncJobStatus, StatusPresentat
 
 /** 分析與同步工作是同一種背景工作（backend/app/core/jobs.py），狀態的呈現方式也相同。 */
 export const ANALYSIS_RUN_STATUS_PRESENTATION: Record<AnalysisRunStatus, StatusPresentation> =
+  SYNC_JOB_STATUS_PRESENTATION;
+
+/** 資料集的建置也是同一種背景工作，狀態的呈現方式相同。 */
+export const DATASET_STATUS_PRESENTATION: Record<DatasetStatus, StatusPresentation> =
   SYNC_JOB_STATUS_PRESENTATION;
 
 /** 連不上後端時一律視為離線，不沿用上一次成功的結果。 */

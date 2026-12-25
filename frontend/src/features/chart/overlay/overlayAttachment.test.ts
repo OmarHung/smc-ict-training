@@ -6,6 +6,7 @@ import { FAKE_CHART_COLORS } from "@/test/fakeChartInstance";
 import type { ChartHandles } from "../chartHandles";
 import { attachOverlay } from "./overlayAttachment";
 import type { OverlayDrawing } from "./overlayDrawing";
+import type { OverlayPaint } from "./overlayPainter";
 
 const library = vi.hoisted(() => {
   const markers = { setMarkers: vi.fn(), detach: vi.fn() };
@@ -14,7 +15,7 @@ const library = vi.hoisted(() => {
     markers,
     primitive,
     createSeriesMarkers: vi.fn(() => markers),
-    createOverlayPrimitive: vi.fn(() => primitive),
+    createOverlayPrimitive: vi.fn<(paint: OverlayPaint) => typeof primitive>(() => primitive),
   };
 });
 
@@ -94,10 +95,24 @@ describe("attachOverlay", () => {
         session: FAKE_CHART_COLORS.session,
         killzone: FAKE_CHART_COLORS.killzone,
         macro: FAKE_CHART_COLORS.macro,
+        entry: FAKE_CHART_COLORS.neutral,
+        stopLoss: FAKE_CHART_COLORS.down,
+        takeProfit: FAKE_CHART_COLORS.up,
       },
       fontFamily: "monospace",
       fontSize: 12,
     });
+  });
+
+  test("tells a setup's entry, stop and target apart by colour, using the colours the chart already has", () => {
+    const { handles } = createHandles();
+
+    attachOverlay(handles);
+
+    const colors = library.createOverlayPrimitive.mock.lastCall?.[0].colors;
+    const setupColors = [colors?.entry, colors?.stopLoss, colors?.takeProfit];
+    expect(new Set(setupColors).size).toBe(3);
+    expect(Object.values(FAKE_CHART_COLORS)).toEqual(expect.arrayContaining(setupColors));
   });
 
   test("turns the markers of a drawing into chart markers in the colour of their tone", () => {

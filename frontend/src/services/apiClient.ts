@@ -79,10 +79,8 @@ interface SuccessEnvelope {
   status: number;
 }
 
-/** 送出請求並解析 envelope；envelope 表示失敗時丟出後端提供的錯誤。 */
-async function requestEnvelope(path: string, options: ApiRequestOptions): Promise<SuccessEnvelope> {
-  assertApiPath(path);
-  const response = await sendRequest(path, options);
+/** 解析回應裡的 envelope；envelope 表示失敗時丟出後端提供的錯誤。 */
+async function readEnvelope(response: Response): Promise<SuccessEnvelope> {
   const envelope = apiEnvelopeSchema.safeParse(await readJson(response));
   if (!envelope.success) {
     throw invalidResponse("伺服器回應不符合 API envelope 格式。", response.status);
@@ -98,6 +96,12 @@ async function requestEnvelope(path: string, options: ApiRequestOptions): Promis
     });
   }
   return { data, meta, status: response.status };
+}
+
+/** 送出請求並解析 envelope；envelope 表示失敗時丟出後端提供的錯誤。 */
+async function requestEnvelope(path: string, options: ApiRequestOptions): Promise<SuccessEnvelope> {
+  assertApiPath(path);
+  return readEnvelope(await sendRequest(path, options));
 }
 
 function parseContent<T>(schema: z.ZodType<T>, content: unknown, status: number, message: string): T {
@@ -149,4 +153,39 @@ export async function apiRequestWithMeta<T, M>(
     data: parseContent(dataSchema, envelope.data, status, "伺服器回應的資料不符合預期的格式。"),
     meta: parseContent(metaSchema, envelope.meta, status, "伺服器回應的 meta 不符合預期的格式。"),
   };
+}
+
+/** 後端回傳的檔案：內容，以及後端在 `Content-Disposition` 指定的檔名（沒有指定時是 `null`）。 */
+export interface ApiFile {
+  blob: Blob;
+  filename: string | null;
+}
+
+const FILENAME_PATTERN = /filename="([^"]+)"/;
+
+function readFilename(response: Response): string | null {
+  const disposition = response.headers.get("content-disposition") ?? "";
+  return FILENAME_PATTERN.exec(disposition)?.[1] ?? null;
+}
+
+/**
+ * 下載後端回傳檔案（不是 envelope）的端點。
+ *
+ * 成功時回應是檔案本身；失敗時後端回的仍然是 envelope，這裡把它轉成錯誤丟出，
+ * 不會把錯誤內容當成檔案交給呼叫端。
+ *
+ * @throws {ApiError} 連線失敗、後端拒絕，或失敗的回應不是 envelope 時
+ */
+export async function apiFileRequest(
+  path: string,
+  options: Pick<ApiRequestOptions, "signal" | "fetchImpl"> = {},
+): Promise<ApiFile> {
+  assertApiPath(path);
+  const response = await sendRequest(path, options);
+  if (!response.ok) {
+    await readEnvelope(response);
+    // 失敗的狀態碼卻帶著成功的 envelope：不是檔案，也不知道失敗的原因。
+    throw invalidResponse("伺服器回報失敗，但沒有提供錯誤內容。", response.status);
+  }
+  return { blob: await response.blob(), filename: readFilename(response) };
 }

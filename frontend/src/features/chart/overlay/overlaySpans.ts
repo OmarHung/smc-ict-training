@@ -1,4 +1,5 @@
 import type { DealingRange, LiquidityLevel, TradingSession, Zone } from "@/types/analysis";
+import type { Setup } from "@/types/dataset";
 
 import {
   findEndIndex,
@@ -65,6 +66,29 @@ export function resolveSessionSpan(session: TradingSession, lookup: BarLookup): 
     findStartIndex(lookup, session.start_time),
     findLastOpenBefore(lookup, session.end_time),
   );
+}
+
+/**
+ * Setup 的結果變成已知的時刻：有成交的是出場時間，沒有成交的是標籤確定的時間，
+ * 兩者都還沒有（沒有標籤，或資料到此為止）就是它到期的時間。
+ */
+function resolveSetupEnd(setup: Setup): string {
+  return setup.label?.exit_time ?? setup.label?.label_end_time ?? setup.expires_at;
+}
+
+/**
+ * Setup 在圖上的期間：從成立（`detected_at`，完成型態那一根的收盤）之後的第一根，
+ * 到結果確定的那一根；結果還沒確定的畫到最後一根。
+ * 成立之後還沒有下一根 K 線、或一成立結果就確定時，畫在完成型態的那一根上，圖上才看得到它。
+ * 在第一根載入的 K 線收盤之前就結束的回傳 null。
+ */
+export function resolveSetupSpan(setup: Setup, lookup: BarLookup): BarSpan | null {
+  const endIndex = findEndIndex(lookup, resolveSetupEnd(setup));
+  if (endIndex === null) {
+    return null;
+  }
+  const startIndex = findStartIndex(lookup, setup.detected_at) ?? endIndex;
+  return { fromIndex: Math.min(startIndex, endIndex), toIndex: endIndex };
 }
 
 export function containsBar(span: BarSpan, index: number): boolean {

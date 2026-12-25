@@ -73,10 +73,18 @@ describe("navigation config", () => {
     ]);
   });
 
+  test("lists the datasets page under the training data section", () => {
+    const training = NAV_SECTIONS.find((section) => section.title === "訓練資料 Training Data");
+
+    expect(training?.items.map(({ href, label }) => [href, label])).toEqual([
+      ["/datasets", "資料集 Datasets"],
+    ]);
+  });
+
   test("lists every page exactly once", () => {
     const hrefs = NAV_ITEMS.map((item) => item.href);
 
-    expect(hrefs).toEqual(["/", "/market", "/market/chart", "/analysis"]);
+    expect(hrefs).toEqual(["/", "/market", "/market/chart", "/analysis", "/datasets"]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
@@ -88,5 +96,10 @@ describe("navigation config", () => {
   test("sends the rule engine module to the analysis page", () => {
     expect(MODULE_ROUTES.smc_ict_rules).toBe("/analysis");
     expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.smc_ict_rules);
+  });
+
+  test("sends the setup and dataset module to the datasets page", () => {
+    expect(MODULE_ROUTES.setup_dataset).toBe("/datasets");
+    expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.setup_dataset);
   });
 });

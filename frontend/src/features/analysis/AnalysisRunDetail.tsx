@@ -1,7 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
-
+import { DETAIL_GRID, DetailItem, DetailSection } from "@/components/DetailList";
 import { ErrorState } from "@/components/ErrorState";
 import { StaleNotice } from "@/components/StaleNotice";
 import { TimeRange } from "@/components/TimeRange";
@@ -14,36 +13,6 @@ import { renderAsOf, SUMMARY_FIELDS } from "./summaryFields";
 
 const CONFIG_INDENT = 2;
 
-type DetailItemProps = {
-  label: string;
-  children: ReactNode;
-};
-
-function DetailItem({ label, children }: DetailItemProps) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <dt className="text-small text-muted">{label}</dt>
-      <dd className="min-w-0 text-secondary">{children}</dd>
-    </div>
-  );
-}
-
-type DetailSectionProps = {
-  title: string;
-  children: ReactNode;
-};
-
-function DetailSection({ title, children }: DetailSectionProps) {
-  return (
-    <div className="flex flex-col gap-3">
-      <h3 className="text-small font-medium text-ink">{title}</h3>
-      {children}
-    </div>
-  );
-}
-
-const ITEM_GRID = "grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2 xl:grid-cols-4";
-
 function formatTime(value: string | null): string {
   return value === null ? EMPTY_VALUE : formatUtcDateTime(value);
 }
@@ -53,7 +22,7 @@ function DataItems({ detail }: { detail: RunDetail }) {
   const hasRange = detail.range_start !== null || detail.range_end !== null;
 
   return (
-    <dl className={ITEM_GRID}>
+    <dl className={DETAIL_GRID}>
       <DetailItem label="分析編號">
         <span className="figure break-all">{detail.id}</span>
       </DetailItem>
@@ -91,7 +60,7 @@ function SummaryItems({ detail }: { detail: RunDetail }) {
   const summary = detail.summary;
 
   return (
-    <dl className={ITEM_GRID}>
+    <dl className={DETAIL_GRID}>
       <DetailItem label="as_of">{renderAsOf(summary.as_of)}</DetailItem>
       {SUMMARY_FIELDS.map((field) => (
         <DetailItem key={field.id} label={field.header}>

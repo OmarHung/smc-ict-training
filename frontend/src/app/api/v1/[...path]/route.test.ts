@@ -98,6 +98,45 @@ describe("/api/v1/[...path] route", () => {
     expect(sent.has("cookie")).toBe(false);
   });
 
+  test.each([
+    ["building a dataset", "/api/v1/datasets/build"],
+    ["retrying a dataset build", "/api/v1/datasets/5d2f1c9a-7b3e-4a51-9c0d-2e8f6a4b1c77/retry"],
+  ])("adds the server-side admin key when %s", async (_label, path) => {
+    vi.stubEnv("BACKEND_INTERNAL_URL", "http://backend:8000");
+    vi.stubEnv("ADMIN_API_KEY", ADMIN_KEY);
+    const calls = stubUpstream(okEnvelope);
+
+    await POST(new Request(`${ORIGIN}${path}`, { method: "POST" }));
+
+    expect(calls[0][0].toString()).toBe(`http://backend:8000${path}`);
+    expect(new Headers(calls[0][1].headers).get("x-api-key")).toBe(ADMIN_KEY);
+  });
+
+  test("passes a file export through byte for byte, with the name the backend chose", async () => {
+    // Parquet 的檔頭與幾個不是合法 UTF-8 的位元組：內容被當成文字處理的話就會壞掉。
+    const bytes = new Uint8Array([0x50, 0x41, 0x52, 0x31, 0x00, 0xff, 0xfe, 0x80, 0x0a]);
+    const disposition = 'attachment; filename="btc-eth-2026-v2-train.parquet"';
+    const calls = stubUpstream(
+      () =>
+        new Response(bytes, {
+          headers: {
+            "Content-Type": "application/vnd.apache.parquet",
+            "Content-Disposition": disposition,
+          },
+        }),
+    );
+
+    const response = await GET(
+      new Request(`${ORIGIN}/api/v1/datasets/5d2f1c9a/export?format=parquet&split=train`),
+    );
+
+    expect(calls[0][0].search).toBe("?format=parquet&split=train");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/vnd.apache.parquet");
+    expect(response.headers.get("content-disposition")).toBe(disposition);
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
   test("never returns the admin key to the browser", async () => {
     vi.stubEnv("ADMIN_API_KEY", ADMIN_KEY);
     stubUpstream(() =>

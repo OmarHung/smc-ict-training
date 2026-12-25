@@ -14,7 +14,9 @@ import {
   SILVER_BULLET,
   SWEPT_LEVEL,
 } from "@/test/analysisFixtures";
+import { LONG_SETUP, OPEN_SETUP, UNFILLED_SETUP } from "@/test/datasetFixtures";
 import { CLOSED_CANDLES, makeHourlyCandles } from "@/test/marketFixtures";
+import type { Setup } from "@/types/dataset";
 
 import { toCandleBar } from "../candleBars";
 import { createBarLookup } from "./barLookup";
@@ -23,6 +25,7 @@ import {
   resolveDealingRangeSpan,
   resolveLevelSpan,
   resolveSessionSpan,
+  resolveSetupSpan,
   resolveZoneSpan,
 } from "./overlaySpans";
 
@@ -156,5 +159,62 @@ describe("containsBar", () => {
     [3, false],
   ])("says whether bar %i lies inside a span from 1 to 2", (index, expected) => {
     expect(containsBar({ fromIndex: 1, toIndex: 2 }, index)).toBe(expected);
+  });
+});
+
+describe("resolveSetupSpan", () => {
+  /** 沒有標籤的 Setup：結果還不知道，只知道什麼時候到期。 */
+  function unlabelled(patch: Partial<Setup>): Setup {
+    return { ...LONG_SETUP, label: null, ...patch };
+  }
+
+  test("runs from the bar that opens when the setup formed to the bar that closes when the trade ended", () => {
+    expect(resolveSetupSpan(LONG_SETUP, LOOKUP)).toEqual({ fromIndex: 1, toIndex: 2 });
+  });
+
+  test("ends when the outcome became known for a setup that never traded", () => {
+    expect(resolveSetupSpan(UNFILLED_SETUP, LOOKUP)).toEqual({ fromIndex: 2, toIndex: 2 });
+  });
+
+  test("ends at its expiry while it has no label", () => {
+    const expiring = unlabelled({ expires_at: "2026-12-25T14:00:00Z" });
+
+    expect(resolveSetupSpan(expiring, LOOKUP)).toEqual({ fromIndex: 1, toIndex: 1 });
+  });
+
+  test("runs to the last loaded bar while the outcome is unknown and the expiry is still ahead", () => {
+    expect(resolveSetupSpan(OPEN_SETUP, LOOKUP)).toEqual({ fromIndex: 2, toIndex: 2 });
+    expect(resolveSetupSpan(unlabelled({}), LOOKUP)).toEqual({ fromIndex: 1, toIndex: 2 });
+  });
+
+  test("sits on the bar that completed it while no later bar has loaded", () => {
+    const justFormed = unlabelled({ detected_at: "2026-12-25T15:00:00Z" });
+
+    expect(resolveSetupSpan(justFormed, LOOKUP)).toEqual({ fromIndex: 2, toIndex: 2 });
+  });
+
+  test("sits on the bar that completed it when the outcome was known at once", () => {
+    const immediate = unlabelled({ expires_at: LONG_SETUP.detected_at });
+
+    expect(resolveSetupSpan(immediate, LOOKUP)).toEqual({ fromIndex: 0, toIndex: 0 });
+  });
+
+  test("starts at the first loaded bar when the setup formed before the loaded candles", () => {
+    const earlier = unlabelled({ detected_at: "2026-12-25T09:00:00Z" });
+
+    expect(resolveSetupSpan(earlier, LOOKUP)).toEqual({ fromIndex: 0, toIndex: 2 });
+  });
+
+  test("has no span when the setup was over before the first loaded bar closed", () => {
+    const over = unlabelled({
+      detected_at: "2026-12-25T09:00:00Z",
+      expires_at: "2026-12-25T11:00:00Z",
+    });
+
+    expect(resolveSetupSpan(over, LOOKUP)).toBeNull();
+  });
+
+  test("has no span while no candles are loaded", () => {
+    expect(resolveSetupSpan(LONG_SETUP, NO_BARS)).toBeNull();
   });
 });

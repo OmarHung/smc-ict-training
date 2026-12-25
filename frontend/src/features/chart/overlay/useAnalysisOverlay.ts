@@ -21,10 +21,12 @@ import type { OverlayData } from "./overlayItems";
 import {
   DEFAULT_OVERLAY_LAYERS,
   listNeededSources,
+  SETUP_LAYER,
   type OverlayLayer,
   type OverlaySource,
 } from "./overlayLayers";
 import { OVERLAY_RESULT_LIMIT, resolveOverlayWindow, type OverlayWindow } from "./overlayWindow";
+import { useSetupOverlay, type SetupOverlayView } from "./useSetupOverlay";
 
 /** 要疊加分析的是哪一組 K 線。 */
 export interface OverlaySeries {
@@ -60,13 +62,18 @@ export type AnalysisOverlayView =
 
 export interface AnalysisOverlay {
   view: AnalysisOverlayView;
+  /**
+   * Setup 圖層的狀態。Setup 來自資料集，不是來自分析，所以與 `view` 各自獨立：
+   * 沒有完成的分析時它照樣可以有內容，反過來也一樣。
+   */
+  setups: SetupOverlayView;
   /** 目前開啟的圖層。只存在這個頁面的記憶體裡，重新整理頁面會回到預設值。 */
   layers: readonly OverlayLayer[];
   toggleLayer: (layer: OverlayLayer) => void;
   /** 目前開啟的顯示篩選。只影響已經取得的結果畫不畫，不會發出請求；同樣只存在記憶體裡。 */
   filters: readonly OverlayFilter[];
   toggleFilter: (filter: OverlayFilter) => void;
-  /** 重新找一次最新完成的分析，並重新取得它的結果。 */
+  /** 重新找一次最新完成的分析，並重新取得它的結果；Setup 圖層開著的話也一起重新取得。 */
   reload: () => void;
 }
 
@@ -225,6 +232,7 @@ function toOverlayView(
 /**
  * K 線圖上的分析疊加：讀取這個標的 × 時間框架最新完成的分析，範圍只限已經載入的 K 線。
  * 每個結果查詢都指定那一次分析，各圖層的內容才會來自同一次分析。
+ * Setup 圖層另外從資料集讀取（`useSetupOverlay`），開了才會發出請求。
  *
  * @param series 還不知道要看哪一組 K 線時傳 null，不會發出請求
  * @param bars 已經載入的 K 線，由舊到新；還沒有 K 線時不會發出請求
@@ -249,12 +257,15 @@ export function useAnalysisOverlay(
     () => ({ structure, fairValueGaps, orderBlocks, liquidity, dealingRange, sessions }),
     [structure, fairValueGaps, orderBlocks, liquidity, dealingRange, sessions],
   );
+  const setups = useSetupOverlay(target, window, switches.layers.includes(SETUP_LAYER));
+  // Setup 的查詢也在這個 prefix 底下，所以重新讀取時會一起重新取得。
   const reload = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ANALYSIS_QUERY_KEYS.overlays });
   }, [queryClient]);
 
   return {
     view: target === null ? { kind: "idle" } : toOverlayView(run, data, states),
+    setups,
     ...switches,
     reload,
   };

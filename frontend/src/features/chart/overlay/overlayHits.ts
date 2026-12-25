@@ -5,9 +5,11 @@ import {
   resolveDealingRangeSpan,
   resolveLevelSpan,
   resolveSessionSpan,
+  resolveSetupSpan,
   resolveZoneSpan,
   type BarSpan,
 } from "./overlaySpans";
+import { resolveSetupPriceRange } from "./setupDrawing";
 
 /** 使用者在圖表上點的位置。 */
 export interface OverlayClick {
@@ -41,6 +43,7 @@ function isInside(span: BarSpan | null, low: number, high: number, click: Clicke
  * - 流動性價位：被點的那一根在價位存在的期間內，價格貼近那個價位。
  * - Dealing Range：被點的那一根在區間開始之後，價格在區間的高低點之間。
  * - 時段：被點的那一根在時段期間內，價格在時段的高低點之間。
+ * - Setup：被點的那一根在 Setup 畫出來的期間內，價格在停損與停利之間（含進場區域）。
  */
 function isHit(item: OverlayItem, lookup: BarLookup, click: ClickedBar): boolean {
   switch (item.kind) {
@@ -56,6 +59,10 @@ function isHit(item: OverlayItem, lookup: BarLookup, click: ClickedBar): boolean
       return isInside(resolveDealingRangeSpan(item.range, lookup), item.range.low, item.range.high, click);
     case "session":
       return isInside(resolveSessionSpan(item.session, lookup), item.session.low, item.session.high, click);
+    case "setup": {
+      const { low, high } = resolveSetupPriceRange(item.setup);
+      return isInside(resolveSetupSpan(item.setup, lookup), low, high, click);
+    }
   }
 }
 

@@ -12,6 +12,7 @@ import {
   SESSIONS,
   STRUCTURE,
 } from "@/test/analysisFixtures";
+import { CHART_SETUPS, SETUPS_META } from "@/test/datasetFixtures";
 import { BACKEND_UNREACHABLE } from "@/test/fixtures";
 import { CLOSED_CANDLES } from "@/test/marketFixtures";
 
@@ -24,6 +25,7 @@ import type {
   AnalysisOverlayView,
   OverlaySourceState,
 } from "./useAnalysisOverlay";
+import type { SetupOverlayView } from "./useSetupOverlay";
 
 vi.mock("next/link", () => import("@/test/LinkStub"));
 
@@ -53,13 +55,18 @@ function readyView(patch: Partial<Extract<AnalysisOverlayView, { kind: "ready" }
   };
 }
 
+const SETUPS_OFF: SetupOverlayView = { kind: "off" };
+const SETUPS_READY: SetupOverlayView = { kind: "ready", meta: SETUPS_META, setups: CHART_SETUPS };
+
 function setup(
   view: AnalysisOverlayView,
   layers: readonly OverlayLayer[] = DEFAULT_OVERLAY_LAYERS,
   filters: readonly OverlayFilter[] = [],
+  setups: SetupOverlayView = SETUPS_OFF,
 ) {
   const overlay: AnalysisOverlay = {
     view,
+    setups,
     layers,
     toggleLayer: vi.fn(),
     filters,
@@ -181,10 +188,12 @@ describe("OverlayControls status", () => {
     expect(screen.getByRole("link", { name: "SMC / ICT 分析" }).getAttribute("href")).toBe("/analysis");
   });
 
-  test("disables the layer switches while there is no analysis to show", () => {
+  test("disables the analysis layer switches while there is no analysis to show", () => {
     setup({ kind: "missing", message: "尚未有完成的分析" });
 
-    const switches = screen.getAllByRole<HTMLInputElement>("checkbox");
+    const group = screen.getByRole("group", { name: "分析圖層 Overlay" });
+    const switches = within(group).getAllByRole<HTMLInputElement>("checkbox");
+    expect(switches).toHaveLength(8);
     expect(switches.every((input) => input.disabled)).toBe(true);
   });
 
@@ -354,5 +363,146 @@ describe("OverlayControls legend", () => {
     setup({ kind: "missing", message: "尚未有完成的分析" });
 
     expect(legend()).toEqual([]);
+  });
+});
+
+describe("OverlayControls setups", () => {
+  const WITH_SETUPS: readonly OverlayLayer[] = [...DEFAULT_OVERLAY_LAYERS, "setups"];
+
+  function setupSwitch(): HTMLInputElement {
+    const group = screen.getByRole("group", { name: "Setup 圖層 Setup" });
+    return within(group).getByRole<HTMLInputElement>("checkbox", { name: "Setup" });
+  }
+
+  function setupNotes(): string[] {
+    const list = screen.queryByRole("list", { name: "Setup 圖層的說明" });
+    return list === null ? [] : within(list).getAllByRole("listitem").map((item) => item.textContent ?? "");
+  }
+
+  function terms(): (string | null | undefined)[][] {
+    return screen.getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent]);
+  }
+
+  test("offers the setup layer as a switch of its own, off at first", () => {
+    setup(readyView());
+
+    expect(setupSwitch().checked).toBe(false);
+    expect(screen.getByRole("group", { name: "Setup 圖層 Setup" }).textContent).toContain(
+      "Setup 來自資料集",
+    );
+  });
+
+  test("switches the setup layer when its switch is pressed", async () => {
+    const user = userEvent.setup();
+    const overlay = setup(readyView());
+
+    await user.click(setupSwitch());
+
+    expect(overlay.toggleLayer).toHaveBeenCalledExactlyOnceWith("setups");
+  });
+
+  test("keeps the setup switch usable while there is no analysis: setups do not come from it", () => {
+    setup({ kind: "missing", message: "尚未有完成的分析" });
+
+    expect(setupSwitch().disabled).toBe(false);
+  });
+
+  test("says nothing about setups while the layer is off", () => {
+    setup({ kind: "idle" });
+
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/資料集/, { selector: "dt" })).toBeNull();
+    expect(setupNotes()).toEqual([]);
+  });
+
+  test("says it is reading the setups", () => {
+    setup({ kind: "idle" }, WITH_SETUPS, [], { kind: "loading" });
+
+    expect(setupSwitch().checked).toBe(true);
+    expect(screen.getByRole("status").textContent).toBe("正在讀取 Setup…");
+  });
+
+  test("says no built dataset includes the symbol, that nothing is drawn, and where to build one", () => {
+    const message = "沒有任何建好的資料集包含 BTC-USDT-SWAP，請先以 POST /datasets/build 建立";
+
+    setup({ kind: "idle" }, WITH_SETUPS, [], { kind: "missing", message });
+
+    const status = screen.getByRole("status");
+    expect(within(status).getByText("還沒有任何建好的資料集包含 BTC-USDT-SWAP")).toBeTruthy();
+    expect(within(status).getByText(message)).toBeTruthy();
+    expect(status.textContent).toContain("圖上沒有畫任何 Setup");
+    expect(screen.getByRole("link", { name: "資料集" }).getAttribute("href")).toBe("/datasets");
+  });
+
+  test("explains the failure and reads again on request when the setups cannot be read", async () => {
+    const user = userEvent.setup();
+    const overlay = setup({ kind: "idle" }, WITH_SETUPS, [], {
+      kind: "error",
+      error: BACKEND_UNREACHABLE,
+    });
+
+    await user.click(screen.getByRole("button", { name: "重新讀取 Setup" }));
+
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("無法取得 Setup");
+    expect(status.textContent).toContain(BACKEND_UNREACHABLE.message);
+    expect(status.textContent).toContain("(BACKEND_UNREACHABLE)");
+    expect(overlay.reload).toHaveBeenCalledOnce();
+  });
+
+  test("shows which dataset version the setups come from, and how many are drawn", () => {
+    setup({ kind: "idle" }, WITH_SETUPS, [], SETUPS_READY);
+
+    expect(terms()).toEqual([
+      ["資料集", "btc-eth-2026 v2"],
+      ["資料集範圍", "2026-06-01 00:00 UTC – 2026-12-26 00:00 UTC"],
+      ["Setup Version", "1.1.0"],
+      ["Label Version", "1.2.0"],
+      ["配方指紋 recipe_fingerprint", "9f2c41d07ab35e68"],
+      ["有效 Setup", "2 筆"],
+    ]);
+    expect(setupNotes()).toEqual([]);
+  });
+
+  test("shows the dataset beside the run of the analysis when both are on the chart", () => {
+    setup(readyView(), WITH_SETUPS, [], SETUPS_READY);
+
+    const labels = terms().map(([label]) => label);
+    expect(labels).toEqual(expect.arrayContaining(["Rule Version", "Run", "資料集", "有效 Setup"]));
+  });
+
+  test("says when the setups were cut off at the limit instead of silently showing part of them", () => {
+    const meta = { ...SETUPS_META, truncated: true };
+
+    setup({ kind: "idle" }, WITH_SETUPS, [], { kind: "ready", meta, setups: CHART_SETUPS });
+
+    expect(setupNotes()).toEqual([
+      "Setup 超過筆數上限，只顯示最新的 5,000 筆；較早的 K 線上可能缺少 Setup。",
+    ]);
+  });
+
+  test("says so when the dataset has no valid setup of this timeframe on the loaded candles", () => {
+    setup({ kind: "idle" }, WITH_SETUPS, [], { kind: "ready", meta: SETUPS_META, setups: [] });
+
+    expect(terms()).toContainEqual(["有效 Setup", "0 筆"]);
+    expect(setupNotes()).toEqual([
+      "這個資料集版本在載入的 K 線範圍內沒有 1H 的有效 Setup：" +
+        "可能是 K 線不在資料集的範圍內，或這個版本的 Setup 定義不在 1H 上偵測。",
+    ]);
+  });
+
+  test("explains what the setup lines mean, and that where they end is hindsight", () => {
+    setup({ kind: "idle" }, WITH_SETUPS, [], SETUPS_READY);
+
+    const legendText = screen.getByText(/^Setup：淡色的色塊是進場區域/).textContent;
+    expect(legendText).toContain("紅色虛線是停損（SL），綠色虛線是停利（TP）");
+    expect(legendText).toContain("線畫到哪裡為止是成立之後才知道的事");
+  });
+
+  test("leaves the setup legend out of the analysis legend", () => {
+    setup(readyView(), ["breaks", "setups"], [], SETUPS_READY);
+
+    expect(legend()).toHaveLength(1);
+    expect(legend()[0]).toContain("BOS 是箭頭");
   });
 });

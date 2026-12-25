@@ -26,7 +26,14 @@ import {
   SWEPT_LEVEL,
 } from "@/test/analysisFixtures";
 
-import { EMPTY_OVERLAY_DATA, listOverlayItems, type OverlayData } from "./overlayItems";
+import { CHART_SETUPS, LONG_SETUP, UNFILLED_SETUP } from "@/test/datasetFixtures";
+
+import {
+  EMPTY_OVERLAY_DATA,
+  listOverlayItems,
+  listSetupItems,
+  type OverlayData,
+} from "./overlayItems";
 import { OVERLAY_LAYERS } from "./overlayLayers";
 
 const DATA: OverlayData = {
@@ -137,5 +144,24 @@ describe("listOverlayItems", () => {
 
     expect(SESSIONS.opens).not.toHaveLength(0);
     expect(items.filter((item) => item.kind === "session")).toHaveLength(SESSIONS.sessions.length);
+  });
+});
+
+describe("listSetupItems", () => {
+  test("lists one marker per setup on the setup layer, in the order they came", () => {
+    expect(listSetupItems(CHART_SETUPS)).toEqual([
+      { kind: "setup", layer: "setups", setup: LONG_SETUP },
+      { kind: "setup", layer: "setups", setup: UNFILLED_SETUP },
+    ]);
+  });
+
+  test("lists nothing when the dataset has no setup in the window", () => {
+    expect(listSetupItems([])).toEqual([]);
+  });
+
+  test("is never part of the analysis markers, even with every layer on", () => {
+    const kinds = listOverlayItems(DATA, OVERLAY_LAYERS).map((item) => item.kind);
+
+    expect(kinds).not.toContain("setup");
   });
 });

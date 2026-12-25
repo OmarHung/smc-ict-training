@@ -16,10 +16,11 @@ import {
   type OverlayFilter,
 } from "./overlayFilters";
 import {
+  ANALYSIS_LAYERS,
   OVERLAY_LAYER_LABELS,
   OVERLAY_LAYER_LEGENDS,
-  OVERLAY_LAYERS,
   OVERLAY_SOURCE_LABELS,
+  SETUP_LAYER,
   type OverlayLayer,
 } from "./overlayLayers";
 import {
@@ -29,12 +30,22 @@ import {
   describeTruncation,
 } from "./overlayNotes";
 import { OVERLAY_RESULT_LIMIT } from "./overlayWindow";
+import { SetupOverlayStatus } from "./SetupOverlayStatus";
 import type { AnalysisOverlay, AnalysisOverlayView, OverlaySourceState } from "./useAnalysisOverlay";
 
-const LAYER_OPTIONS: readonly ChoiceOption<OverlayLayer>[] = OVERLAY_LAYERS.map((layer) => ({
+const LAYER_OPTIONS: readonly ChoiceOption<OverlayLayer>[] = ANALYSIS_LAYERS.map((layer) => ({
   value: layer,
   label: OVERLAY_LAYER_LABELS[layer],
 }));
+
+const SETUP_OPTIONS: readonly ChoiceOption<OverlayLayer>[] = [
+  { value: SETUP_LAYER, label: OVERLAY_LAYER_LABELS[SETUP_LAYER] },
+];
+
+/** Setup 的開關為什麼自己一組：它的資料來源與上面的分析圖層不同。 */
+const SETUP_LAYER_HINT =
+  "Setup 來自資料集（最新建好、包含這個標的的版本），不是來自上面的分析；" +
+  "只畫這個時間框架上有效的 Setup。";
 
 const FILTER_OPTIONS: readonly ChoiceOption<OverlayFilter>[] = OVERLAY_FILTERS.map((filter) => ({
   value: filter,
@@ -171,9 +182,9 @@ function OverlayNotes({ view, layers, bars, onReload }: OverlayNotesProps) {
   );
 }
 
-/** 已開啟的圖層在圖上長什麼樣子。 */
+/** 已開啟的分析圖層在圖上長什麼樣子。Setup 的圖例跟著它自己的狀態顯示。 */
 function OverlayLegend({ layers }: { layers: readonly OverlayLayer[] }) {
-  const enabled = OVERLAY_LAYERS.filter((layer) => layers.includes(layer));
+  const enabled = ANALYSIS_LAYERS.filter((layer) => layers.includes(layer));
   if (enabled.length === 0) {
     return null;
   }
@@ -225,11 +236,13 @@ function OverlayStatus({ overlay, symbol, timeframe, bars }: OverlayStatusProps)
 }
 
 /**
- * 圖表上方的分析疊加控制：每一類標記各自的開關、區域的顯示篩選，以及疊加的來源（哪一次分析）與說明。
- * 開關的狀態只在這次瀏覽有效。還沒有完成的分析時開關停用，圖上不會畫任何標記。
+ * 圖表上方的分析疊加控制：每一類標記各自的開關、區域的顯示篩選，以及疊加的來源（哪一次分析）與說明；
+ * 接著是 Setup 圖層自己的開關與來源（哪一個資料集版本）。
+ * 開關的狀態只在這次瀏覽有效。還沒有完成的分析時分析圖層的開關停用，圖上不會畫任何分析標記；
+ * Setup 的開關不受影響，因為 Setup 不是來自分析。
  */
 export function OverlayControls(props: OverlayControlsProps) {
-  const { overlay } = props;
+  const { overlay, symbol, timeframe } = props;
   const isDisabled = overlay.view.kind === "missing";
 
   return (
@@ -254,6 +267,21 @@ export function OverlayControls(props: OverlayControlsProps) {
         type="checkbox"
       />
       <OverlayStatus {...props} />
+      <ChoiceField
+        hint={SETUP_LAYER_HINT}
+        legend="Setup 圖層 Setup"
+        name="overlay-setups"
+        onChange={overlay.toggleLayer}
+        options={SETUP_OPTIONS}
+        selected={overlay.layers}
+        type="checkbox"
+      />
+      <SetupOverlayStatus
+        onReload={overlay.reload}
+        symbol={symbol}
+        timeframe={timeframe}
+        view={overlay.setups}
+      />
     </section>
   );
 }

@@ -12,7 +12,7 @@ import type { Timeframe } from "./market";
  */
 
 /** 會被換算成圖表座標的時間，在邊界就擋掉無法解析的值。 */
-const timestampSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
+export const timestampSchema = z.string().refine((value) => !Number.isNaN(Date.parse(value)), {
   message: "不是合法的時間",
 });
 

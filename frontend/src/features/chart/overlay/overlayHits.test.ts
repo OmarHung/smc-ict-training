@@ -18,12 +18,13 @@ import {
   SILVER_BULLET,
   STRUCTURE,
 } from "@/test/analysisFixtures";
+import { CHART_SETUPS, LONG_SETUP, UNFILLED_SETUP } from "@/test/datasetFixtures";
 import { CLOSED_CANDLES } from "@/test/marketFixtures";
 
 import { toCandleBar } from "../candleBars";
 import { createBarLookup, toEpochSeconds } from "./barLookup";
 import { findOverlayHits, type OverlayClick } from "./overlayHits";
-import { listOverlayItems, type OverlayData, type OverlayItem } from "./overlayItems";
+import { listOverlayItems, listSetupItems, type OverlayData, type OverlayItem } from "./overlayItems";
 import { OVERLAY_LAYERS, type OverlayLayer } from "./overlayLayers";
 
 const DATA: OverlayData = {
@@ -136,5 +137,40 @@ describe("findOverlayHits", () => {
 
   test("finds nothing when the clicked time is not a loaded candle", () => {
     expect(hitsOf(clickAt("2026-12-25T18:00:00Z", 49010))).toEqual([]);
+  });
+});
+
+describe("findOverlayHits on setups", () => {
+  function setupHits(click: OverlayClick): string[] {
+    return findOverlayHits(listSetupItems(CHART_SETUPS), LOOKUP, click).map((item) =>
+      item.kind === "setup" ? item.setup.setup_id : item.kind,
+    );
+  }
+
+  test("finds a setup while it is open, anywhere between its stop and its target", () => {
+    expect(setupHits(clickAt("2026-12-25T13:00:00Z", 49000))).toEqual([LONG_SETUP.setup_id]);
+    expect(setupHits(clickAt("2026-12-25T13:00:00Z", 48960))).toEqual([LONG_SETUP.setup_id]);
+    expect(setupHits(clickAt("2026-12-25T13:00:00Z", 49080))).toEqual([LONG_SETUP.setup_id]);
+  });
+
+  test("finds a short setup too, whose stop is above its target", () => {
+    expect(setupHits(clickAt("2026-12-25T14:00:00Z", 49095))).toEqual([UNFILLED_SETUP.setup_id]);
+  });
+
+  test("finds every setup that is open at the clicked candle and price", () => {
+    expect(setupHits(clickAt("2026-12-25T14:00:00Z", 49060))).toEqual([
+      LONG_SETUP.setup_id,
+      UNFILLED_SETUP.setup_id,
+    ]);
+  });
+
+  test("does not find a setup on a candle before it formed", () => {
+    expect(setupHits(clickAt("2026-12-25T12:00:00Z", 49000))).toEqual([]);
+  });
+
+  test("does not find a setup beyond its stop or its target, unless the click is within tolerance", () => {
+    expect(setupHits(clickAt("2026-12-25T13:00:00Z", 49090))).toEqual([]);
+    expect(setupHits(clickAt("2026-12-25T13:00:00Z", 48950))).toEqual([]);
+    expect(setupHits(clickAt("2026-12-25T13:00:00Z", 49090, 10))).toEqual([LONG_SETUP.setup_id]);
   });
 });

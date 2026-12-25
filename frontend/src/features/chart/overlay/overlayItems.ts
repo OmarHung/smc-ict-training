@@ -10,6 +10,7 @@ import type {
   TradingSession,
   Zone,
 } from "@/types/analysis";
+import type { Setup } from "@/types/dataset";
 
 import type { OverlayLayer } from "./overlayLayers";
 
@@ -44,7 +45,8 @@ export type OverlayItem =
   | { kind: "zone"; layer: "fvg" | "orderBlocks"; zone: Zone }
   | { kind: "level"; layer: "liquidity"; level: LiquidityLevel }
   | { kind: "dealingRange"; layer: "premiumDiscount"; range: DealingRange }
-  | { kind: "session"; layer: SessionLayer; session: TradingSession };
+  | { kind: "session"; layer: SessionLayer; session: TradingSession }
+  | { kind: "setup"; layer: "setups"; setup: Setup };
 
 const EXTERNAL_SCOPE = "external";
 
@@ -119,7 +121,7 @@ function listSessions(sessions: Sessions | null, layer: SessionLayer): OverlayIt
     .map((session) => ({ kind: "session", layer, session }));
 }
 
-/** 每個圖層有哪些標記；順序就是圖層的順序。 */
+/** 每個分析圖層有哪些標記；順序就是圖層的順序。 */
 const LAYER_ITEMS: Array<[OverlayLayer, (data: OverlayData) => OverlayItem[]]> = [
   ["swings", (data) => listSwings(data.structure)],
   ["breaks", (data) => listBreaks(data.structure)],
@@ -131,7 +133,15 @@ const LAYER_ITEMS: Array<[OverlayLayer, (data: OverlayData) => OverlayItem[]]> =
   ["killzones", (data) => listSessions(data.sessions, "killzones")],
 ];
 
-/** 已開啟的圖層要呈現的標記，重複回報的已經合併。關掉的圖層不會出現在清單裡。 */
+/**
+ * 已開啟的分析圖層要呈現的標記，重複回報的已經合併。關掉的圖層不會出現在清單裡。
+ * Setup 不是分析的結果，不在這份清單裡，由 `listSetupItems` 另外列出。
+ */
 export function listOverlayItems(data: OverlayData, layers: readonly OverlayLayer[]): OverlayItem[] {
   return LAYER_ITEMS.filter(([layer]) => layers.includes(layer)).flatMap(([, list]) => list(data));
+}
+
+/** Setup 圖層的標記：一筆 Setup 一個，順序與後端回傳的相同（由舊到新）。 */
+export function listSetupItems(setups: readonly Setup[]): OverlayItem[] {
+  return setups.map((setup) => ({ kind: "setup", layer: "setups", setup }));
 }

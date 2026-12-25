@@ -3,12 +3,14 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 
 import { ACTIVE_FVG, BEARISH_MSS, RESULT_META } from "@/test/analysisFixtures";
+import { CHART_SETUPS, LONG_SETUP, OPEN_SETUP, SETUPS_META } from "@/test/datasetFixtures";
 
 import { toEpochSeconds } from "./barLookup";
 import { OverlayDetailPanel } from "./OverlayDetailPanel";
 import { EMPTY_OVERLAY_DATA, type OverlayItem } from "./overlayItems";
 import type { AnalysisOverlayView } from "./useAnalysisOverlay";
 import type { OverlaySelection } from "./useOverlayScene";
+import type { SetupOverlayView } from "./useSetupOverlay";
 
 const READY: AnalysisOverlayView = {
   kind: "ready",
@@ -29,8 +31,29 @@ function selection(hits: readonly OverlayItem[]): OverlaySelection {
   };
 }
 
-function setup(view: AnalysisOverlayView, picked: OverlaySelection | null) {
-  render(<OverlayDetailPanel pricePrecision={1} selection={picked} view={view} />);
+const NO_ANALYSIS: AnalysisOverlayView = { kind: "missing", message: "尚未有完成的分析" };
+const SETUPS_OFF: SetupOverlayView = { kind: "off" };
+const SETUPS_READY: SetupOverlayView = { kind: "ready", meta: SETUPS_META, setups: CHART_SETUPS };
+
+const SETUP_HIT: OverlayItem = { kind: "setup", layer: "setups", setup: LONG_SETUP };
+
+function setup(
+  view: AnalysisOverlayView,
+  picked: OverlaySelection | null,
+  setups: SetupOverlayView = SETUPS_OFF,
+) {
+  render(
+    <OverlayDetailPanel pricePrecision={1} selection={picked} setups={setups} view={view} />,
+  );
+}
+
+/** 卡片裡某一組欄位（例如「判斷依據」）的內容。 */
+function groupFacts(card: HTMLElement, title: string): string[] {
+  const group = within(card).getByText(title).parentElement;
+  if (group === null) {
+    throw new Error(`找不到「${title}」這一組`);
+  }
+  return facts(group);
 }
 
 function facts(container: HTMLElement): string[] {
@@ -104,5 +127,120 @@ describe("OverlayDetailPanel", () => {
     expect(screen.getByText(/^Rule Version/).textContent).toBe(
       "Rule Version 1.0.0 · config_fingerprint bfbaba9f9b826d9e",
     );
+  });
+});
+
+describe("OverlayDetailPanel with setups", () => {
+  function cards(): HTMLElement[] {
+    return within(screen.getByRole("list", { name: "這個位置的標記" })).getAllByRole("listitem");
+  }
+
+  test("is not shown while neither an analysis nor a setup is on the chart", () => {
+    setup(NO_ANALYSIS, null, { kind: "missing", message: "沒有任何建好的資料集" });
+
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  test("is shown for the setups alone, without any analysis on the chart", () => {
+    setup(NO_ANALYSIS, null, SETUPS_READY);
+
+    expect(screen.getByRole("region", { name: "標記明細" }).textContent).toContain(
+      "點選圖表上的 K 線",
+    );
+  });
+
+  test("lists a setup under the click with its plan and the price at the moment it formed", () => {
+    setup(NO_ANALYSIS, selection([SETUP_HIT]), SETUPS_READY);
+
+    const [card] = cards();
+    expect(within(card).getByRole("heading").textContent).toBe(
+      "Setup order_block_retest_1h · 做多 Long",
+    );
+    expect(facts(card)).toEqual(
+      expect.arrayContaining([
+        "成立時間 detected_at：2026-12-25 13:00 UTC",
+        "進場區域 Entry Zone：48,990.0 – 49,010.0",
+        "進場 Entry：49,000.0",
+        "停損 Stop Loss：48,960.0",
+        "停利 Take Profit：49,080.0",
+        "成立時價格 reference_price：49,005.0",
+        "風報比 RR：2",
+      ]),
+    );
+  });
+
+  test("shows the bias, the sessions and the conditions the setup was judged by", () => {
+    setup(NO_ANALYSIS, selection([SETUP_HIT]), SETUPS_READY);
+
+    expect(groupFacts(cards()[0], "判斷依據")).toEqual(
+      expect.arrayContaining([
+        "定義：order_block_retest_1h（v1.0.0）",
+        "方向：做多 Long",
+        "HTF Bias：bullish",
+        "時段 Sessions：new_york、new_york_killzone",
+        "未通過的必要條件 failed_required：無",
+        "碰到的排除條件 hit_exclusions：無",
+        "成立的加分條件 optional_met：in_killzone",
+      ]),
+    );
+  });
+
+  test("marks the label as something that happened after the setup formed, apart from the rest", () => {
+    setup(NO_ANALYSIS, selection([SETUP_HIT]), SETUPS_READY);
+
+    const [card] = cards();
+    const hindsight = groupFacts(card, "成立之後才發生（事後資訊）");
+    expect(hindsight).toEqual(
+      expect.arrayContaining([
+        "結果 outcome：先到停利 TP first",
+        "R realized_r：+2.00 R",
+        "判定依據 resolution：單根 K 線",
+      ]),
+    );
+    expect(groupFacts(card, "判斷依據").some((fact) => fact.startsWith("結果 outcome"))).toBe(false);
+    expect(card.textContent).toContain("不是成立當下已知的條件");
+  });
+
+  test("marks a later invalidation as hindsight too", () => {
+    const hit: OverlayItem = { kind: "setup", layer: "setups", setup: OPEN_SETUP };
+
+    setup(NO_ANALYSIS, selection([hit]), SETUPS_READY);
+
+    expect(groupFacts(cards()[0], "成立之後才發生（事後資訊）")).toEqual(
+      expect.arrayContaining([
+        "失效時間 invalidated_at：2026-12-25 15:00 UTC",
+        "失效原因 invalidation_reason：entry_zone_invalidated",
+      ]),
+    );
+  });
+
+  test("has no hindsight section on an analysis marker", () => {
+    setup(READY, selection(HITS));
+
+    expect(screen.queryByText("成立之後才發生（事後資訊）")).toBeNull();
+  });
+
+  test("states which dataset version the setups come from, and no rule version of an analysis that is not there", () => {
+    setup(NO_ANALYSIS, selection([SETUP_HIT]), SETUPS_READY);
+
+    expect(screen.getByText(/^資料集 /).textContent).toBe(
+      "資料集 btc-eth-2026 v2 · Setup Version 1.1.0 · Label Version 1.2.0 · recipe_fingerprint 9f2c41d07ab35e68",
+    );
+    expect(screen.queryByText(/^Rule Version/)).toBeNull();
+  });
+
+  test("states both sources when the click lands on an analysis marker and a setup", () => {
+    setup(READY, selection([...HITS, SETUP_HIT]), SETUPS_READY);
+
+    expect(screen.getByText(/^Rule Version/)).toBeTruthy();
+    expect(screen.getByText(/^資料集 /)).toBeTruthy();
+    expect(cards()).toHaveLength(3);
+  });
+
+  test("states only the analysis when no setup is under the click", () => {
+    setup(READY, selection(HITS), SETUPS_READY);
+
+    expect(screen.getByText(/^Rule Version/)).toBeTruthy();
+    expect(screen.queryByText(/^資料集 /)).toBeNull();
   });
 });

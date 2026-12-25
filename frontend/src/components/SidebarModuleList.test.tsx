@@ -59,6 +59,20 @@ describe("SidebarModuleList", () => {
     expect(link.getAttribute("href")).toBe("/analysis");
   });
 
+  test("links the setup and dataset module to the datasets page once the backend reports it available", () => {
+    const datasets: ModuleInfo = {
+      key: "setup_dataset",
+      name: "Setup & Dataset Engine",
+      phase: 4,
+      status: "available",
+    };
+
+    render(<SidebarModuleList view={{ kind: "ready", data: [datasets], refreshError: null }} />);
+
+    const link = screen.getByRole("link", { name: /Setup & Dataset Engine/ });
+    expect(link.getAttribute("href")).toBe("/datasets");
+  });
+
   test("does not link a module that has a page but is not available yet", () => {
     const planned: ModuleInfo = { ...MARKET_DATA, status: "planned" };
 

@@ -13,7 +13,12 @@ export interface OverlayAttachment {
   detach: () => void;
 }
 
-/** 多 / 空沿用 K 線漲 / 跌的顏色，沒有方向的標記用中性色，時段依類別各有自己的顏色。 */
+/**
+ * 多 / 空沿用 K 線漲 / 跌的顏色，沒有方向的標記用中性色，時段依類別各有自己的顏色。
+ * Setup 不另外加色票：進場是中性色，停損是跌的顏色、停利是漲的顏色（做多做空都一樣：
+ * 顏色代表的是這條線對這筆交易是虧還是賺，不是價格的方向）。
+ * 顏色全部來自圖表的主題（design token），之後有其他主題時會跟著換。
+ */
 function resolveToneColors(colors: ChartColors): Record<OverlayTone, string> {
   return {
     bullish: colors.up,
@@ -22,6 +27,9 @@ function resolveToneColors(colors: ChartColors): Record<OverlayTone, string> {
     session: colors.session,
     killzone: colors.killzone,
     macro: colors.macro,
+    entry: colors.neutral,
+    stopLoss: colors.down,
+    takeProfit: colors.up,
   };
 }
 

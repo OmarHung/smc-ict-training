@@ -16,12 +16,16 @@ import {
   resolveSessionSpan,
   resolveZoneSpan,
 } from "./overlaySpans";
+import { drawSetup } from "./setupDrawing";
+
+/** Setup 的三種價位各有一個色調：進場、停損、停利。 */
+export type SetupTone = "entry" | "stopLoss" | "takeProfit";
 
 /**
  * 標記的色調；實際的顏色在附加到圖表時才由圖表的主題決定。
  * 時段沒有多空方向，依類別（`session`、`killzone`、`macro`）各有一個色調。
  */
-export type OverlayTone = "bullish" | "bearish" | "neutral" | SessionCategory;
+export type OverlayTone = "bullish" | "bearish" | "neutral" | SessionCategory | SetupTone;
 
 export type LineStyle = "solid" | "dashed" | "dotted";
 
@@ -263,6 +267,8 @@ function drawItem(item: OverlayItem, lookup: BarLookup): Partial<OverlayDrawing>
       return drawDealingRange(item.range, lookup);
     case "session":
       return drawSession(item.session, lookup);
+    case "setup":
+      return drawSetup(item.setup, lookup);
   }
 }
 

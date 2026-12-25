@@ -10,8 +10,11 @@
   （Swing、BOS / CHoCH / MSS、FVG、Order Block / Breaker、流動性、Premium / Discount、
   交易時段 Session、Kill Zone / Macro，每一類各自開關），點選圖表會列出那個位置的標記明細。
   還沒有完成的分析時，圖上不會畫任何標記。
+  另有 Setup 圖層（預設關閉）：畫出資料集裡有效 Setup 的進場區域、進場價、停損與停利。
 - 「SMC / ICT 分析 Analysis」（`/analysis`）：多時間框架快照、建立分析的表單、分析紀錄
   （進行中的會自動更新，失敗的可以重新執行）。
+- 「資料集 Datasets」（`/datasets`）：建立資料集的表單、版本清單（建置中的會自動更新，失敗的可以重新建置）、
+  版本明細（來源與版本、品質檢查、來源資料、統計、樣本）、匯出 CSV / Parquet。
 
 畫面上的每個值都來自後端 API；後端連不上時各區塊顯示錯誤狀態，不會填入預設數字。
 
@@ -66,7 +69,7 @@ Proxy 的行為（`src/services/proxy/`）：
 - 只轉發 `Accept`、`Content-Type` 兩個請求標頭；瀏覽器帶來的 `X-API-Key`、`Cookie`、`Host` 一律丟棄。
 - 非 GET / HEAD 的請求加上 `X-API-Key: $ADMIN_API_KEY`；GET 不加。
 - 回應只保留 `Content-Type`、`Content-Disposition`、`Cache-Control`、`Retry-After`。
-- 後端的狀態碼與 body 原樣帶回（例如 health 為 down 時的 503）。
+- 後端的狀態碼與 body 原樣帶回（例如 health 為 down 時的 503）；資料集匯出的檔案（CSV、Parquet）也是原樣帶回。
 - Proxy 自己產生的錯誤使用與後端相同的 envelope：
 
 | HTTP | `error.code` | 情況 |
@@ -92,10 +95,13 @@ src/
 ├── features/chart/       K 線圖：圖表元件、分頁載入、圖例、工具列、疊加圖層的擴充介面
 │   └── overlay/          分析疊加：圖層、結果查詢、圖形（marker 與 canvas）、點選的命中判定與明細
 ├── features/analysis/    SMC / ICT 分析頁：快照、建立分析的表單、分析紀錄與明細
+├── features/datasets/    資料集頁：建立表單、版本清單、版本明細、品質檢查、統計、樣本與樣本明細、匯出
 ├── hooks/                useHealth（每 10 秒輪詢）、useSystemInfo、useMarketData、useSyncJobs、useRequestSync、
-│                         useAnalysisRuns、useAnalysisSnapshot、useRequestAnalysis、useRetryAnalysis
-├── services/             apiClient（envelope 解析）、systemApi、marketApi、analysisApi、proxy/（伺服器端）
-├── lib/                  格式化、狀態對應、查詢狀態轉換等純函式
+│                         useAnalysisRuns、useAnalysisSnapshot、useRequestAnalysis、useRetryAnalysis、
+│                         useDatasets、useRequestDatasetBuild、useRetryDatasetBuild、useDatasetExport
+├── services/             apiClient（envelope 解析、檔案下載）、systemApi、marketApi、analysisApi、datasetApi、
+│                         proxy/（伺服器端）
+├── lib/                  格式化、狀態對應、查詢狀態轉換、Setup 的文字說明、把檔案交給瀏覽器儲存等函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具
 scripts/                  build 之後複製靜態檔、本機啟動 standalone 伺服器
@@ -143,6 +149,41 @@ scripts/                  build 之後複製靜態檔、本機啟動 standalone 
 - 方框比 24px 窄時不寫名稱（例如 1H 圖上一小時的 Macro），點選方框可以在明細裡看到名稱。
 - Premium / Discount 只畫最新的一筆 Dealing Range。
 - 每個查詢最多 5,000 筆，沒有分頁；被截斷時只有提示，不會再去取更舊的結果。
+
+### K 線圖上的 Setup 圖層
+
+- 資料來源是 `/analysis/setups`：**最新建好、包含這個標的的資料集版本**裡，這個時間框架上 `status = valid` 的 Setup。
+  它和上面的分析疊加沒有關係（不看 `run_id`），圖層旁會寫出是哪一個資料集、版本、Setup / Label 的版本與配方識別碼。
+- 每個 Setup 畫四樣東西：進場區域（淡色色塊）、進場價（實線）、停損（紅色虛線）、停利（綠色虛線）；
+  橫向從成立之後的第一根 K 線畫到結果確定（出場、取消或到期）的那一根。
+- 點選 K 線會在明細列出那個位置的 Setup。明細分成兩段：成立當下已知的內容（價位、條件、依據、市場狀態），
+  以及「成立之後才發生（事後資訊）」——標籤的結果、失效時間與原因。後者不可以當成成立當下的判斷依據。
+- 沒有任何建好的資料集包含這個標的時（後端回 404，`details.reason = NO_COMPLETED_DATASET`），
+  圖層顯示說明文字，不當成錯誤。
+
+目前的限制：
+
+- 只查已經載入的 K 線範圍，最多 5,000 筆；被拒絕（`rejected`）與被排除（`excluded`）的 Setup 不畫。
+- 不能指定要看哪一個資料集版本；要看特定版本的 Setup 請用資料集頁的樣本清單或 API 的 `dataset_version_id`。
+- 同一段時間有很多 Setup 時文字會互相重疊。
+
+### 資料集頁
+
+- 建立表單送出 `POST /datasets/build`：名稱、說明、標的、Setup 定義（清單來自 `/analysis/setup-definitions`）、
+  成立時間的範圍，以及四個進階設定（暖機天數、最長持有 K 線數、切分間隔、Walk-forward 折數；留白使用後端的預設值）。
+  配方的其他欄位（成交規則、成本、切分比例、篩選、市場狀態的參數）表單沒有提供，要用 API。
+- 版本清單在有版本還在等待或建置中時每 2 秒更新一次；失敗的版本可以按「重新建置」（`POST /datasets/{id}/retry`）。
+- 統計表列出整體，以及依定義、方向、時段、趨勢、波動分組的結果分布，並註明這是**標籤的出現頻率，不是策略績效**。
+- 樣本清單每頁 25 筆，可以依切分、結果、方向、定義篩選；樣本明細和圖表一樣把事後資訊分開標示。
+- 匯出由頁面自己下載再交給瀏覽器儲存（`lib/saveFile.ts`），所以後端拒絕時（例如超過 50,000 筆、同時匯出的請求太多）
+  會顯示後端的訊息，不會存下一個內容是錯誤訊息的檔案。
+
+目前的限制：
+
+- 版本清單只取後端預設的筆數（最新的 50 個版本），沒有分頁。
+- 統計沒有顯示依標的、依時間框架的分組與 walk-forward 各折的內容（後端有提供）。
+- 匯出只能選切分；API 的 `start` / `end` 參數（依成立時間分批）畫面上沒有。
+- 沒有刪除資料集的功能（後端也沒有這個 API）。
 
 ## 視覺規範
 

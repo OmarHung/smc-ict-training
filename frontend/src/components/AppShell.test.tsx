@@ -112,6 +112,7 @@ describe("AppShell", () => {
       "資料收集 Collection",
       "K 線圖 Chart",
       "SMC / ICT 分析 Analysis",
+      "資料集 Datasets",
     ]);
   });
 

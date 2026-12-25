@@ -12,6 +12,7 @@ import {
   SESSIONS,
   STRUCTURE,
 } from "@/test/analysisFixtures";
+import { CHART_SETUPS, SETUPS_META } from "@/test/datasetFixtures";
 import { BACKEND_UNREACHABLE } from "@/test/fixtures";
 import { latestFakeChart, fakeCharts, resetFakeCharts } from "@/test/fakeChartInstance";
 import { latestDrawing, resetFakeOverlays } from "@/test/fakeOverlayAttachment";
@@ -27,6 +28,7 @@ import { CandleChartSection } from "./CandleChartSection";
 import { EMPTY_OVERLAY_DRAWING } from "./overlay/overlayDrawing";
 import { DEFAULT_OVERLAY_LAYERS, OVERLAY_LAYERS } from "./overlay/overlayLayers";
 import type { AnalysisOverlay, AnalysisOverlayView } from "./overlay/useAnalysisOverlay";
+import type { SetupOverlayView } from "./overlay/useSetupOverlay";
 import type { CandleHistory } from "./useCandleHistory";
 
 vi.mock("next/link", () => import("@/test/LinkStub"));
@@ -68,9 +70,13 @@ const NO_ANALYSIS: AnalysisOverlayView = {
   message: "BTC-USDT-SWAP 1H 尚未有完成的分析，請先以 POST /analysis/run 建立",
 };
 
+/** 資料集裡這個時間框架的兩筆有效 Setup。 */
+const SETUPS_READY: SetupOverlayView = { kind: "ready", meta: SETUPS_META, setups: CHART_SETUPS };
+
 function makeOverlay(overrides: Partial<AnalysisOverlay> = {}): AnalysisOverlay {
   return {
     view: { kind: "idle" },
+    setups: { kind: "off" },
     layers: DEFAULT_OVERLAY_LAYERS,
     toggleLayer: vi.fn(),
     filters: [],
@@ -420,5 +426,109 @@ describe("CandleChartSection analysis overlay", () => {
 
     expect(latestFakeChart().setCandles).toHaveBeenCalledTimes(candleDrawsBefore);
     expect(fakeCharts()).toHaveLength(1);
+  });
+});
+
+describe("CandleChartSection setup layer", () => {
+  const WITH_SETUPS = [...DEFAULT_OVERLAY_LAYERS, "setups"] as const;
+
+  test("draws no setup while the setup layer is off", () => {
+    renderWithOverlay({ view: ANALYSED });
+
+    expect(latestDrawing().segments.map((segment) => segment.label)).not.toContain("Entry");
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Setup" }).checked).toBe(false);
+  });
+
+  test("draws the entry zone, the entry, the stop and the target of every setup, even without an analysis", () => {
+    renderWithOverlay({ view: NO_ANALYSIS, layers: WITH_SETUPS, setups: SETUPS_READY });
+
+    const drawing = latestDrawing();
+    expect(drawing.rects.map((rect) => [rect.label, rect.tone, rect.fromIndex, rect.toIndex])).toEqual([
+      ["Long Setup", "entry", 1, 2],
+      ["Short Setup", "entry", 2, 2],
+    ]);
+    expect(drawing.segments.map((segment) => [segment.label, segment.tone, segment.price])).toEqual([
+      ["Entry", "entry", 49000],
+      ["SL", "stopLoss", 48960],
+      ["TP", "takeProfit", 49080],
+      ["Entry", "entry", 49060],
+      ["SL", "stopLoss", 49100],
+      ["TP", "takeProfit", 48980],
+    ]);
+  });
+
+  test("draws the setups on top of the analysis markers when both are on", () => {
+    renderWithOverlay({ view: ANALYSED, layers: WITH_SETUPS, setups: SETUPS_READY });
+
+    const drawing = latestDrawing();
+    expect(drawing.markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]);
+    expect(drawing.rects.map((rect) => rect.label)).toEqual([
+      "FVG",
+      "IFVG",
+      "FVG",
+      "BRK",
+      "OB",
+      "Long Setup",
+      "Short Setup",
+    ]);
+  });
+
+  test("draws no setup while the dataset is missing, and points to the datasets page", () => {
+    renderWithOverlay({
+      view: NO_ANALYSIS,
+      layers: WITH_SETUPS,
+      setups: { kind: "missing", message: "沒有任何建好的資料集包含 BTC-USDT-SWAP" },
+    });
+
+    expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
+    expect(screen.getByRole("link", { name: "資料集" }).getAttribute("href")).toBe("/datasets");
+    expect(screen.queryByRole("region", { name: "標記明細" })).toBeNull();
+  });
+
+  test("says above the chart which dataset version the setups come from", () => {
+    renderWithOverlay({ view: NO_ANALYSIS, layers: WITH_SETUPS, setups: SETUPS_READY });
+
+    const overlay = within(screen.getByRole("region", { name: "分析疊加" }));
+    expect(overlay.getByText("資料集").nextElementSibling?.textContent).toBe("btc-eth-2026 v2");
+  });
+
+  test("shows the setup under a click with its plan, and its label marked as hindsight", () => {
+    renderWithOverlay({ view: NO_ANALYSIS, layers: WITH_SETUPS, setups: SETUPS_READY });
+
+    act(() => latestFakeChart().click(BARS[1].time, 49050));
+
+    const details = within(screen.getByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Setup order_block_retest_1h · 做多 Long",
+    ]);
+    const card = details.getByRole("listitem").textContent;
+    expect(card).toContain("成立時價格 reference_price49,005.0");
+    expect(card).toContain("成立之後才發生（事後資訊）");
+    expect(screen.getByText(/^資料集 btc-eth-2026 v2/)).toBeTruthy();
+  });
+
+  test("lists the analysis markers and the setup that share a clicked position", () => {
+    renderWithOverlay({ view: ANALYSED, layers: WITH_SETUPS, setups: SETUPS_READY });
+
+    act(() => latestFakeChart().click(BARS[1].time, 49010));
+
+    const details = within(screen.getByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Bearish MSS",
+      "Bearish FVG",
+      "Bearish Breaker",
+      "Bullish Order Block",
+      "Setup order_block_retest_1h · 做多 Long",
+    ]);
+  });
+
+  test("passes the setup switch on to the overlay", async () => {
+    const user = userEvent.setup();
+    const overlay = makeOverlay({ view: ANALYSED });
+    renderSection(makeHistory(), false, BTC_SYMBOL, overlay);
+
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+
+    expect(overlay.toggleLayer).toHaveBeenCalledExactlyOnceWith("setups");
   });
 });

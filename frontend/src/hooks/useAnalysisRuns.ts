@@ -1,5 +1,4 @@
-import { useEffect, useRef } from "react";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
 import { getAnalysisRun, getAnalysisRuns } from "@/services/analysisApi";
 import type {
@@ -8,6 +7,8 @@ import type {
   AnalysisRunStatus,
   SnapshotTarget,
 } from "@/types/analysis";
+
+import { useInvalidateWhenSettled } from "./useInvalidateWhenSettled";
 
 /** 分析功能各個查詢的 key，重新整理與失效時共用。 */
 export const ANALYSIS_QUERY_KEYS = {
@@ -84,17 +85,5 @@ const QUERIES_CHANGED_BY_ANALYSIS = [
 
 /** 分析從「進行中」變成「全部結束」時，重新取得快照與圖表上的疊加。 */
 export function useRefreshWhenAnalysisSettles(isAnalysisActive: boolean): void {
-  const queryClient = useQueryClient();
-  const wasActive = useRef(false);
-
-  useEffect(() => {
-    const hasJustSettled = wasActive.current && !isAnalysisActive;
-    wasActive.current = isAnalysisActive;
-    if (!hasJustSettled) {
-      return;
-    }
-    for (const queryKey of QUERIES_CHANGED_BY_ANALYSIS) {
-      void queryClient.invalidateQueries({ queryKey });
-    }
-  }, [isAnalysisActive, queryClient]);
+  useInvalidateWhenSettled(isAnalysisActive, QUERIES_CHANGED_BY_ANALYSIS);
 }

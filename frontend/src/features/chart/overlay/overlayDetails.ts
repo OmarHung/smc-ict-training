@@ -12,6 +12,7 @@ import type {
 
 import { formatPrice } from "../chartFormat";
 import type { OverlayItem } from "./overlayItems";
+import { describeSetup } from "./setupDetails";
 
 /** 明細裡的一項：名稱與已經格式化好的值。 */
 export interface DetailFact {
@@ -31,6 +32,11 @@ export interface OverlayDetail {
   basis: readonly DetailFact[];
   /** 目前的狀態與狀態改變的時間；事件型的標記沒有狀態。 */
   status: readonly DetailFact[];
+  /**
+   * 成立之後才發生的事（事後資訊）：Setup 的標籤與失效。只有 Setup 有這一段；
+   * 畫面上必須另外標示，不可以與成立當下已知的內容混在一起。
+   */
+  hindsight?: readonly DetailFact[];
 }
 
 const PERCENT_SCALE = 100;
@@ -213,7 +219,7 @@ function describeSession(session: TradingSession, precision: number | null): Ove
 }
 
 /**
- * 一個標記的明細：概念名稱、發生與確認的時間、價格、判斷依據與狀態。
+ * 一個標記的明細：概念名稱、發生與確認的時間、價格、判斷依據與狀態；Setup 另外有事後資訊。
  *
  * @param pricePrecision 價格的小數位數；合約規格還沒同步時為 null，照實顯示後端回傳的數值。
  */
@@ -234,5 +240,7 @@ export function describeOverlayItem(
       return describeDealingRange(item.range, pricePrecision);
     case "session":
       return describeSession(item.session, pricePrecision);
+    case "setup":
+      return describeSetup(item.setup, pricePrecision);
   }
 }

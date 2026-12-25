@@ -17,6 +17,13 @@ import {
   SUCCEEDED_RUN,
   TRUNCATED_META,
 } from "@/test/analysisFixtures";
+import {
+  CHART_SETUPS,
+  CHART_SETUPS_PATH,
+  metaResponse,
+  NO_DATASET_RESPONSE,
+  SETUPS_META,
+} from "@/test/datasetFixtures";
 import { fakeCharts, latestFakeChart, resetFakeCharts } from "@/test/fakeChartInstance";
 import { latestDrawing, resetFakeOverlays } from "@/test/fakeOverlayAttachment";
 import {
@@ -468,5 +475,97 @@ describe("MarketChart analysis overlay", () => {
     expect(await screen.findByText("BTC-USDT-SWAP 1D 還沒有完成的分析")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "這個位置的標記" })).toBeNull();
     expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
+  });
+});
+
+describe("MarketChart setup layer", () => {
+  /** 後端在線上、沒有完成的分析，Setup 查詢回應指定的內容。 */
+  async function renderWithSetups(setups: StubResponse, routes = online()) {
+    const fetchMock = stubBackend({ ...routes, [CHART_SETUPS_PATH]: setups });
+    renderWithProviders(<MarketChart />);
+    await screen.findByText(LOADED_SUMMARY);
+    return fetchMock;
+  }
+
+  const SETUPS_RESPONSE = metaResponse(CHART_SETUPS, SETUPS_META);
+
+  test("asks for no setups and draws none until the setup layer is switched on", async () => {
+    const fetchMock = stubBackend(analysed());
+    renderWithProviders(<MarketChart />);
+    await screen.findByText(LOADED_SUMMARY);
+    await waitFor(() => expect(latestDrawing().rects.length).toBeGreaterThan(0));
+
+    expect(countRequests(fetchMock, CHART_SETUPS_PATH)).toBe(0);
+    expect(latestDrawing().rects.map((rect) => rect.label)).not.toContain("Long Setup");
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Setup" }).checked).toBe(false);
+  });
+
+  test("reads the valid setups of the loaded candles and draws them once switched on, without any analysis", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await renderWithSetups(SETUPS_RESPONSE);
+
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+
+    await waitFor(() =>
+      expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["Long Setup", "Short Setup"]),
+    );
+    expect(latestDrawing().segments.map((segment) => segment.label)).toEqual([
+      "Entry",
+      "SL",
+      "TP",
+      "Entry",
+      "SL",
+      "TP",
+    ]);
+    expect(countRequests(fetchMock, CHART_SETUPS_PATH)).toBe(1);
+    const overlay = within(screen.getByRole("region", { name: "分析疊加" }));
+    expect(overlay.getByText("資料集").nextElementSibling?.textContent).toBe("btc-eth-2026 v2");
+  });
+
+  test("only reads the setups, never writes", async () => {
+    const user = userEvent.setup();
+    const fetchMock = await renderWithSetups(SETUPS_RESPONSE);
+
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+    await waitFor(() => expect(latestDrawing().rects).toHaveLength(2));
+
+    expect(fetchMock.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+  });
+
+  test("points to the datasets page, and draws nothing, while no built dataset includes the symbol", async () => {
+    const user = userEvent.setup();
+    await renderWithSetups(NO_DATASET_RESPONSE);
+
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+
+    expect(await screen.findByText("還沒有任何建好的資料集包含 BTC-USDT-SWAP")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "資料集" }).getAttribute("href")).toBe("/datasets");
+    expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING);
+  });
+
+  test("shows the setup under a click, with what happened afterwards marked as hindsight", async () => {
+    const user = userEvent.setup();
+    await renderWithSetups(SETUPS_RESPONSE);
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+    await waitFor(() => expect(latestDrawing().rects).toHaveLength(2));
+
+    act(() => latestFakeChart().click(Date.UTC(2026, 11, 25, 13) / 1000, 49050));
+
+    const details = within(await screen.findByRole("list", { name: "這個位置的標記" }));
+    expect(details.getAllByRole("heading").map((heading) => heading.textContent)).toEqual([
+      "Setup order_block_retest_1h · 做多 Long",
+    ]);
+    expect(details.getByRole("listitem").textContent).toContain("成立之後才發生（事後資訊）");
+  });
+
+  test("removes the setups again when the setup layer is switched off", async () => {
+    const user = userEvent.setup();
+    await renderWithSetups(SETUPS_RESPONSE);
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+    await waitFor(() => expect(latestDrawing().rects).toHaveLength(2));
+
+    await user.click(screen.getByRole("checkbox", { name: "Setup" }));
+
+    await waitFor(() => expect(latestDrawing()).toEqual(EMPTY_OVERLAY_DRAWING));
   });
 });
