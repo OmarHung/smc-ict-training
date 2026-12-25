@@ -3,7 +3,7 @@
 > 本文件描述目前可實際執行的部署方式：**單機 Docker Compose**（研究用途）。
 > 尚未提供、也未驗證過任何雲端或多節點部署方式。
 
-最後更新：2026-12-26（Phase 3）
+最後更新：2026-12-26（Phase 4）
 
 ---
 
@@ -76,7 +76,9 @@ curl http://127.0.0.1:8000/api/v1/health
 | `DEFAULT_TIMEFRAMES` | | `1m,5m,15m,1H,4H,1D` | 逗號分隔 |
 | `RATE_LIMIT_PER_MINUTE` | | `600` | 每個來源 IP 每分鐘的請求上限；`0` 為停用 |
 | `ANALYSIS_MAX_BARS` | | `300000` | 單次 SMC / ICT 分析最多處理幾根 K 線；超過時請求會被拒絕（`TOO_MANY_BARS`） |
-| `ANALYSIS_TIME_LIMIT_SECONDS` | | `1800` | 單次分析最多執行幾秒；超過時停止並標記為 `failed`，不留下結果。worker 另有一道比這個值多 300 秒的強制上限，用來處理完全卡住的情況 |
+| `ANALYSIS_TIME_LIMIT_SECONDS` | | `1800` | 單次分析最多執行幾秒；超過時停止並標記為 `failed`，不留下結果。worker 另有兩道防線處理卡住的情況：多 60 秒時中止工作並照一般失敗處理（標記 `failed`），多 300 秒時強制結束子行程 |
+| `DATASET_MAX_BARS` | | `1500000` | 單次資料集建置最多讀取幾根 K 線（所有商品、所有時間框架合計，含暖機與標籤用的後段）；超過時請求會被拒絕（`TOO_MANY_BARS`） |
+| `DATASET_TIME_LIMIT_SECONDS` | | `3600` | 單次資料集建置最多執行幾秒；超過時停止並標記為 `failed`，不留下內容。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
 | `LIVE_TRADING_ENABLED` | | `false` | **設為 `true` 會讓後端拒絕啟動**（本版本未實作實盤下單） |
 
 ### 啟動前檢查
@@ -180,9 +182,64 @@ API 的完整說明見 [`docs/api/API_REFERENCE.md`](../api/API_REFERENCE.md)。
 
 - **worker 在分析途中被停止或重啟時**（例如 `docker compose up -d --build worker`），那次分析不會留下任何結果，
   狀態會停在 `running`。worker 下次啟動時會自動把它標記為 `failed`（訊息說明是執行中斷），再用上面的指令重新執行即可。
+  只有執行工作的子行程被強制結束（超過強制上限）而 worker 沒有重啟時不會自動標記，同樣用上面的指令重新執行。
+- 失敗的分析**只有在 retry 之後**才會再執行一次；佇列裡多出來的訊息（重複按 retry、佇列重新投遞）
+  遇到已經結束的分析都會被略過，不會重跑。資料集建置也一樣。
 - 分析超過 `ANALYSIS_TIME_LIMIT_SECONDS` 會自行停止並標記為 `failed`；請縮小時間範圍，或調高上限。
 - **分析結果不會自動清除**，也沒有刪除的 API；每建立一次就多一份完整的結果（資料量見
   [`DATABASE_DESIGN.md`](../architecture/DATABASE_DESIGN.md) 第 4 節）。
+
+### 建立訓練資料集
+
+資料集建置也是背景工作，只讀資料庫裡**已收盤**的 K 線（與資金費率）——請先完成資料同步。
+它直接以規則引擎重新逐根執行，**不需要**先建立上面的分析。
+
+```bash
+# 建立一個版本（definitions 可以是內建定義的名稱，或完整的定義內容）
+curl -X POST http://127.0.0.1:8000/api/v1/datasets/build \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "name": "btc-eth-2026",
+    "recipe": {
+      "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+      "start": "2026-04-01T00:00:00Z",
+      "end": "2026-12-01T00:00:00Z",
+      "definitions": ["sweep_mss_fvg_15m", "order_block_retest_1h", "breaker_retest_1h",
+                      "ote_entry_1h", "silver_bullet_5m", "judas_swing_15m"]
+    }
+  }'
+
+# 進度、品質檢查、統計
+curl "http://127.0.0.1:8000/api/v1/datasets?name=btc-eth-2026"
+curl "http://127.0.0.1:8000/api/v1/datasets/$VERSION_ID"
+curl "http://127.0.0.1:8000/api/v1/datasets/$VERSION_ID/statistics"
+
+# 樣本與匯出
+curl "http://127.0.0.1:8000/api/v1/datasets/$VERSION_ID/samples?split=train&limit=50"
+curl -o train.parquet "http://127.0.0.1:8000/api/v1/datasets/$VERSION_ID/export?format=parquet&split=train"
+```
+
+也可以在前端的「資料集」頁操作；K 線圖可以疊加 Setup 的進場區域、停損與停利。
+概念與規則見 [`ICT_MODELS.md`](../strategies/ICT_MODELS.md)、
+[`FEATURE_ENGINEERING.md`](../training/FEATURE_ENGINEERING.md)、
+[`LABEL_GENERATION.md`](../training/LABEL_GENERATION.md)。
+
+實測（2026-12-26，上面的請求，Apple M4 Pro 上的 Docker）：每個商品讀取 5m 97,944 根、15m 32,648 根、
+1H 8,162 根、4H 2,041 根，建置約 22 秒，得到 4,584 個 Setup（其中 1,727 筆有效的樣本）。
+獨立建置兩次，內容雜湊相同。
+
+- 需要的時間框架：每個定義偵測用的與判斷 HTF Bias 用的、市場狀態用的（預設 4H），以及判斷同一根 K 線內先後用的
+  小週期（選用；沒有資料時改用保守假設，品質檢查會提醒）。前兩類沒有資料時建置會失敗並說明缺哪一個。
+- `start` 之前要有暖機資料（預設 90 天），`end` 之後要有足以判定標籤的資料；不足時品質檢查會提醒（`source_coverage`），
+  資料到此為止而結果未知的樣本會標成 `incomplete`。
+- 以同一個名稱再建一次會得到下一個版本；**建好的版本不會更動**，有新的 K 線之後要再建一個版本。
+- 沒有完成的版本可以重新建置：`POST /api/v1/datasets/$VERSION_ID/retry`。worker 在途中被停止時的行為與分析相同。
+- 資料集與資料同步、分析共用同一組 worker。
+- **資料集不會自動清除**，也沒有刪除的 API。
+- 匯出一次最多 50,000 筆樣本；超過時用 `split` 或 `start` / `end`（成立時間的範圍）分批。
+  各批的欄位相同，可以直接接起來。同時最多 2 個匯出（超過的回 429 `EXPORT_BUSY`）；
+  匯出不需要金鑰，這兩個上限讓它使用的記憶體有界線。
+- API 的請求內容最多 1,000,000 bytes（413）；配方遠小於這個大小。
 
 ### 匯入與匯出 K 線檔案
 
@@ -321,6 +378,11 @@ make frontend-check   # 前端 lint + 測試 + 建置
 | 分析一直停在 `pending` | worker 沒有在執行，或正忙於其他工作：`make ps`、`docker compose logs worker`。worker 正常而分析仍沒有開始時（訊息遺失），用 `POST /analysis/runs/{id}/retry` 再送一次 |
 | 分析一直停在 `running` | worker 在途中被強制結束。重啟 worker 後它會被標記為 `failed`；也可以直接用 retry 重新執行 |
 | 分析失敗，訊息是「超過時間上限」 | 縮小 `start` / `end` 的範圍，或調高 `.env` 的 `ANALYSIS_TIME_LIMIT_SECONDS` 後重新建立 `worker` |
+| 建立資料集得到 `NO_CANDLES` | 必要的時間框架在讀取範圍內沒有已收盤的 K 線（訊息會指出是哪一個）：先同步資料 |
+| 建立資料集得到 `TOO_MANY_BARS` | 縮小時間範圍、減少商品或定義，或調高 `.env` 的 `DATASET_MAX_BARS` 後重新建立 `backend` 與 `worker` |
+| 資料集的品質檢查是 `fail` | 看 `quality` 裡是哪一項：最常見的是樣本太少、切不出訓練 / 驗證 / 測試（`split`）——拉長時間範圍或增加商品。`fail` 的資料集不應該拿來訓練 |
+| 資料集的樣本是 0 筆 | 範圍內沒有任何有效的 Setup。看 `/statistics` 的 `setups.by_definition`：型態有出現但都是 `rejected` / `excluded` 時，是定義的必要條件或排除條件太嚴 |
+| K 線圖的 Setup 圖層顯示「沒有建好的資料集」 | Setup 來自資料集版本：先為那個標的建立一個資料集 |
 
 ---
 

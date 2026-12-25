@@ -378,6 +378,8 @@ Sweep 的條件可以設定：
 | 1D | 無 | 只有 Daily Open |
 
 開盤價只取「正好在那個時刻開盤」的 K 線的開盤價，不會用鄰近的 K 線代替。
+「目前的開盤價」（`open_prices()`，特徵與 Setup 條件用的就是它）只包含仍是最近一次的那些：
+下一次的時刻已經過了、卻沒有 K 線在那時開盤時，上一次的開盤價視為過期，不再回報。
 引擎只處理已收盤的 K 線，所以開盤價的確認時間是那根 K 線的收盤時間（比實際可知的時刻晚一根，屬於保守的一側）。
 
 ---
@@ -519,10 +521,10 @@ API 傳入設定時使用下列結構（只需要列出想改的部分）：
 
 ## 13. 已知限制與尚未實作
 
-- **ICT 進場模型尚未實作**：Judas Swing、Power of Three / AMD、SMT Divergence、Turtle Soup、
-  Silver Bullet（模型本身）、Opening Range、Daily / Weekly Profile、ICT 2022 Model。
-  這些會在 Phase 4 以各自獨立的規則與測試加入；`ICT_MODELS.md` 屆時才會建立。
-  目前只有它們會用到的基礎元件（時段、Macro 時間窗、開盤價、OTE、Sweep、MSS、FVG）。
+- **進場模型不在這份文件裡**：規則引擎只辨識市場結構。把結構組合成交易 Setup 的進場模型
+  （Sweep + MSS + FVG、Order Block Retest、Breaker Retest、OTE Entry、Silver Bullet、Judas Swing）在 Phase 4 實作，
+  見 [`ICT_MODELS.md`](../strategies/ICT_MODELS.md)。Power of Three / AMD、SMT Divergence、Turtle Soup、
+  Opening Range、Daily / Weekly Profile、ICT 2022 Model **仍未實作**。
 - **沒有成交量分布、Tick 或委託簿資料**：所有規則只用 OHLCV。
 - **ATR 是簡單平均**，與常見圖表軟體的 Wilder ATR 數值不同。
 - **同一個價位可能出現兩次**：同時是內部與外部 Swing 的高低點，會登記成兩個流動性價位。

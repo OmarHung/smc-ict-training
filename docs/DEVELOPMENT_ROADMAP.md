@@ -3,7 +3,7 @@
 > 本文件記錄**實際進度**。狀態欄只有在「程式碼完成 + 測試通過 + 實際執行驗證過」之後才會標示為 ✅。
 > 尚未動工的項目一律標示 ⬜，不會把規劃寫成已完成。
 
-最後更新：2026-12-26（Phase 1、Phase 2、Phase 3 完成並驗證；Phase 4 尚未開始）
+最後更新：2026-12-26（Phase 1 ～ Phase 4 完成並驗證；Phase 5 尚未開始）
 
 狀態圖例：✅ 已完成並驗證　🟡 進行中　⬜ 尚未開始
 
@@ -21,7 +21,7 @@
 | Next.js 前端骨架、Basic Dashboard | 無 | ✅ Phase 1 |
 | 市場資料收集（OKX adapter、回補、增量同步、品質檢查） | 無 | ✅ Phase 2 |
 | SMC / ICT 規則引擎、多時間框架分析 | 無 | ✅ Phase 3 |
-| Setup 偵測、特徵工程、標籤、資料集 | 無 | ⬜ Phase 4 |
+| Setup 偵測、特徵工程、標籤、資料集 | 無 | ✅ Phase 4 |
 | ML 訓練、評估、SHAP、MLflow、Model Registry | 無 | ⬜ Phase 5 |
 | Event-driven 回測、績效分析、基準比較 | 無 | ⬜ Phase 6 |
 | Paper Trading、決策引擎、風險引擎 | 無 | ⬜ Phase 7 |
@@ -140,28 +140,71 @@
 
 | 項目 | 現況 | 原因 / 之後的安排 |
 |---|---|---|
-| ICT 進場模型：Judas Swing、Power of Three / AMD、SMT Divergence、Turtle Soup、Silver Bullet、Opening Range、Daily / Weekly Profile、ICT 2022 Model | **未實作**。只有它們會用到的基礎元件（時段、Macro 時間窗、開盤價、OTE、Sweep、MSS、FVG） | 這些是進場模型，與 Phase 4 的 Setup Engine 一起以 plugin 的形式實作；`ICT_MODELS.md` 屆時建立 |
-| `GET /analysis/setups` | 未實作 | Phase 4 |
-| 以共用時鐘逐根執行的多時間框架結果寫入資料庫 | `MultiTimeframeEngine` 已實作並有測試，但目前沒有流程把它的結果存下來；API 的 `/analysis/snapshot` 是把各時間框架**各自獨立**的最新分析放在一起 | Phase 4 的 Setup 偵測會以共用時鐘逐根執行 |
+| ICT 進場模型：Judas Swing、Power of Three / AMD、SMT Divergence、Turtle Soup、Silver Bullet、Opening Range、Daily / Weekly Profile、ICT 2022 Model | Phase 3 沒有做。**Phase 4 實作了 Judas Swing 與 Silver Bullet**；其餘仍未實作 | 見 Phase 4 的「沒有做的項目」與 [`ICT_MODELS.md`](strategies/ICT_MODELS.md) |
+| `GET /analysis/setups` | Phase 3 沒有做；**Phase 4 已實作** | |
+| 以共用時鐘逐根執行的多時間框架結果寫入資料庫 | `MultiTimeframeEngine` 的結構結果仍然沒有存下來；API 的 `/analysis/snapshot` 是把各時間框架**各自獨立**的最新分析放在一起 | Phase 4 的 Setup 偵測以共用時鐘逐根執行，存下來的是 Setup（含它的依據），不是每個時刻的多時間框架狀態 |
 | 尚未確認的 Swing 的 API 與圖表顯示 | 引擎可以查詢（`pending_swings`），API 與資料庫都不提供 | 未確認的結果不可以進入分析流程；有顯示需求時再加 |
 | 增量分析（接續上一次的狀態） | 每次分析都從範圍內的第一根 K 線重新計算 | Phase 7 的即時分析需要時實作 |
 | 刪除、清除分析結果 | 沒有 API，也沒有自動清除 | Phase 8 |
 | 1m K 線的分析 | 程式支援，但**沒有實際執行過**（資料庫裡沒有 1m 資料） | 需要時先回補 1m K 線 |
 | 成交量分布、Tick、委託簿相關的判定 | 未實作；所有規則只用 OHLCV | 目前沒有對應的資料 |
-| 圖表上的 Entry、Stop Loss、Take Profit | **未實作**。目前沒有 Setup，所以沒有進場與出場價位可以畫 | Phase 4 的 Setup 偵測完成後加入 |
+| 圖表上的 Entry、Stop Loss、Take Profit | Phase 3 沒有做；**Phase 4 已實作**（K 線圖的 Setup 圖層） | |
 | 圖表上的開盤價（Daily Open、Midnight Open）、Displacement 標記 | API 有資料，圖表沒有畫 | 需要時再加 |
 | 結果查詢的分頁 | 沒有游標分頁；超過筆數上限時回應會標示 `truncated`，要分段查詢 | 需要時再加 |
 | 前端的端對端（E2E）自動化測試 | 沒有；前端有單元與元件測試，瀏覽器操作是手動驗證的 | 之後的階段視需要加入 |
 
-### Phase 4 — Setup & Dataset Engine ⬜
+### Phase 4 — Setup & Dataset Engine ✅
 
-- Setup Engine 與六種模型（Sweep+MSS+FVG、OB Retest、Breaker Retest、OTE、Silver Bullet、Judas Swing）
-- 必要條件 / 加分條件 / 排除條件、Entry / SL / TP / 失效規則（設定檔）
-- Feature Engineering Pipeline 與版本管理
-- Triple Barrier Labeling（同根 K 線 SL/TP 衝突：先查低週期，否則保守假設）
-- Dataset 產生、版本、時間序切分、Purged / Walk-forward、匯出 Parquet / CSV
+| 任務 | 狀態 |
+|---|---|
+| Setup 定義（設定檔）：必要 / 加分 / 排除條件各自獨立、進場 / 停損 / 停利 / 失效規則、HTF Bias；由 JSON 還原並嚴格驗證；定義的版本與識別碼 | ✅ |
+| Setup Engine：以共用時鐘逐根執行多個時間框架的規則引擎，再評估 Setup；15m 的判斷只用當下已收盤的 1H / 4H | ✅ |
+| 六個進場模型（plugin，各有獨立的規則、參數與測試）：Sweep + MSS + FVG、Order Block Retest、Breaker Retest、OTE Entry、Silver Bullet、Judas Swing | ✅ |
+| 六份內建定義；Setup 的結果包含進場區域、進場價、停損、停利、風報比、每個條件的成立與否、依據（evidence） | ✅ |
+| 特徵：Setup 成立當下擷取，91 個（價格行為、結構、流動性、區域、Premium / Discount、時間與時段、大週期趨勢、成交量、資金費率、條件）；方向正規化；不補值；特徵版本 | ✅ |
+| Triple Barrier 標籤：TP First / SL First / Time Expired / Cancelled / Invalid Setup / Incomplete；限價成交規則；跳空；手續費與滑價；最大有利 / 不利幅度；每筆標籤保留判定依據 | ✅ |
+| 同一根 K 線同時碰到停損與停利：先查小週期資料（必須完整涵蓋且與該 K 線一致），否則保守視為停損；任何情況都不假設停利先到 | ✅ |
+| 市場狀態（規則式）：趨勢（多頭 / 空頭 / 盤整）與波動（高 / 一般 / 低） | ✅ |
+| 資料集：建置配方、版本、篩選（方向、時段、市場狀態）、時間序切分（不隨機洗牌）、purge + embargo、walk-forward（摘要）、重疊樣本的權重、類別權重 | ✅ |
+| 可重現性：配方識別碼、輸入資料的雜湊、內容的雜湊；同樣的輸入得到同樣的內容 | ✅ |
+| 資料集品質檢查（14 項）與統計 | ✅ |
+| 寫入資料庫（`feature_datasets`、`dataset_versions`、`detected_setups`、`feature_records`、`labels`）、背景建置、重新建置、時間與 K 線根數上限 | ✅ |
+| API：`POST /datasets/build`、`POST /datasets/{id}/retry`、`GET /datasets`、`GET /datasets/{id}`、`GET /datasets/{id}/statistics`、`GET /datasets/{id}/samples`、`GET /datasets/{id}/export`（CSV / Parquet）、`GET /analysis/setups`、`GET /analysis/setup-definitions` | ✅ |
+| 稽核紀錄（建立資料集、重新建置） | ✅ |
+| 資料洩漏測試（合成資料）：Setup、特徵、標籤、切分、內容雜湊 | ✅ |
+| 文件：`ICT_MODELS.md`、`FEATURE_ENGINEERING.md`、`LABEL_GENERATION.md` | ✅ |
+| 前端：資料集頁（建立、版本清單與重新建置、品質檢查、統計、樣本、匯出） | ✅ |
+| 前端：K 線圖的 Setup 圖層（進場區域、進場價、停損、停利；點選查看條件與依據） | ✅ |
 
 **驗收標準**：可以使用歷史資料建立可重現、可檢查的訓練資料集。
+**驗收結果**：已達成。以真實的 OKX K 線建立資料集，獨立建置兩次內容雜湊相同；每個版本附有品質檢查、統計與可追溯到 Setup 依據的樣本。
+見第 5 節「驗證紀錄」。
+
+**重要的結果**（如實記錄）：在目前的真實資料上，六個內建定義扣除成本後的平均結果**全部是負的**
+（見 [`LABEL_GENERATION.md`](training/LABEL_GENERATION.md) 第 8 節）。這個階段交付的是「可以重現、可以檢查的資料集」，
+不是有效的策略；定義的參數沒有調整過，也不應該在同一份資料上調到好看為止。
+
+**規格書有列、但這個階段沒有做的項目**（如實列出，不視為完成）：
+
+| 項目 | 現況 | 原因 / 之後的安排 |
+|---|---|---|
+| SMT Divergence、Power of Three / AMD、Turtle Soup、Opening Range、Daily / Weekly Profile、ICT 2022 Model | **未實作** | 規格書把前六個模型列為第一階段。SMT Divergence 需要跨商品比較，目前每個商品各自獨立執行 |
+| 即時的 Setup 偵測 | 未實作。Setup 只在建置資料集時由歷史資料產生；`/analysis/setups` 讀的是資料集的內容 | Phase 7 |
+| Open Interest、買賣價差、訂單簿相關的特徵 | 未實作 | 資料庫裡沒有這些資料的歷史（Phase 2 的未完成項目） |
+| 資金費率特徵只有近期有值 | 資料庫裡的資金費率從 2026-09-22 才開始 | 交易所只提供近期的歷史；之後持續同步就會累積 |
+| 跨商品的特徵 | 未實作 | |
+| 1m K 線 | **沒有下載**。5m 的 Setup 遇到同一根 K 線先後不明時只能保守判定（實測占成交樣本的 0.5%） | 需要時回補 1m |
+| 特徵的標準化、特徵篩選 | 未實作 | 要用訓練集的統計量，屬於 Phase 5；在這裡做會造成洩漏 |
+| Walk-forward 每一筆樣本在各折的去向 | 只記錄每一折的筆數與時間範圍，沒有存每一筆 | Phase 5 訓練時以同一個函式重新計算 |
+| 以模型判斷市場狀態 | 未實作，只有規則式 | 規格書：第一階段使用規則式 |
+| 重新取樣（oversampling / undersampling） | 未實作；提供類別權重與樣本權重 | 屬於訓練階段的決定 |
+| 標籤裡的資金費率成本、移動停損、分批出場 | 未實作 | Phase 6 的回測 |
+| 每個定義各自的最長持有時間 | 所有定義共用一個 `max_holding_bars` | 需要時再加 |
+| 配方層級的「額外參考時間框架」 | 沒有。沒有任何定義使用 1D 時，`htf_trend_1D` 特徵是空的 | 需要時再加 |
+| 刪除資料集、自動清除 | 沒有 API，也沒有自動清除 | Phase 8 |
+| 資料集的自動更新 | 沒有。有新的 K 線之後要手動再建一個版本 | Phase 8 的持續學習 |
+| 樣本查詢的游標分頁 | 用 `limit` / `offset` | 資料量變大時再改 |
+| 前端的端對端（E2E）自動化測試 | 沒有；瀏覽器操作是手動驗證的 | 之後的階段視需要加入 |
 
 ### Phase 5 — ML Training ⬜
 
@@ -588,3 +631,213 @@ Phase 3 的後端由另一個審查者（不參與實作；讀程式碼並在測
 審查者自己另以 4 組設定 × 18 個切點、加上缺漏 12% 的資料 × 70 個切點做過同樣的比對，全部一致；那些組合沒有全部放進測試。
 
 **這次審查之後的修正沒有再經過第二次獨立審查**；它們有各自的測試，並以上面的真實資料比對與實際操作確認。
+
+### Phase 4（2026-12-26）
+
+#### 自動化測試
+
+```
+$ cd backend && uv run pytest --cov=app
+1,860 passed — 覆蓋率 98%
+  （unit 1,279、integration 471；標記為 leakage 的有 128 個，其中一部分同時是單元或整合測試）
+$ uv run ruff check app tests            → All checks passed!
+$ uv run black --check app tests         → 通過
+$ uv run isort --check-only app tests    → 通過
+$ uv run bandit -r app                   → 無發現
+```
+
+Phase 4 新增的測試涵蓋的行為：
+
+- **Setup**：定義的驗證（必要 / 加分 / 排除條件、進場 / 停損 / 停利規則、型別與上限、不認得的欄位）；
+  六個模型各自的成立條件、進場區域與依據；交易計畫（停損與停利的各種規則、風報比、不合理的價位）；
+  引擎以共用時鐘逐根執行、到期與提前失效；識別碼對輸入順序與數字寫法不敏感。
+- **特徵**：每一類特徵的算法、方向正規化（多空鏡像後數值相同）、沒有資料時是空值而不是 0、
+  開盤價只在「最近一次的開盤」還有效時才有值、同一個定義的樣本欄位一致。
+- **標籤**：等待成交、成交那一根、持有、到期、跳空、成本、最大有利 / 不利幅度；兩種成交規則；
+  小週期資料的使用與拒用（不完整、與大 K 線不一致）；多空對稱；
+  **與逐筆真值對照**（`test_labels_tick_truth.py`：以更細的價格路徑算出真正的結果，標籤不可以比它樂觀）。
+- **資料集**：配方的驗證與識別碼、依時間切分、purge 與 embargo、walk-forward、樣本權重、類別權重、
+  市場狀態、篩選、統計、14 項品質檢查、內容雜湊。
+- **資料洩漏**（`tests/leakage/`，合成資料）：
+  Setup 的成立時間不早於完成它的 K 線、依據裡沒有晚於成立時間的東西；只送入過去的 K 線得到相同的 Setup、
+  改動之後的 K 線不影響之前的 Setup；**切點包含不在整點上的時刻**，並逐筆比對
+  `htf_bias`、大週期趨勢特徵、市場狀態只用了「當時已收盤」的 1H K 線；
+  改動成立之前或標籤結束之後的 K 線，標籤一個值都不變；需要的未來 K 線不存在時標成 `incomplete`，不猜；
+  標籤的設定不影響 Setup 與特徵；切分的前一段在下一段開始前至少隔一個 embargo；
+  同樣的輸入在另一個行程、不同的 hash seed 下得到相同的內容雜湊。
+- **建置流程**（經過資料庫）：內容等於純函式的輸出；全部在單一交易內寫入、失敗不留下內容；
+  未收盤的 K 線不使用；兩個標的一起切分；同名並行建立時版本號連續（8 條真實連線）；
+  時間與 K 線根數上限；同一個版本不會同時被建置兩次；worker 中斷後標成失敗；重新建置；
+  已經結束的工作不會被另一則重複的訊息再執行一次。
+- **API**：權限（401）、參數驗證（422）、找不到（404）、尚未建好（409）、已建好不可重建（409）、
+  派送失敗（503）、稽核紀錄、請求內容上限（413）、極端的時間、過深的巢狀、NUL 與不成對的代理字元、
+  `offset` 上限、`exchange` 不分大小寫。
+- **匯出**：CSV 與 Parquet 的欄位固定（不論匯出哪一段都一樣）、空值與時間的格式、筆數上限、同時匯出的數量上限、
+  依切分與成立時間篩選。
+
+#### 以真實的 OKX 資料實際執行（Docker Compose，2026-12-26）
+
+容器（backend、worker、frontend）以目前的程式重新建置後執行；資料庫 migration 在 `0004 (head)`。
+
+**資料集 `btc-eth-2026`**：BTC-USDT-SWAP 與 ETH-USDT-SWAP，成立時間 2026-04-01 ～ 2026-12-01，六個內建定義，
+其餘用預設值（`through` 成交規則、單邊成本 0.06%、最長持有 96 根、70 / 15 / 15 切分、embargo 24 小時）。
+
+| 項目 | 結果 |
+|---|---|
+| 狀態 | `succeeded`，品質檢查整體 `warn`（沒有 `fail`） |
+| 建置時間 | 約 22.5 秒（Apple M4 Pro 上的 Docker） |
+| Setup | 4,584 個；有效（成為樣本）1,727 筆 |
+| 特徵 | 91 個，其中 14 個是某些定義專屬的條件特徵 |
+| 切分 | 訓練 1,205、驗證 253、測試 259；因標籤區間跨越或太靠近邊界被剔除 10 筆 |
+| 配方識別碼 | `2f99f7bdd178755e` |
+| 輸入資料雜湊 `source_data_version` | `d659cc7b…958e0` |
+| 內容雜湊 `content_checksum` | `ab238d4bc26e947c9add59edae83f3900e8942b1650facf66276cdaabca34330` |
+
+**可重現性**：同一份配方獨立建置兩次（版本 1 與版本 2），`content_checksum` 與 `source_data_version` 完全相同。
+
+**標籤的分布**（這是標籤的出現頻率，**不是策略績效**；完整的表在
+[`LABEL_GENERATION.md`](training/LABEL_GENERATION.md) 第 8 節）：
+1,727 筆樣本中成交 1,039 筆——停利 318、停損 688、到期 33；沒有成交 688 筆。
+停利占成交的 30.6%；平均 R −0.010，扣除成本後 −0.623。**六個內建定義扣除成本後的平均結果全部是負的。**
+判定依據：77 筆靠小週期資料分辨出同一根 K 線內的先後，5 筆（成交的 0.5%）無法分辨而保守視為停損。
+
+**資料集 `btc-1h`**（README 的範例）：BTC-USDT-SWAP，2024-06-01 ～ 2026-12-01，三個 1H 定義。
+4,085 個 Setup、有效 1,282 筆、建置約 3.7 秒；成交 682 筆，停利占 32.4%，平均 R 0.025，扣除成本後 −0.153。
+
+透過實際的 API 確認過的行為（全部沒有留下新的資料集）：
+
+```
+POST /datasets/build（不帶金鑰）                              → 401
+POST /datasets/build（多了 shuffle 欄位）                     → 422 未知的欄位
+POST /datasets/build（end 早於 start）                        → 422
+POST /datasets/build（時間沒有時區）                          → 422
+POST /datasets/build（end 在 9999 年）                        → 422
+POST /datasets/build（description 含 \u0000）                 → 422
+POST /datasets/build（定義巢狀 3,000 層）                     → 422 巢狀層數過多
+POST /datasets/build（不存在的標的）                          → 404
+POST /datasets/build（內容 1.1 MB，不帶金鑰）                 → 413
+POST /datasets/{已建好的版本}/retry                           → 409 DATASET_ALREADY_BUILT
+POST /datasets/{不存在的 id}/retry                            → 404
+POST /datasets/{id}/retry（不帶金鑰）                         → 401
+GET  /datasets/{id}/samples?offset=9223372036854775808        → 422
+GET  /datasets/{id}/samples?limit=3                           → 200，meta.total = 1727
+GET  /datasets/{id}/export?format=csv&split=test              → 200，檔名 btc-eth-2026-v2-test.csv，259 列
+GET  /datasets/{id}/export?format=xlsx                        → 422
+GET  /datasets/{id}/export?start=0001-01-01T00:00:00+14:00    → 422
+GET  /analysis/setups?symbol=BTC-USDT-SWAP&timeframe=1H&exchange=OKX → 200
+GET  /analysis/setup-definitions                              → 200，6 個定義
+```
+
+經過前端的 proxy（`:3000`）匯出：CSV 與 Parquet 都是 200 並帶有檔名；Parquet 檔 652,915 bytes。
+
+**中斷與復原**（實際操作）：以和 `btc-eth-2026` 相同的配方送出建置 → 7 秒後強制結束 worker
+（`docker compose kill worker`）→ 版本停在 `running`，資料庫裡沒有它的任何 Setup → 重新啟動 worker，
+啟動後 5 秒內被標成 `failed`（訊息說明是執行中斷、沒有留下任何內容）→ `POST …/retry` → `succeeded`、
+`attempts` = 2，4,584 個 Setup、1,727 筆樣本，`content_checksum` 與 `btc-eth-2026` 的兩個版本相同。
+這個驗證用的資料集做完之後已經刪除。
+
+#### 前端：資料集頁與 K 線圖的 Setup 圖層（2026-12-26）
+
+```
+$ cd frontend && pnpm lint          → 通過
+$ pnpm typecheck                    → 通過
+$ pnpm test:coverage                → 117 個測試檔、1,480 個測試通過
+                                      Statements 98.65%、Branches 97.95%、Functions 99.02%、Lines 98.62%
+$ docker compose up -d --build frontend（映像檔內執行 next build）→ 成功
+```
+
+在瀏覽器（獨立的測試 profile）對真實資料實際操作並確認：
+
+| 操作 | 結果 |
+|---|---|
+| 開啟「資料集」頁 | 側邊欄有入口、Phase 4 模組顯示「可用」；版本清單列出三個版本與它們的 Setup 數、樣本數、品質狀態；有建立表單 |
+| 開啟 `btc-eth-2026 v2` 的明細 | 摘要、來源與版本（`content_checksum` 與 API 回傳的相同）、13 項品質檢查、來源資料表 |
+| 統計 | 結果分布表的數字與 API 相同，並註明「不是策略績效」 |
+| 樣本明細 | 「成立當下已知」與「成立之後才發生的結果（事後資訊）」分開；標籤與 `invalidated_at` 在事後資訊那一段 |
+| 匯出：選「剔除 Purged」→「下載 CSV」 | 瀏覽器開始下載 `btc-eth-2026-v2-purged.csv`；內容 10 筆、`sample_weight` 是空的；沒有錯誤訊息 |
+| K 線圖（BTC-USDT-SWAP 1H）打開 Setup 圖層 | 圖層說明顯示資料集 `btc-1h v1`、資料集範圍、Setup / Label 版本、配方識別碼與有效 Setup 的筆數 |
+| 把圖表捲到資料集涵蓋的期間（2026-11） | K 線上畫出 Setup 的進場價（Entry）、停損（紅色虛線 SL）、停利（綠色虛線 TP）與進場區域 |
+| 點選一根有 Setup 的 K 線 | 明細列出該位置的三個 Setup（`order_block_retest_1h`、`breaker_retest_1h`、`ote_entry_1h`）：成立與到期時間、進場區域、進場、停損、停利、成立時價格、風報比、判斷依據；結果、R、MFE / MAE、切分、權重、失效時間與原因列在「成立之後才發生（事後資訊）」之下 |
+| 把標的切換成 ETH-USDT-SWAP | Setup 圖層改用 `btc-eth-2026 v2`（最新建好、包含這個標的的版本） |
+
+抽查一筆明細的數字（`order_block_retest_1h` 做空，成立於 2026-11-20 16:00 UTC）：進場 61,295.2、停損 62,052.7、
+停利 59,780.2，風險 757.5、報酬 1,515.0，風報比 2；結果是停損，−1.00 R，扣除成本 −1.10 R；
+第 42 根成交，成交那一根的收盤時間（2026-11-22 10:00）正好是 Setup 失效的時刻——與規則一致
+（在期限之前收盤的 K 線仍可成交）。
+
+**只有自動化測試涵蓋、沒有在瀏覽器實際操作到的情況**（如實列出）：
+
+- 在前端的表單建立新的資料集（這次的資料集都是用 API 建立的；表單送出的請求格式有元件測試）。
+- 建置中的版本自動更新、失敗的版本按「重新建置」。
+- 匯出被後端拒絕時顯示後端的訊息（超過筆數上限、同時匯出的請求太多）。
+- 沒有任何建好的資料集包含這個標的時，Setup 圖層的說明文字。
+- 樣本清單的篩選與換頁。
+
+**前端目前的限制**：見 `frontend/README.md` 的「K 線圖上的 Setup 圖層」與「資料集頁」。
+主要是：版本清單沒有分頁、統計沒有顯示依標的 / 時間框架的分組與 walk-forward 各折、
+匯出不能依成立時間分批、Setup 圖層不能指定資料集版本、沒有端對端（E2E）自動化測試。
+
+#### 過程中發現並修正的問題
+
+1. **標籤把「已經過了停利價」的 Setup 當成「還沒進場就先到停利」而取消。**
+   第一次以真實資料建置時，745 筆沒有成交的樣本裡有 559 筆是這個原因。例如一筆 Order Block Retest：
+   進場 67,386、停利 67,934，但成立當下的價格已經是 68,320.8——價格要先回到進場價，這張單才有意義，
+   不應該在第一根 K 線就取消。修正：Setup 與交易計畫明確記錄成立當下的價格（`reference_price`），
+   只有停利價還在它前方時，「先到停利就取消」才適用。修正後成交的樣本由 982 筆變成 1,039 筆。
+2. **品質檢查 `feature_schema` 原本要求所有樣本的特徵欄位相同**，但每個定義有自己專屬的條件特徵，
+   多個定義的資料集一定不通過 → 改為在同一個定義之內比對。
+3. 文件與程式不一致之處 → 逐項對照程式碼修正（見下面審查的 L7 等項）。
+
+#### 獨立程式碼審查（2026-12-26）
+
+Phase 4 的後端由兩個審查者分別審查（都不參與實作；讀程式碼並做實驗，不修改 repo）：
+一個看領域邏輯（Setup → 特徵 → 標籤 → 資料集），一個看 API、服務、資料庫與 worker。
+每一項都對照程式碼確認後處理，修正的都先補上會失敗的測試。
+
+**領域邏輯**：沒有 CRITICAL 與 HIGH，4 項 MEDIUM、8 項 LOW。
+審查者確認沒有問題的部分：特徵、Setup、市場狀態都沒有用到未來的資料（非整點切點、逐筆 as-of 比對）；
+60,000 個情境下標籤從未比逐筆真值樂觀；purge / embargo / walk-forward 與樣本權重的計算正確。
+
+| 等級 | 問題 | 處理 |
+|---|---|---|
+| MEDIUM | 風報比由停利價反推，浮點誤差讓 `risk_multiple = 1.5`、`min_risk_reward = 1.5` 的 Setup 有一部分被拒絕（實驗：686 筆中 158 筆） | 以倍數計算停利時直接用倍數當風報比；定義裡 `min_risk_reward` 大於 `risk_multiple` 時拒絕 |
+| MEDIUM | 停利「剛好碰到」就算成交，進場卻要求「越過」，兩者不對稱且偏樂觀 | 停利與進場一樣是限價單，套用同一個 `fill_rule`；停損是觸價單，碰到就算。文件同步說明 |
+| MEDIUM | 開盤價特徵會用到很舊的值（4H 在冬令時間，紐約午夜的開盤價最舊 66 天），而且同一個定義的樣本欄位不一致 | 只在「最近一次的開盤」才有值，否則是空值；欄位固定依設定產生。Judas Swing 的 `beyond_open` 條件用同一個來源，一併修正 |
+| MEDIUM | 洩漏測試的切點都在整點，抓不到「大週期 K 線提早可見」：審查者植入這種洩漏後，原本的測試 0 個失敗 | 切點改為包含不在整點上的時刻，並加上逐筆的 as-of 比對。**驗證**：依審查者的做法植入同樣的洩漏，新的測試有 7 個以上失敗；還原後全部通過。另外讓多時間框架引擎拒絕長度不符合時間框架的 K 線 |
+| LOW | 成交期限不在 K 線格線上時（自訂的時間窗），已經定案的標籤會隨資料變多而改變，而且把期限之後的成交算進去 | 只有在期限之前收盤的 K 線算等待期間 |
+| LOW | 極端設定下停利價可以是負數，到標籤階段才被標成不合理 | 產生交易計畫時就檢查停利價 |
+| LOW | 逾時中止只在偵測階段有效，標籤階段不受保護 | 標籤迴圈也檢查時間上限 |
+| LOW | 資料尾端的截斷偏差：結果還不知道的樣本被剔除，留下的偏向「很快就有結果」的（合成資料 40 個種子：留下的勝率 22.8%，真值 23.6%） | **沒有修改行為**，寫進文件（`LABEL_GENERATION.md` 3.8）。方向是保守的；`label_coverage` 檢查在比例超過 5% 時警告 |
+| LOW | 一條註記的文字不精確 | 改寫 |
+| LOW | 成立時刻到第一根可用 K 線之間的缺漏沒有註記 | 加上註記 |
+| LOW | 樣本權重把被剔除（purged）的樣本也算進重疊 | 權重改為在同一個標的、同一段之內計算；被剔除與沒有成交的樣本權重是空值 |
+| LOW | `split.train = 1e-12` 可以通過驗證；識別碼隨篩選清單的順序改變 | 每一段至少 1%；篩選清單先排序再計算識別碼 |
+
+**API、服務、資料庫與 worker**：沒有 CRITICAL，2 項 HIGH、2 項 MEDIUM、8 項 LOW。
+審查者確認沒有問題的部分：權限、SQL（沒有字串拼接）、檔名與 header、CSV 公式注入、NaN / Infinity、
+同名並行建立（12 條真實連線）、狀態轉移、稽核、migration 與 model 一致、錯誤回應不含內部細節。
+
+| 等級 | 問題 | 處理 |
+|---|---|---|
+| HIGH | 匯出把整個資料集的 ORM 物件載入 API 行程，不需要金鑰：5 萬筆要 5.8 秒、event loop 連續卡住 3.3 秒、記憶體多 1.2 GB | 重寫：只查匯出用得到的欄位、不經 ORM、組表在執行緒裡做；上限降為 50,000 筆、同時最多 2 個匯出（超過回 429）。同一個量測腳本重跑（約 5 萬筆）：CSV 2.1 秒、event loop 最長卡住 0.04 秒、行程記憶體峰值多約 140 MB |
+| HIGH | 依 `split` 匯出時，各檔的欄位不一樣（某一段剛好沒有某個定義的樣本時少幾欄），依位置讀取會靜靜錯位 | 欄位一律用整個版本的特徵清單，與匯出哪些列無關；補上各段欄位相同的測試 |
+| MEDIUM | worker 的子行程被換掉之後，會繼承主行程的資料庫連線，兩個工作可能共用同一條連線 | 子行程啟動時（`worker_process_init`）丟棄繼承來的連線池。**沒有在真正的 Celery worker 上重現過這個問題**，修正是依審查者的 fork 實驗 |
+| MEDIUM | 請求內容沒有大小上限，而且在驗證金鑰之前就解析（50 MB 的 JSON 不帶金鑰也會被讀完） | 加上請求內容上限 1,000,000 bytes（413），在讀取內容之前就擋下 |
+| LOW | 幾種輸入會回 500：極端的時間、巢狀數千層的配方、內容含 NUL、`offset` 超過 bigint | 全部改為 422：時間限制在 2000–2100 年（所有時間參數共用同一條規則）、巢狀最多 16 層、文字不可含 NUL 與不成對的代理字元、`offset` 上限 10,000,000 |
+| LOW | `/analysis/setups?exchange=OKX` 回 404，但 `/market/candles?exchange=OKX` 是 200 | `exchange` 一律不分大小寫 |
+| LOW | 對失敗的建置重複派送訊息，每則訊息都會整個重跑一次 | 已經結束（成功或失敗）的工作不會被訊息再執行；失敗的要經過 retry 才會重跑。分析（Phase 3）共用同一段程式，一併適用 |
+| LOW | 時間上限只涵蓋偵測階段；超過硬性上限被殺掉時版本會停在 `running` | 標籤階段也檢查；另加軟性時間上限（上限 + 60 秒），讓它走正常的失敗流程，硬性上限（+ 300 秒）是最後的保險 |
+| LOW | 新版本的 `description` 會蓋掉整個資料集的說明 | **沒有修改行為**，在 API 文件說明：說明屬於整個資料集，不是單一版本 |
+| LOW | 單一 split 超過上限就沒有辦法匯出 | 匯出加上 `start` / `end`（依成立時間），可以分批 |
+| LOW | 文件與實作不一致四處（時間的結尾、配方裡名稱的格式、錯誤的 `details`、被硬性上限殺掉後的狀態） | 逐項修正文件 |
+| LOW | 測試的缺口（清單的順序、retry 的各種狀態、各段匯出的欄位、`exchange` 參數、同名並行建立） | 全部補上 |
+
+修正會改變標籤與特徵的規則（停利的成交規則、開盤價特徵、樣本權重），所以三個真實資料集都刪除後以新的規則重建。
+重建後 `btc-eth-2026` 的 Setup 數、樣本數、切分與上面統計表的每一個數字都和修正前相同，但 `content_checksum` 不同
+（修正前是 `669bb503…895c6`）；**沒有逐欄比對是哪些欄位造成差異**。
+
+**審查沒有涵蓋的部分**（審查者自己列出的）：真實行情下各問題的發生頻率（實驗都用合成資料）、
+完整管線的多空鏡像實驗、跨平台的浮點一致性、20 萬筆規模的匯出、真實交易下「失敗不留下內容」
+（既有測試以 savepoint 模擬）、migration 的 downgrade 實跑（實作過程中在開發與測試資料庫各做過一次）、前端。
+
+**這次審查之後的修正沒有再經過第二次獨立審查**；它們有各自的測試，並以上面的真實資料重建與實際操作確認。

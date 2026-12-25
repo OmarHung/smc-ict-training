@@ -5,7 +5,7 @@
 > - Swagger UI：`http://127.0.0.1:8000/docs`
 > - OpenAPI JSON：`http://127.0.0.1:8000/openapi.json`
 
-最後更新：2026-12-26（Phase 3）
+最後更新：2026-12-26（Phase 4）
 
 ---
 
@@ -39,14 +39,20 @@
 
 | HTTP | `error.code` | 說明 |
 |---|---|---|
+| 400 | `HTTP_400` | 請求內容無法解析（例如巢狀深到 JSON 解析器無法處理） |
 | 401 | `UNAUTHORIZED` | 缺少或無效的 `X-API-Key` |
 | 404 | `NOT_FOUND` / `HTTP_404` | 資源或路由不存在 |
 | 409 | `RUN_NOT_READY` | 指定的分析尚未完成或已失敗，沒有可用的結果 |
 | 409 | `RUN_ALREADY_SUCCEEDED` | 要重新執行的分析已經完成 |
-| 422 | `VALIDATION_ERROR` | 參數驗證失敗；`details` 為欄位錯誤清單 |
-| 422 | `NO_CANDLES` | 要分析的範圍內沒有已收盤的 K 線 |
-| 422 | `TOO_MANY_BARS` | 要分析的 K 線超過單次分析的上限（`ANALYSIS_MAX_BARS`） |
+| 409 | `DATASET_NOT_READY` | 指定的資料集版本尚未建好或已失敗，沒有可用的內容 |
+| 409 | `DATASET_ALREADY_BUILT` | 要重新執行的資料集版本已經建好 |
+| 413 | `HTTP_413` | 請求內容超過 1,000,000 bytes。有 `Content-Length` 時不讀內容就拒絕 |
+| 422 | `VALIDATION_ERROR` | 參數驗證失敗。請求欄位的錯誤：`details` 是欄位錯誤清單；規則設定、Setup 定義、資料集配方**內容**的錯誤：`message` 指出是哪個參數，`details` 是 `null` |
+| 422 | `NO_CANDLES` | 要分析（或建置資料集）的範圍內沒有已收盤的 K 線 |
+| 422 | `TOO_MANY_BARS` | 要讀取的 K 線超過單次的上限（`ANALYSIS_MAX_BARS` / `DATASET_MAX_BARS`） |
+| 422 | `EXPORT_TOO_LARGE` | 要匯出的樣本超過單次匯出的上限（50,000 筆） |
 | 429 | `RATE_LIMITED` | 超過速率限制（預設每個來源每分鐘 600 次，`RATE_LIMIT_PER_MINUTE` 可調） |
+| 429 | `EXPORT_BUSY` | 已經有 2 個資料集匯出正在進行，請稍後再試 |
 | 500 | `INTERNAL_ERROR` | 未預期的錯誤；細節只寫入伺服器日誌 |
 | 503 | `ADMIN_KEY_NOT_CONFIGURED` | 伺服器未設定 `ADMIN_API_KEY`，寫入類操作一律停用 |
 | 503 | `DISPATCH_FAILED` | 背景工作無法排入佇列（Redis 或 worker 異常）；沒送出的工作會被標記為 `failed`，不會假裝已排入。`details` 為 `{"dispatched": [...], "not_dispatched": [...]}`（工作的 id） |
@@ -58,21 +64,34 @@
 - 透過前端操作時，金鑰由 Next.js server-side proxy 附加，瀏覽器不會取得金鑰。
 
 目前需要金鑰的 endpoint：`POST /api/v1/market/sync`、`POST /api/v1/analysis/run`、
-`POST /api/v1/analysis/runs/{run_id}/retry`。每次呼叫都會寫入一筆稽核紀錄（`audit_logs`）。
+`POST /api/v1/analysis/runs/{run_id}/retry`、`POST /api/v1/datasets/build`、
+`POST /api/v1/datasets/{version_id}/retry`。每次呼叫都會寫入一筆稽核紀錄（`audit_logs`）。
 
 ### 名稱的格式
 
-所有 endpoint 的 `symbol` 與 `exchange`（不論在查詢字串或 JSON 內）都只接受下列字元，其他一律回 422：
+查詢字串與請求欄位裡的 `symbol` 與 `exchange` 只接受下列字元，其他一律回 422：
 
 | 參數 | 允許的內容 | 長度 |
 |---|---|---|
 | `symbol` | 英數字開頭，之後可以有英數字與 `.` `_` `:` `/` `-` | 1–64 |
-| `exchange` | 英數字開頭，之後可以有英數字與 `_` `-` | 1–32 |
+| `exchange` | 英數字開頭，之後可以有英數字與 `_` `-`；不分大小寫（`OKX` 與 `okx` 相同） | 1–32 |
+
+**資料集配方（`recipe`）裡比較嚴格**：`symbols` 只接受英數字與 `.` `_` `-`（不收 `:` 與 `/`），
+`exchange` 只接受小寫。配方會原樣存下來並參與識別碼的計算，所以不做大小寫轉換。
+
+### 內容的限制
+
+- 請求內容最多 1,000,000 bytes（413 `HTTP_413`）。
+- 規則設定、Setup 定義、資料集配方：物件與清單最多套 16 層，字串最多 256 個字元，
+  不可以含有 NUL 字元（`\u0000`）或不成對的 Unicode 代理字元——超過或含有時回 422。
 
 ### 時間與時間框架
 
-- 所有時間都是 UTC 的 ISO-8601 字串（結尾 `Z`）。
+- 回應裡的時間都是 UTC 的 ISO-8601 字串，結尾是 `Z`。例外：資料集版本的 `recipe.start` / `recipe.end`
+  與 `source_data` 裡的時間是存下來的原始內容，寫成 `+00:00`（同一個時刻，只是寫法不同）。
 - **傳入的時間必須帶時區**（例如 `2026-12-01T00:00:00Z` 或 `…+08:00`）；沒有時區的時間會被拒絕（422），系統不會自行假設時區。
+- **傳入的時間必須介於 2000 年與 2100 年之間**（不含 2100 年），所有 endpoint 的時間參數與資料集配方的
+  `start` / `end` 都一樣；超出時回 422。
 - 區間一律是左閉右開 `[start, end)`，比對的是 K 線的**開盤時間**。
 - 時間框架代碼：`1m`、`5m`、`15m`、`1H`、`4H`、`1D`（`1h` / `4h` / `1d` 也接受；`1M` 會被拒絕以免與月線混淆）。`1D` 以 UTC 00:00 為界。
 
@@ -488,8 +507,10 @@ CSV / Parquet（含 TradingView 匯出）的匯入與匯出目前只提供命令
   目前**沒有**刪除分析的 API。
 - 單次分析有時間上限（`ANALYSIS_TIME_LIMIT_SECONDS`，預設 1800 秒）。超過時會停止並標記為 `failed`，
   不留下任何結果。
-- worker 在分析途中被強制結束時，那次分析會停在 `running`。worker 下次啟動時會把這類分析標記為
-  `failed`（`error_message` 說明是執行中斷），之後可以重新執行。
+- worker 在分析途中被強制結束時，那次分析會停在 `running`。worker **下次啟動時**會把這類分析標記為
+  `failed`（`error_message` 說明是執行中斷），之後可以重新執行。只有執行分析的子行程被結束（例如超過硬性
+  時間上限）而 worker 本身沒有重啟時，不會自動標記；這時直接用 retry，worker 會重新執行它。
+- 已經結束的分析（成功或失敗）不會因為佇列裡多一則訊息就重跑；失敗的分析只有在 retry 之後才會再執行一次。
 
 ### `POST /api/v1/analysis/run` — 建立分析 🔒
 
@@ -539,7 +560,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/analysis/run \
 | 分析目前的狀態 | 結果 |
 |---|---|
 | `failed` | 改回 `pending`、清除 `error_message` 與 `finished_at`，重新交給 worker |
-| `pending` / `running` | 只重新派送，狀態不變。用在訊息遺失、或 worker 中斷後還沒重啟的情況。分析確實還在執行時，這次派送會被 worker 略過，不會重複執行 |
+| `pending` / `running` | 只重新派送，狀態不變。用在訊息遺失、或 worker 中斷後還沒重啟的情況。分析確實還在執行時，這次派送會被 worker 略過，不會重複執行；多按幾次只是多送幾則訊息，分析結束之後剩下的訊息都會被略過 |
 | `succeeded` | 409 `RUN_ALREADY_SUCCEEDED`。要改用別的設定或範圍，請建立新的分析 |
 
 重新執行用的是**原本的設定與範圍**，讀的是**當下**資料庫裡的 K 線；`attempts` 會加 1。
@@ -892,16 +913,282 @@ curl "http://127.0.0.1:8000/api/v1/analysis/snapshot?symbol=BTC-USDT-SWAP&bias_t
 錯誤：標的不存在、或沒有任何完成的分析 → 404（後者的 `details` 為 `{"reason": "NO_COMPLETED_ANALYSIS"}`）；
 `bias_timeframes` 指定的時間框架沒有完成的分析 → 422。
 
+### `GET /api/v1/analysis/setups` — 交易 Setup
+
+Setup 來自**資料集的建置**（第 5 節），不是即時偵測：建置時由 Setup Engine 在歷史資料上逐根 K 線找出來，
+連同當下的條件、交易計畫一起存下來。模型與條件的定義見
+[`docs/strategies/ICT_MODELS.md`](../strategies/ICT_MODELS.md)。
+
+預設讀取「最新建好、而且包含這個標的」的資料集版本；也可以用 `dataset_version_id` 指定。
+
+| 參數 | 必填 | 說明 |
+|---|---|---|
+| `symbol` | ✔ | 標的代碼 |
+| `exchange` | | 省略時使用預設交易所 |
+| `timeframe` | | 只看這個時間框架偵測到的 Setup |
+| `dataset_version_id` | | 指定資料集版本 |
+| `definition` | | Setup 定義的名稱（例如 `sweep_mss_fvg_15m`） |
+| `direction` | | `long` / `short` |
+| `status` | | `valid` / `rejected` / `excluded`；省略時全部回傳 |
+| `start` / `end` | | 成立時間（`detected_at`）落在 `[start, end)` |
+| `limit` | | 1–5000，預設 500。超過時回傳**最新**的幾筆，`meta.truncated` 為 `true` |
+
+回傳的每一筆（由舊到新）：
+
+| 欄位 | 說明 |
+|---|---|
+| `setup_id` | 由定義、商品與型態決定的識別碼；同樣的輸入永遠相同 |
+| `setup_type` / `model` | Setup 模型（`setup_type` 是大寫，例如 `SWEEP_MSS_FVG`） |
+| `definition` / `definition_version` | 找出這個 Setup 的定義 |
+| `symbol` / `timeframe` / `direction` | |
+| `status` | `valid`：必要條件全部成立、沒有碰到排除條件。`rejected`：有必要條件不成立（見 `failed_required`）。`excluded`：碰到排除條件（見 `hit_exclusions`） |
+| `detected_at` | Setup 成立的時刻：完成這個型態的那根 K 線的**收盤時間** |
+| `expires_at` | 到這個時刻還沒成交就取消 |
+| `entry_zone` | `{ "low", "high" }` 進場區域 |
+| `entry_price` / `stop_loss` / `take_profit` / `risk_reward` | 交易計畫（限價單的價位、停損、停利、風報比） |
+| `reference_price` | 成立當下的價格（完成型態那根 K 線的收盤價）。回撤型的進場，停利可能介於進場價與這個價格之間 |
+| `htf_bias` | 成立當下大週期的方向 |
+| `sessions` | 成立當下所在的交易時段 |
+| `trend_regime` / `volatility_regime` | 成立當下的市場狀態 |
+| `conditions` | 每個條件當下成立與否（必要、加分、排除三種角色都列出） |
+| `failed_required` / `hit_exclusions` / `optional_met` | 沒通過的必要條件、碰到的排除條件、成立的加分條件 |
+| `evidence` | 構成這個 Setup 的事件（哪一次 Sweep、哪一個 FVG……） |
+| `invalidated_at` / `invalidation_reason` | ⚠ 成立**之後**才發生的事 |
+| `label` | ⚠ 成立**之後**的結果（見 `/datasets/{version_id}/samples`）；`rejected` / `excluded` 的 Setup 是 `null` |
+
+`meta`：`dataset_version_id`、`dataset`（名稱）、`dataset_version`（第幾版）、`symbol`、`exchange`、
+`rule_version`、`setup_version`、`label_version`、`recipe_fingerprint`、`range_start`、`range_end`、`truncated`。
+
+錯誤：標的不存在 → 404；標的存在但沒有任何建好的資料集包含它 → 404（`details` 為
+`{"reason": "NO_COMPLETED_DATASET"}`）；指定的版本不存在或不包含這個標的 → 404；
+指定的版本還沒建好 → 409 `DATASET_NOT_READY`。
+
+### `GET /api/v1/analysis/setup-definitions` — 內建的 Setup 定義
+
+隨程式提供的定義清單（依名稱排序）。每一筆有 `name`、`model`、`version`、`timeframe`、`description`、
+`setup_version`（Setup 模型的程式版本）、`fingerprint`，以及完整的 `definition`（可以直接放進資料集配方，
+或改幾個參數後當作自訂定義）。
+
 ---
 
-## 5. 尚未實作的 endpoint
+## 5. Datasets（訓練資料集）
+
+概念與規則見 [`ICT_MODELS.md`](../strategies/ICT_MODELS.md)（Setup）、
+[`FEATURE_ENGINEERING.md`](../training/FEATURE_ENGINEERING.md)（特徵）、
+[`LABEL_GENERATION.md`](../training/LABEL_GENERATION.md)（標籤、切分、品質檢查）。這裡只說明 API 的用法。
+
+**運作方式：**
+
+- 一個**資料集**是一個名字；每建置一次就是它的一個**版本**。路徑裡的 `{version_id}` 是版本的 id。
+- 一個版本 = 一份完整的**配方**（商品、時間範圍、Setup 定義、規則設定、標籤與切分方式）+ 資料庫裡**已收盤**的
+  市場資料。建置由 worker 在背景執行；建好之後內容不再變動。要換配方或使用更新的資料，就建立新的版本。
+- 同樣的配方 + 同樣的資料 → 完全相同的內容（`content_checksum` 相同）。`source_data_version` 是輸入資料的雜湊，
+  資料有任何不同它就不同。
+- 不會自動下載資料，請先用 `/market/sync` 同步。
+- 沒有完成的建置可以用 `POST /datasets/{version_id}/retry` 再執行一次。目前**沒有**刪除資料集的 API。
+- 單次建置有時間上限（`DATASET_TIME_LIMIT_SECONDS`，預設 3600 秒）與讀取量上限
+  （`DATASET_MAX_BARS`，預設 1,500,000 根，所有商品與時間框架合計）。超過時標記為 `failed`，不留下任何內容。
+- 建置超過時間上限 60 秒仍沒有自行停止時（例如卡在等資料庫），worker 會中止它並標記為 `failed`；
+  再過 240 秒還停不下來才強制結束子行程。
+- worker 在建置途中被強制結束時，那個版本會停在 `running`。worker **下次啟動時**會把它標記為 `failed`，
+  之後可以重新執行。只有子行程被強制結束而 worker 本身沒有重啟時，不會自動標記；這時直接用 retry。
+- 已經結束的版本（建好或失敗）不會因為佇列裡多一則訊息就重跑；失敗的版本只有在 retry 之後才會再執行一次。
+
+### `POST /api/v1/datasets/build` — 建立資料集的新版本 🔒
+
+需要 `X-API-Key`。立即回傳 **202** 與建立的版本（`status` 為 `pending`）。
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `name` | ✔ | 資料集名稱：英數字開頭，之後可以有英數字與 `_` `.` `-`，最多 64 個字元。同名的資料集已經存在時，建立的是它的下一個版本 |
+| `description` | | 最多 2000 個字元。說明屬於**整個資料集**（同名的所有版本共用）：建立新版本時有給就會取代原本的說明，所有版本顯示的都是新的；省略則保留原本的 |
+| `recipe` | ✔ | 建置配方，見下表 |
+
+`recipe`：
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `symbols` | ✔ | 1–10 個標的（英數字與 `.` `_` `-`） |
+| `start` / `end` | ✔ | 只收成立時間落在 `[start, end)` 的 Setup；必須帶時區，年份在 2000–2100 之間，範圍最長 3660 天 |
+| `definitions` | ✔ | 1–12 個 Setup 定義。每一項可以是內建定義的名稱（見 `/analysis/setup-definitions`），或完整的定義內容 |
+| `exchange` | | 省略時使用預設交易所；只接受小寫 |
+| `warmup_days` | | 在 `start` 之前先讓規則引擎跑多少天的資料（預設 90，最多 730）。暖機期間不產生樣本 |
+| `smc_configs` | | 各時間框架的規則設定，例如 `{ "15m": { "swing": { "external_left": 8 } } }`；只需要列出想改的參數 |
+| `label` | | 標籤：`max_holding_bars`（預設 96）、`fill_rule`（`through`（預設）/ `touch`：進場與停利這兩張限價單要「越過」還是「碰到」才算成交；停損一律碰到就算）、`cost_per_side_pct`（預設 0.06）、`lower_timeframes`（省略時每個偵測用的時間框架使用下一個較小的；`{}` 代表不使用） |
+| `split` | | 切分：`train` / `validation` / `test`（比例，預設 0.7 / 0.15 / 0.15；`train` 與 `test` 至少 0.01，`validation` 是 0 或至少 0.01，總和是 1）、`embargo_hours`（預設 24）、`walk_forward_folds`（預設 0 = 不做）、`walk_forward_min_train`、`walk_forward_mode`（`expanding` / `rolling`） |
+| `regime` | | 市場狀態的判斷方式：`timeframe`（預設 `4H`）與各個週期、門檻 |
+| `filters` | | 只保留符合的樣本：`directions`、`sessions`、`trends`、`volatilities`（空的清單 = 不限制） |
+
+不認得的欄位、型別不對、數值超出範圍都回 422（訊息指出是哪個欄位），不會被默默忽略或改用預設值。
+配方內容的錯誤寫在 `error.message`，`details` 是 `null`。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/datasets/build \
+  -H "X-API-Key: $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{
+        "name": "btc-eth-2026",
+        "recipe": {
+          "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+          "start": "2026-04-01T00:00:00Z",
+          "end": "2026-12-01T00:00:00Z",
+          "definitions": ["sweep_mss_fvg_15m", "order_block_retest_1h", "ote_entry_1h"]
+        }
+      }'
+```
+
+錯誤：
+
+| 情況 | 回應 |
+|---|---|
+| 缺少或錯誤的金鑰 | 401 `UNAUTHORIZED` |
+| 標的不存在 | 404 `NOT_FOUND` |
+| 名稱格式不對、有不認得的欄位、配方內容不合規則、模組版本不符、說明或配方含有 NUL 字元、巢狀超過 16 層 | 422 `VALIDATION_ERROR` |
+| 請求內容超過 1,000,000 bytes | 413 `HTTP_413` |
+| 規則引擎需要的時間框架沒有已收盤的 K 線，或偵測用的時間框架在 `[start, end)` 內沒有資料 | 422 `NO_CANDLES`（不會建立任何版本） |
+| 需要讀取的 K 線超過上限 | 422 `TOO_MANY_BARS`（不會建立任何版本） |
+| 無法排入背景佇列 | 503 `DISPATCH_FAILED`；版本標記為 `failed`，之後可以用 retry 重新執行 |
+
+只用來判斷同一根 K 線內先後順序的小週期資料（`label.lower_timeframes`）不是必要的：沒有資料時仍然可以建置，
+碰到無法分辨先後的情況一律採保守假設（視為停損），品質檢查會提醒。
+
+### `POST /api/v1/datasets/{version_id}/retry` — 重新執行沒有完成的建置 🔒
+
+需要 `X-API-Key`，回傳 **202**。沒有請求內容。
+
+| 版本目前的狀態 | 結果 |
+|---|---|
+| `failed` | 改回 `pending`、清除 `error_message` 與 `finished_at`，重新交給 worker |
+| `pending` / `running` | 只重新派送，狀態不變（訊息遺失，或 worker 中斷）。同一個版本同時只會有一個執行者；多按幾次只是多送幾則訊息，建置結束之後剩下的訊息都會被略過，不會重複建置 |
+| `succeeded` | 409 `DATASET_ALREADY_BUILT`。要換配方或使用更新的資料，請建立新的版本 |
+
+重新執行用的是**原本的配方**，讀的是**當下**資料庫裡的 K 線；`attempts` 會加 1。
+其他錯誤：401（金鑰）、404（版本不存在）、503 `DISPATCH_FAILED`（佇列連不上；版本會回到 `failed`）。
+
+### `GET /api/v1/datasets` — 資料集版本清單
+
+最新的在前。參數：`name`（資料集名稱）、`status`（`pending` / `running` / `succeeded` / `failed`）、
+`limit`（1–200，預設 50）。
+
+每一筆：
+
+| 欄位 | 說明 |
+|---|---|
+| `id` | 版本的 id（其他 endpoint 的 `{version_id}`） |
+| `dataset_id` / `name` / `description` / `version` | 所屬的資料集、名稱與第幾版 |
+| `status` | `pending` / `running` / `succeeded` / `failed` |
+| `exchange` / `symbols` / `range_start` / `range_end` / `definitions` | 配方的摘要 |
+| `recipe_fingerprint` | 配方的識別碼：同樣的配方（含各模組版本）永遠相同 |
+| `versions` | 建置當時各模組的版本：`rule`、`setup`、`feature`、`label`、`dataset` |
+| `setup_count` | 找到的 Setup（含被拒絕 / 排除的） |
+| `sample_count` | 樣本數（有效的 Setup，有特徵與標籤） |
+| `quality_status` | 品質檢查的整體結果：`pass` / `warn` / `fail`；還沒建好時為 `null` |
+| `source_data_version` / `content_checksum` | 輸入資料與建出來的內容的雜湊 |
+| `attempts` / `error_message` / `requested_by` / `created_at` / `started_at` / `finished_at` | |
+
+### `GET /api/v1/datasets/{version_id}` — 單一版本
+
+清單的欄位之外，再加上：
+
+- `recipe`：完整展開的配方（所有預設值都寫出來，含各模組版本）。把它原樣送回 `POST /datasets/build`
+  就能用同一份配方再建一次。
+- `source_data`：實際使用的資料——讀取範圍、每個商品每個時間框架的根數、第一根與最後一根的時間、
+  缺漏的根數與雜湊，以及資金費率的筆數與範圍。
+- `quality`：品質檢查清單，每一項有 `name`、`status`（`pass` / `warn` / `fail`）、`detail`。
+
+### `GET /api/v1/datasets/{version_id}/statistics` — 統計與品質檢查
+
+`statistics` 的內容：
+
+| 區塊 | 內容 |
+|---|---|
+| `setups` | Setup 的總數與各狀態的數量 |
+| `samples` | 樣本的結果分布：`overall`，以及依 `by_symbol`、`by_definition`、`by_timeframe`、`by_direction`、`by_session`、`by_trend`、`by_volatility` 分組 |
+| `splits` | 訓練 / 驗證 / 測試 / 剔除（purged）各段的結果分布與時間範圍 |
+| `walk_forward` | 有要求時：每一折的訓練與測試範圍、筆數 |
+| `class_balance` | 訓練集裡停利與其他結果的數量、比例與建議的類別權重 |
+| `features` | 特徵名稱、哪些特徵只有部分定義才有、缺值比例 |
+| `labels` | 結果是依據什麼判定的（單根 K 線 / 小週期 / 保守假設）各有幾筆 |
+| `period` | 第一個與最後一個 Setup 的成立時間 |
+
+每一組結果分布有：`samples`、`traded`（有成交）、`tp_first`、`sl_first`、`time_expired`、`cancelled`、
+`invalid_setup`、`incomplete`、`win_rate`、`avg_r`、`avg_r_net`。
+
+> ⚠ 這些是**標籤的出現頻率**，不是策略績效：每個 Setup 各自獨立計算，沒有部位管理、資金限制與同時持倉的處理，
+> 也不是回測。`win_rate` 與 `avg_r` 只用來檢查資料集是否合理。
+
+版本還沒建好 → 409 `DATASET_NOT_READY`。
+
+### `GET /api/v1/datasets/{version_id}/samples` — 樣本
+
+樣本 = 有效的 Setup + 成立當下的特徵 + 標籤。依成立時間由舊到新排列。
+
+參數：`symbol`、`definition`、`direction`（`long` / `short`）、`split`（`train` / `validation` / `test` /
+`purged`）、`outcome`（`tp_first` / `sl_first` / `time_expired` / `cancelled` / `invalid_setup` /
+`incomplete`）、`start` / `end`（成立時間）、`limit`（1–1000，預設 100）、`offset`（0–10,000,000，預設 0）。
+
+每一筆是 `/analysis/setups` 的欄位，再加上：
+
+| 欄位 | 說明 |
+|---|---|
+| `features` | 特徵名稱 → 數值。當下還不知道的特徵是 `null` |
+| `feature_version` / `source_data_version` | 特徵的程式版本與輸入資料的雜湊 |
+| `label.outcome` | `tp_first`、`sl_first`、`time_expired`、`cancelled`（沒成交）、`invalid_setup`、`incomplete`（資料到此為止，結果還不知道） |
+| `label.is_win` | 有成交時：是否停利；沒成交時為 `null` |
+| `label.entry_time` / `exit_time` / `exit_price` | |
+| `label.realized_r` / `realized_r_net` | 以風險（進場到停損的距離）為單位的結果；`_net` 已扣除手續費與滑價 |
+| `label.mfe_r` / `mae_r` | 持有期間最大的有利 / 不利幅度（R） |
+| `label.bars_to_entry` / `bars_held` / `seconds_to_exit` | |
+| `label.label_end_time` | 結果變成已知的時刻；這個時刻之後的資料不影響這筆標籤 |
+| `label.resolution` | 結果是依據什麼判定的：`bar`（單根 K 線就能確定）、`lower_timeframe`（用小週期分辨先後）、`conservative_same_bar`（無法分辨，視為停損）、`not_filled` 等 |
+| `label.notes` | 補充說明 |
+| `label.split` / `purge_reason` / `sample_weight` | 切分去向、被剔除的原因、樣本權重（沒有成交或被剔除的樣本是 `null`） |
+
+`meta`：`{ "total": 符合條件的總筆數, "limit", "offset" }`。
+
+### `GET /api/v1/datasets/{version_id}/export` — 匯出成檔案
+
+參數：
+
+| 參數 | 說明 |
+|---|---|
+| `format` | `csv`（預設）/ `parquet` |
+| `split` | 只匯出這一段（`train` / `validation` / `test` / `purged`）；省略時匯出全部 |
+| `start` / `end` | 只匯出成立時間落在 `[start, end)` 的樣本；必須帶時區，`end` 要晚於 `start` |
+
+成功時回傳檔案，**不是** envelope（失敗時仍是 envelope 的 JSON）。檔名在
+`Content-Disposition: attachment; filename="…"`：`<名稱>-v<版本>[-<split>][-from-<起點>][-to-<終點>].<格式>`，
+時間寫成 `20260304T000000Z`。
+
+一筆樣本一列，依成立時間排序。**欄位是固定的**：不論匯出哪一段、哪個時間範圍，欄位與順序都和整個版本相同
+（沒有樣本時是只有欄位的空檔案），所以分批匯出的檔案可以直接接起來。欄位用前綴分成三組：
+
+| 前綴 | 內容 |
+|---|---|
+| （無） | `setup_id`、`symbol`、`timeframe`、`definition`、`model`、`direction`、`detected_at`、`entry_price`、`stop_loss`、`take_profit`、`reference_price`、`risk_reward`、`htf_bias`、`sessions`（以 `;` 分隔）、`trend_regime`、`volatility_regime`、`split`、`sample_weight` |
+| `feature_` | 成立當下的特徵：這個版本的每一個特徵各一欄，依名稱排序。某個 Setup 定義沒有的條件特徵是空值（不適用），不是 0 |
+| `label_` | ⚠ 成立之後的結果，只能當作訓練目標：`outcome`、`is_win`、`entry_time`、`exit_time`、`exit_price`、`realized_r`、`realized_r_net`、`mfe_r`、`mae_r`、`bars_to_entry`、`bars_held`、`end_time`、`resolution` |
+
+CSV 的時間是 `2026-03-04T00:15:00Z` 的格式；Parquet 的時間是 UTC 的 timestamp。
+
+限制與錯誤：
+
+| 情況 | 回應 |
+|---|---|
+| 符合條件的樣本超過 50,000 筆 | 422 `EXPORT_TOO_LARGE`；請用 `split` 或 `start` / `end` 分批 |
+| 已經有 2 個匯出正在進行 | 429 `EXPORT_BUSY`；稍後再試 |
+| `end` ≤ `start`、時間沒有時區或超出 2000–2100 年、`format` / `split` 不認得 | 422 `VALIDATION_ERROR` |
+| 版本還沒建好 | 409 `DATASET_NOT_READY` |
+
+> 用瀏覽器的下載連結（`<a download>`）時要注意：失敗的回應是 JSON，會被存成檔案。
+
+---
+
+## 6. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 
 | 分類 | 階段 |
 |---|---|
-| `/api/v1/analysis/setups` | 4 |
-| `/api/v1/datasets/*` | 4 |
 | `/api/v1/training/*`、`/api/v1/models/*` | 5 |
 | `/api/v1/backtests/*` | 6 |
 | `/api/v1/paper-trading/*` | 7 |

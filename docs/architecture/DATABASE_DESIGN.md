@@ -3,7 +3,7 @@
 > 只描述**已經存在於 migration 中**的資料表。後續階段的資料表在實作時才會加入本文件。
 > 規劃中的資料表分組見 [ARCHITECTURE.md §5.2](ARCHITECTURE.md)。
 
-最後更新：2026-12-26（migration head：`0003`）
+最後更新：2026-12-26（migration head：`0004`）
 
 ---
 
@@ -43,6 +43,14 @@ erDiagram
     analysis_runs ||--o{ premium_discount_zones : "run_id"
     analysis_runs ||--o{ trading_sessions : "run_id"
     analysis_runs ||--o{ opening_prices : "run_id"
+    feature_datasets ||--o{ dataset_versions : "dataset_id"
+    dataset_versions ||--o{ detected_setups : "dataset_version_id"
+    dataset_versions ||--o{ feature_records : "dataset_version_id"
+    dataset_versions ||--o{ labels : "dataset_version_id"
+    trading_symbols ||--o{ detected_setups : "symbol_id"
+    trading_symbols ||--o{ feature_records : "symbol_id"
+    detected_setups ||--o| feature_records : "setup_ref"
+    detected_setups ||--o| labels : "setup_ref"
     exchanges {
         int id PK
         varchar code UK
@@ -195,9 +203,60 @@ erDiagram
         jsonb result_counts
         jsonb summary
     }
+    feature_datasets {
+        uuid id PK
+        varchar name UK
+        text description
+    }
+    dataset_versions {
+        uuid id PK
+        uuid dataset_id FK
+        int version
+        varchar status
+        jsonb recipe
+        varchar recipe_fingerprint
+        timestamptz range_start
+        timestamptz range_end
+        varchar source_data_version
+        varchar content_checksum
+        int setup_count
+        int sample_count
+        jsonb statistics
+        jsonb quality
+        varchar quality_status
+    }
+    detected_setups {
+        bigint id PK
+        uuid dataset_version_id FK
+        varchar setup_id
+        int symbol_id FK
+        varchar definition
+        varchar status
+        timestamptz detected_at
+        numeric entry_price
+        numeric stop_loss
+        numeric take_profit
+        numeric reference_price
+    }
+    feature_records {
+        bigint id PK
+        bigint setup_ref FK
+        timestamptz timestamp
+        varchar feature_version
+        jsonb values
+    }
+    labels {
+        bigint id PK
+        bigint setup_ref FK
+        varchar outcome
+        float realized_r_net
+        timestamptz label_end_time
+        varchar split
+        float sample_weight
+    }
 ```
 
-分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。
+分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。資料集的五張表見 3.16–3.20。
 
 ---
 
@@ -614,6 +673,143 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 
 `confirmed_at` 是價位成立的時間：Swing 與 Equal 價位是 Swing 確認的時間，日 / 週 / 月與時段的價位是那段期間結束的時間。
 
+### 3.16 `feature_datasets`
+
+一個有名字的訓練資料集。內容在它的各個版本裡（`dataset_versions`）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `name` | varchar(64) | NOT NULL, UNIQUE | 英數字開頭，可含底線、點、連字號 |
+| `description` | text | NULL | |
+| `created_by` | varchar(64) | NOT NULL | |
+| `created_at` | timestamptz | NOT NULL, default `now()` | |
+
+以同一個名稱再次建置時不會建立第二筆，而是在同一個資料集底下新增一個版本
+（`INSERT … ON CONFLICT DO NOTHING` 之後鎖定該列，兩個請求同時進來也不會重複或撞版本號）。
+
+### 3.17 `dataset_versions`
+
+資料集的一次建置。**內容建好之後不再更動**；要換設定就建立新的版本。
+每個版本記錄「怎麼建的」（配方、各模組的版本）、「用了哪些資料」（範圍、根數、雜湊）與「建出了什麼」（筆數、內容雜湊、統計、品質檢查）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `dataset_id` | uuid | NOT NULL, FK（CASCADE） | |
+| `version` | int | NOT NULL | 同一個資料集內從 1 遞增；`(dataset_id, version)` 唯一 |
+| `status` | varchar(16) | NOT NULL, default `pending` | `pending` → `running` → `succeeded` / `failed`，與 `analysis_runs` 相同 |
+| `recipe` | jsonb | NOT NULL | 完整的建置配方：商品、範圍、每一份 Setup 定義的完整內容、每個時間框架的規則設定、標籤 / 切分 / 市場狀態 / 篩選的參數、各模組的版本。建置時由這裡還原配方，並核對它的識別碼與 `recipe_fingerprint` 相同 |
+| `recipe_fingerprint` | varchar(64) | NOT NULL | 配方的雜湊（16 個十六進位字元） |
+| `rule_version` / `setup_version` / `feature_version` / `label_version` / `dataset_version` | varchar(16) | NOT NULL | 建立版本當時各模組的版本。配方的識別碼包含這些版本，執行時以目前程式的版本重新計算；程式的版本已經不同時識別碼不符，拒絕建置 |
+| `exchange` | varchar(32) | NOT NULL | |
+| `symbols` | jsonb | NOT NULL | 商品代號的清單 |
+| `range_start` / `range_end` | timestamptz | NOT NULL | 只收成立時間落在 `[start, end)` 的 Setup；檢查約束 `range_end > range_start` |
+| `source_data` | jsonb | NULL | 建置完成後填入：實際讀取的範圍、每個商品每個時間框架的根數 / 起訖 / 缺漏 / 雜湊、資金費率的筆數與起訖、規則引擎處理的根數 |
+| `source_data_version` | varchar(64) | NULL | 所有輸入資料（K 線與資金費率）的 SHA-256。資料有任何不同，這個值就不同 |
+| `content_checksum` | varchar(64) | NULL | 所有樣本內容的 SHA-256（Setup、時段、市場狀態、特徵、標籤、切分去向、權重） |
+| `setup_count` / `sample_count` | int | NOT NULL, default 0 | 全部的 Setup 數 / 其中有效（有特徵與標籤）的筆數 |
+| `statistics` | jsonb | NULL | 統計（見 API_REFERENCE.md） |
+| `quality` | jsonb | NULL | 品質檢查的每一項（名稱、結果、說明） |
+| `quality_status` | varchar(8) | NULL | `pass` / `warn` / `fail`：最嚴重的那一項 |
+| `attempts` | int | NOT NULL, default 0 | 執行次數 |
+| `error_message` | text | NULL | 失敗原因；規則與 `analysis_runs` 相同（非預期的例外只留類別名稱） |
+| `task_id` | varchar(64) | NULL | Celery task ID |
+| `requested_by` | varchar(64) | NOT NULL | |
+| `created_at` / `started_at` / `finished_at` | timestamptz | | |
+
+索引：`ix_dataset_versions_status_created (status, created_at)`。
+
+**寫入方式**與 `analysis_runs` 相同（共用 `services/job_runner.py`）：先把狀態改成 `running` 並 commit，
+然後在**單一交易**內寫入全部的 Setup、特徵、標籤與完成狀態；中途失敗時全部 rollback，只留下 `failed` 與原因。
+執行期間持有以版本 ID 為鍵的 advisory lock。失敗的版本可以重新建置（重新計算，不沿用上一次的任何結果）。
+
+### 3.18 `detected_setups`
+
+資料集版本裡的一個 Setup。**包含條件不符的**（`rejected`、`excluded`），方便檢查「型態出現了，為什麼不算」。
+
+除了 `invalidated_at` / `invalidation_reason`，所有欄位都是 `detected_at` 當下已經知道的事。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `dataset_version_id` | uuid | NOT NULL, FK（CASCADE） | |
+| `setup_id` | varchar(32) | NOT NULL | 由定義、商品與型態的錨點決定的識別碼，同樣的輸入永遠相同；`(dataset_version_id, setup_id)` 唯一 |
+| `symbol_id` | int | NOT NULL, FK（RESTRICT） | |
+| `timeframe` | varchar(8) | NOT NULL | Setup 成立所在的時間框架 |
+| `definition` / `definition_version` | varchar(64) / varchar(32) | NOT NULL | 找出它的定義，與定義內容的識別碼 |
+| `model` | varchar(64) | NOT NULL | 進場模型 |
+| `direction` | varchar(8) | NOT NULL | `long` / `short` |
+| `status` | varchar(16) | NOT NULL | `valid` / `rejected` / `excluded` |
+| `detected_at` | timestamptz | NOT NULL | 成立的時刻：完成型態那根 K 線的收盤時間 |
+| `expires_at` | timestamptz | NOT NULL | 到這個時刻還沒成交就取消；檢查約束 `expires_at > detected_at` |
+| `invalidated_at` / `invalidation_reason` | timestamptz / varchar(64) | NULL | ⚠ 成立**之後**才發生：成交之前提前失效的時刻與原因 |
+| `entry_low` / `entry_high` | numeric | NOT NULL | 進場區域；檢查約束 `entry_high >= entry_low` |
+| `entry_price` / `stop_loss` / `take_profit` | numeric | NOT NULL | 交易計畫 |
+| `reference_price` | numeric | NOT NULL | 成立當下的價格（完成型態那根 K 線的收盤價） |
+| `risk_reward` | float | NOT NULL | |
+| `htf_bias` | varchar(16) | NULL | 成立當下大週期的方向 |
+| `sessions` | jsonb | NOT NULL | 成立當下正在進行的時段 |
+| `trend_regime` / `volatility_regime` | varchar(24) | NULL | 成立當下的市場狀態；歷史資料不夠時為 NULL |
+| `efficiency_ratio` / `volatility_ratio` | float | NULL | 市場狀態分類所依據的數值 |
+| `conditions` | jsonb | NOT NULL | 每個條件當下成立與否 |
+| `failed_required` / `hit_exclusions` / `optional_met` | jsonb | NOT NULL | 沒通過的必要條件、碰到的排除條件、成立的加分條件 |
+| `evidence` | jsonb | NOT NULL | 構成這個 Setup 的結構事件（時間、價位）與交易計畫的依據 |
+
+索引：`ix_detected_setups_version_detected (dataset_version_id, detected_at)`、
+`ix_detected_setups_version_symbol (dataset_version_id, symbol_id, timeframe, detected_at)`（圖表查詢）。
+
+### 3.19 `feature_records`
+
+有效的 Setup 在成立當下的特徵（Feature Store 的紀錄）。一個 Setup 最多一筆（`setup_ref` 唯一）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `dataset_version_id` | uuid | NOT NULL, FK（CASCADE） | |
+| `setup_ref` | bigint | NOT NULL, FK → `detected_setups.id`（CASCADE）, UNIQUE | |
+| `symbol_id` | int | NOT NULL, FK（RESTRICT） | |
+| `timeframe` | varchar(8) | NOT NULL | |
+| `timestamp` | timestamptz | NOT NULL | 特徵的時刻（= Setup 的 `detected_at`） |
+| `feature_version` | varchar(16) | NOT NULL | 特徵的程式版本 |
+| `source_data_version` | varchar(64) | NOT NULL | 輸入資料的雜湊（與所屬版本的相同） |
+| `values` | jsonb | NOT NULL | 特徵名稱 → 數值；當下不知道的是 `null`。清單見 FEATURE_ENGINEERING.md |
+
+索引：`ix_feature_records_version_time (dataset_version_id, timestamp)`。
+
+特徵存成 JSONB 而不是一個特徵一個欄位：特徵的集合隨 Setup 定義而不同（每個定義有自己的條件特徵），
+也會隨 `feature_version` 改變。匯出時才展開成欄位。
+
+### 3.20 `labels`
+
+有效的 Setup 的結果（Triple Barrier）、切分去向與樣本權重。一個 Setup 最多一筆（`setup_ref` 唯一）。
+**這是唯一使用 `detected_at` 之後資料的資料表。**
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `dataset_version_id` | uuid | NOT NULL, FK（CASCADE） | |
+| `setup_ref` | bigint | NOT NULL, FK → `detected_setups.id`（CASCADE）, UNIQUE | |
+| `label_version` | varchar(16) | NOT NULL | 標籤規則的版本 |
+| `outcome` | varchar(16) | NOT NULL | `tp_first` / `sl_first` / `time_expired` / `cancelled` / `invalid_setup` / `incomplete` |
+| `is_win` | bool | NULL | `tp_first` → true；`sl_first`、`time_expired` → false；其餘 NULL |
+| `entry_time` / `exit_time` | timestamptz | NULL | |
+| `exit_price` | numeric | NULL | |
+| `realized_r` / `realized_r_net` | float | NULL | 以初始風險為單位的損益：未扣成本 / 已扣成本 |
+| `mfe_r` / `mae_r` | float | NULL | 最大有利 / 不利幅度 |
+| `bars_to_entry` / `bars_held` | int | NULL | |
+| `seconds_to_exit` | float | NULL | |
+| `label_end_time` | timestamptz | NULL | 結果變成已知的時刻；切分用它避免洩漏 |
+| `resolution` | varchar(32) | NOT NULL | 結果是依據什麼判定的 |
+| `notes` | jsonb | NOT NULL | 保守假設、跳空、資料缺漏等說明 |
+| `split` | varchar(16) | NULL | `train` / `validation` / `test` / `purged`；NULL 表示沒有參加切分 |
+| `purge_reason` | text | NULL | 被剔除的原因 |
+| `sample_weight` | float | NULL | 平均唯一性（0 到 1）；只有成交過的樣本才有 |
+
+索引：`ix_labels_version_split (dataset_version_id, split)`、`ix_labels_version_outcome (dataset_version_id, outcome)`。
+
+各欄位的定義見 LABEL_GENERATION.md。
+
 ---
 
 ## 4. 資料保留政策
@@ -626,7 +822,8 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `market_candles`、`funding_rates`、`open_interest` | 永久保留。這些是所有分析、資料集與回測可重現性的基礎，刪除會讓既有的資料集版本無法重建 |
 | `order_book_snapshots` | 目前資料量很小（手動觸發）；Phase 7 開始連續收集時再訂定保留期限 |
 | `data_sync_jobs`、`data_quality_reports` | 永久保留（資料來源的追溯紀錄）；**目前尚未有自動清除** |
-| `analysis_runs` 與十張結果資料表 | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由 K 線與設定重新算出來，所以它們不是不可取代的資料；但後續階段的 Setup 與資料集會參照特定的分析，被參照的分析不可以刪除。刪除一筆 `analysis_runs` 會連帶刪除它的全部結果（CASCADE） |
+| `analysis_runs` 與十張結果資料表 | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由 K 線與設定重新算出來，所以它們不是不可取代的資料。資料集不參照分析（建置時以同一份規則引擎重新計算）。刪除一筆 `analysis_runs` 會連帶刪除它的全部結果（CASCADE） |
+| `feature_datasets`、`dataset_versions` 與 `detected_setups`、`feature_records`、`labels` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。內容可以由 K 線與配方重新算出來（`content_checksum` 可以驗證），但 Phase 5 的模型會參照訓練它的資料集版本，被參照的版本不應該刪除。刪除一筆 `feature_datasets` 會連帶刪除它的所有版本與內容（CASCADE） |
 
 分析結果的資料量（實測，預設設定，BTC-USDT-SWAP）：
 
@@ -640,4 +837,6 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 
 每建立一次分析就多一份完整的結果，重複建立會讓資料量持續增加。保留期限與清除機制會在 Phase 8 一併訂定。
 
-資料集等的保留政策，會在對應資料表建立時補上。
+資料集的資料量（實測，BTC + ETH、八個月、六個內建定義）：每個版本 `detected_setups` 4,584 筆、`feature_records` 與 `labels` 各 1,727 筆。每建立一個版本就多一份完整的內容。
+
+訓練、回測等的保留政策，會在對應資料表建立時補上。

@@ -3,7 +3,7 @@
 > 本文件同時包含「已實作的架構」與「後續階段的設計」。
 > 每一節標題都會標示狀態：**［已實作］** 或 **［設計，尚未實作］**。設計內容在實作時可能調整，調整後會回頭更新本文件。
 
-最後更新：2026-12-26（Phase 3）
+最後更新：2026-12-26（Phase 4）
 
 ---
 
@@ -98,7 +98,7 @@ backend/app/
 
 ## 3. 模組邊界
 
-### 3.1 資料流［Market Data、Rule Engine、Multi-Timeframe Context 已實作；其餘為設計］
+### 3.1 資料流［Market Data、Rule Engine、Multi-Timeframe Context、Setup Detection、Feature Engineering、Label Generation、Dataset Store 已實作；其餘為設計］
 
 ```mermaid
 flowchart TD
@@ -127,11 +127,10 @@ flowchart TD
 | `market_data` | 2 ✅ | 收集、驗證、儲存市場資料 | 交易所 API、檔案 | 已驗證的 K 線等 | 產生不存在的資料；把未收盤 K 線當成已確認 |
 | `smc` | 3 ✅ | 結構、流動性、OB、FVG、Displacement、Premium/Discount、Sessions / Kill Zones / 開盤價 | 已收盤 K 線 | 帶有確認時間的偵測結果 | 讀取未來 K 線；依賴 ML 或資料庫；把 UTC 時段寫死 |
 | `smc.multi_timeframe` | 3 ✅ | 依「收盤時間」對齊各時間框架 | 各時間框架的引擎狀態 | 某一時刻的市場脈絡 | 讓低週期看到尚未收盤的高週期 K 線 |
-| `ict`（模型 plugin） | 4 | Judas Swing、Silver Bullet、Power of Three 等進場模型，各自獨立的規則與測試 | `smc` 的結果與市場脈絡 | 同上 | 修改 `smc` 的核心判定 |
-| `setup_detection` | 4 | 依設定檔判斷交易 Setup | 市場脈絡 | Setup（進場區、SL、TP、條件明細） | 用單一總分決定進場 |
-| `feature_engineering` | 4 | 產生可重現、有版本的特徵 | 市場脈絡 | 特徵向量 | 使用該時間點之後的任何資訊 |
-| `labeling` | 4 | Triple Barrier 標籤 | Setup + 之後的 K 線 | 標籤與產生依據 | 把標籤資訊回流到特徵；假設 TP 先成交 |
-| `datasets` | 4 | 版本、切分、匯出、品質檢查 | 特徵 + 標籤 | 資料集版本 | 隨機打亂後切分 |
+| `setups`（含模型 plugin） | 4 ✅ | 依設定檔判斷交易 Setup；六個進場模型各自是獨立的 plugin，有自己的規則、參數與測試 | 市場脈絡 | Setup（進場區、SL、TP、條件明細、依據） | 用單一總分決定進場；修改 `smc` 的核心判定 |
+| `features` | 4 ✅ | 產生可重現、有版本的特徵 | Setup 成立當下的市場脈絡 | 特徵（名稱 → 數值） | 使用該時間點之後的任何資訊；補值 |
+| `labels` | 4 ✅ | Triple Barrier 標籤 | 交易計畫 + 成立之後的 K 線 | 標籤與判定依據 | 把標籤資訊回流到特徵；假設 TP 先成交 |
+| `datasets` | 4 ✅ | 配方、市場狀態、組裝、切分、權重、統計、品質檢查 | Setup + 特徵 + 標籤 | 資料集版本 | 隨機打亂後切分；用驗證 / 測試集的資訊計算權重 |
 | `ml_training` / `model_evaluation` | 5 | 訓練、校準、評估、解釋 | 資料集版本 | 模型 + 評估報告 | 把未校準的輸出稱為勝率；未經評估就啟用模型 |
 | `risk_management` | 6 | 部位計算、風險限制 | 帳戶狀態、Setup | 允許 / 拒絕 + 下單數量 | 被 ML 預測覆寫 |
 | `backtesting` | 6 | 事件驅動回測、成交模擬、績效 | K 線、Setup、執行假設 | 逐筆交易、績效報告 | 用未來資料決定成交 |
@@ -227,7 +226,66 @@ workers/analysis_tasks.py       Celery 工作
 | 尋找 Equal Highs / Lows 的對象時，只查價格相近、尚未被取走的價位（依價格排序的索引） | 處理時間與 K 線數量成正比；原本每次掃過歷來所有價位，資料一多就變成平方成長 |
 | 規則引擎不 import 資料庫、FastAPI 或交易所的程式碼 | 之後的資料集產生、回測與 Paper Trading 可以直接使用同一份引擎 |
 
-### 3.5 四個責任的分離
+### 3.5 Setup、特徵、標籤與資料集模組［已實作］
+
+```
+core/trading.py                 TradeDirection（做多 / 做空），規則、標籤、資料集共用
+modules/setups/                 純領域邏輯
+  definition.py / definition_io.py   Setup 定義：必要 / 加分 / 排除條件、進場、停損、停利、失效；由 JSON 還原並嚴格驗證
+  definitions/*.json            六份內建定義
+  models/                       六個進場模型（plugin）：各自宣告名稱、專屬條件、參數型別，實作「這根 K 線有沒有新的候選」
+  registry.py                   模型的登記
+  plan.py                       共用：候選 → 交易計畫（進場價、停損、停利、期限）與狀態（valid / rejected / excluded）
+  engine.py                     SetupEngine：以共用時鐘逐根執行多個時間框架的規則引擎，再評估 Setup
+modules/features/
+  extractor.py                  特徵的擷取（Setup 成立當下）
+  tracker.py / price_action.py  逐根累積的已確認事件、價格行為指標
+modules/labels/
+  triple_barrier.py             判定規則
+  candles.py                    方向正規化（多空共用一套規則）
+  lower_timeframe.py            小週期資料的採用條件
+modules/datasets/
+  recipe.py / recipe_io.py      建置配方：驗證、展開內建定義、識別碼；由 JSON 還原
+  regime.py                     市場狀態（趨勢、波動）
+  builder.py                    單一商品：偵測 → 特徵 → 市場狀態 →（之後）標籤
+  splits.py                     時間序切分、purge / embargo、walk-forward、平均唯一性
+  assembly.py / records.py      多商品合併、篩選、切分、權重、內容雜湊
+  statistics.py / quality.py    統計、品質檢查
+models/dataset.py               feature_datasets、dataset_versions、detected_setups、feature_records、labels
+repositories/datasets.py        寫入與查詢
+services/dataset_source.py      讀取已收盤的 K 線與資金費率；輸入資料的雜湊與檢查
+services/dataset_build.py       一次建置的執行流程（worker 內，同步）
+services/dataset_api.py         API 用的查詢與「建立版本 → 派送」（非同步）
+services/dataset_export.py      CSV / Parquet 匯出
+services/job_runner.py          分析與資料集建置共用的工作執行流程（鎖、狀態、重試、時間上限）
+workers/dataset_tasks.py        Celery 工作 `datasets.build`
+```
+
+概念與規則見 [`ICT_MODELS.md`](../strategies/ICT_MODELS.md)、
+[`FEATURE_ENGINEERING.md`](../training/FEATURE_ENGINEERING.md)、
+[`LABEL_GENERATION.md`](../training/LABEL_GENERATION.md)。關鍵設計：
+
+| 設計 | 原因 |
+|---|---|
+| 建置分成「逐根處理（只看過去）」與「產生標籤（只看未來）」兩個階段 | 時間的界線一目了然：特徵在 Setup 成立的那一刻擷取完畢，標籤之後才算，不會回頭影響特徵 |
+| Setup 偵測直接使用 Phase 3 的 `MultiTimeframeEngine` 逐根執行，不讀資料庫裡的分析結果 | 與分析流程是同一份規則引擎；大週期的資料只會用到當下已收盤的 |
+| 條件分成必要 / 加分 / 排除三種角色，逐項記錄成立與否 | 不用單一總分決定進場；每個 Setup 為什麼成立、為什麼不算都查得到 |
+| 模型只負責「找候選」，交易計畫由共用的 `plan.py` 產生 | 進場、停損、停利的規則只有一份；新增模型不需要重寫 |
+| Setup 記錄成立當下的價格（`reference_price`） | 標籤要知道停利在成立時是否還在價格前方，才不會把回撤型的進場誤判成「先到停利」 |
+| 配方在建立時展開內建定義並完成所有檢查 | 之後內建設定檔改了，舊版本的配方不會跟著變；拿得到配方就代表可以建置 |
+| 每個版本記錄配方識別碼、輸入資料的雜湊、內容的雜湊 | 同一份配方加上同一批資料一定得到同樣的內容，可以驗證 |
+| 資料庫的內容、匯出的檔案、內容雜湊都由同一份標準表示產生 | 三者不會各說各話 |
+| 所有商品共用時間的切分界線；較早一段的標籤區間伸進下一段就剔除（purge / embargo） | 不同商品高度相關；只依成立時間切開，訓練集仍然會用到測試期間的價格 |
+| 切分完成之後再獨立檢查一次時間上的重疊 | 切分的實作有誤時，品質檢查會是 `fail`，不會悄悄產生有洩漏的資料集 |
+| 一次建置的全部內容在單一交易內寫入；版本建好之後不再更動 | 失敗時不會留下只寫了一半的資料集；要換設定就建立新的版本 |
+| 單次建置有 K 線根數上限（`DATASET_MAX_BARS`）與時間上限（`DATASET_TIME_LIMIT_SECONDS`） | 避免一次請求長時間占用 worker |
+| 建置中的版本持有 advisory lock；worker 啟動時把被中斷的版本標成失敗 | 與分析共用 `job_runner.py`，行為一致 |
+| 已經結束的工作（成功或失敗）不會因為又收到一則訊息就重跑；失敗的工作要先由 retry 改回 `pending` | 同一個工作的訊息可能不只一則（重複按 retry、佇列重新投遞）。每多一則就重跑的話，一個會跑到時間上限的建置會白白多跑好幾個小時 |
+| 時間上限有三層：工作自己的檢查（逐根處理與產生標籤時）→ worker 的軟性上限（多 60 秒，照一般失敗處理）→ 硬性上限（多 300 秒，強制結束子行程） | 工作卡在自己的檢查到不了的地方（例如等資料庫）時，仍然會留下清楚的失敗狀態，而不是停在 `running` |
+| 多時間框架引擎檢查每根 K 線的長度等於它的時間框架 | 大週期的 K 線以收盤時間排進時間軸；收盤時間標錯的資料會讓「還沒收盤的大週期」提早被看到 |
+| 匯出的欄位由版本的特徵清單決定，分批從資料庫串流讀取；單次筆數與同時進行的數量都有上限 | 每一段、每個時間範圍的檔案欄位相同，可以直接接起來；匯出不需要金鑰，記憶體用量必須有界線 |
+
+### 3.6 四個責任的分離
 
 ```
 Rule Engine   辨識市場結構、產生 Setup            → 確定性、可重現
@@ -240,7 +298,7 @@ LLM 只能用於解釋分析結果與產生報告，不能取代以上任何一�
 
 ---
 
-## 4. 防止 Look-ahead 的核心設計［4.1–4.3 已實作；4.4 為設計］
+## 4. 防止 Look-ahead 的核心設計［已實作］
 
 這是整個系統最重要的設計決策。
 
@@ -264,8 +322,8 @@ SmcEngine.on_bar(closed_bar) -> 這根 K 線產生的事件
 - 引擎永遠只收到已收盤的 K 線，**結構上**無法取得未來資料。
 - 每根 K 線處理完後自我檢查：這根產生的每一筆結果，`confirmed_at` 必須落在
   「前一根的收盤時間（不含）到這一根的收盤時間（含）」之間，否則丟出 `LookAheadError`。
-- 目前使用引擎的是分析流程（`services/analysis_run.py`）。之後的資料集產生、回測與 Paper Trading
-  會使用同一份引擎程式碼，三者的結果才能互相驗證［設計］。
+- 目前使用引擎的是分析流程（`services/analysis_run.py`）與資料集建置（`modules/datasets/builder.py`）。
+  之後的回測與 Paper Trading 會使用同一份引擎程式碼，結果才能互相驗證［設計］。
 - 資料洩漏測試（`backend/tests/leakage/`）以通用形式撰寫：
   - **確認時間**：每筆結果都在產生它的那根 K 線內確認，而且結果裡沒有任何時間欄位晚於確認時間。
     以五個時間框架的合成 K 線（含有缺漏的序列）、三組不同的規則設定、以及 repo 內附的真實 OKX K 線（15m / 1H / 4H / 1D，預設設定）檢查。
@@ -274,30 +332,44 @@ SmcEngine.on_bar(closed_bar) -> 這根 K 線產生的事件
   - **歷史狀態可重建**：由時間欄位重建的狀態，等於當時引擎實際的狀態（三組不同的規則設定）。
   - 經過資料庫與 API 之後再驗證一次（`tests/integration/test_analysis_api.py`）：API 的 `as_of` 查詢結果，等於只給到那個時刻為止的 K 線直接執行引擎的結果。
 
-### 4.3 多時間框架對齊［引擎已實作；Setup 評估為 Phase 4］
+### 4.3 多時間框架對齊［已實作］
 
 把所有時間框架的 K 線依 `close_time` 排序成單一事件流（`merge_bars`）；同一時刻收盤時，較大的時間框架先處理。在時間 `T`：
 
 1. 先把所有 `close_time == T` 的 K 線（不論時間框架）送進各自的引擎。
-2. 再以當下的各引擎狀態評估 Setup［Phase 4］。
+2. 再以當下的各引擎狀態評估 Setup（`SetupEngine`）。
 
 因此 15m 在 10:15 做判斷時，1H 引擎只處理到 10:00 收盤的那根，不可能看到 11:00 才收盤的 1H K 線。
 `MultiTimeframeEngine` 另外維護一個共用的時鐘，收盤時間早於時鐘的 K 線一律拒絕。
 
 目前 API 的 `GET /analysis/snapshot` **不是**用這個方式組成的：它把各時間框架「最新一次完成的分析」的摘要放在一起，
-每個時間框架各有自己的 `as_of`，只用來檢視目前的狀態。需要某個過去時刻的多時間框架脈絡時
-（Phase 4 的 Setup 偵測與資料集），必須使用 `MultiTimeframeEngine` 逐根執行。
+每個時間框架各有自己的 `as_of`，只用來檢視目前的狀態。需要某個過去時刻的多時間框架脈絡時，
+必須使用 `MultiTimeframeEngine` 逐根執行——Setup 偵測與資料集建置就是這樣做的。
 
-### 4.4 標籤與特徵的隔離［設計，Phase 4］
+### 4.4 標籤與特徵的隔離［已實作］
 
-標籤（Triple Barrier）必然需要未來 K 線，所以它是獨立模組：
-特徵在 Setup 的 `confirmed_at` 當下就被快照下來，標籤在之後才計算並另外儲存，兩者不共用任何中間狀態。
+標籤（Triple Barrier）必然需要未來 K 線，所以它是獨立模組，也是整個平台唯一可以使用「Setup 成立之後」資料的地方：
+
+- 特徵在 Setup 成立（`detected_at`）的那一刻擷取。擷取函式只讀規則引擎當下的狀態、逐根累積的已確認事件、
+  引擎保留的最近幾根已收盤 K 線；事後才要求擷取會被拒絕。
+- 標籤在整段逐根處理結束之後才計算，另外儲存（`labels`），兩者不共用任何中間狀態。
+- 每筆標籤記錄 `label_end_time`（結果變成已知的時刻）。切分用它剔除標籤區間伸進下一段的樣本。
+- `detected_setups` 裡只有 `invalidated_at` / `invalidation_reason` 是成立之後才發生的事；
+  API 與前端都把它和標籤標示為「事後」資訊。
+
+資料洩漏測試（`backend/tests/leakage/`）：
+
+- **Setup 與特徵**：把某個時刻之後的 K 線截掉、或換成完全不同的價格，那個時刻以前成立的 Setup 與特徵一個值都不變。
+- **標籤**：改動 `detected_at` 之前、或 `label_end_time` 之後的 K 線，標籤不變；需要的 K 線還不存在時結果是 `incomplete`，不是猜的。
+- **標籤的設定不影響特徵**：換一組標籤參數，Setup 與特徵完全相同。
+- **切分**：較早一段的標籤區間加上 embargo 不晚於下一段的起點；各段在時間上不交錯。
+- **可重現**：同樣的輸入得到同樣的內容雜湊（包含在另一個行程、不同的雜湊種子下）。
 
 ---
 
 ## 5. 核心資料模型
 
-### 5.1 已實作（Phase 1–3）
+### 5.1 已實作（Phase 1–4）
 
 ```mermaid
 erDiagram
@@ -319,6 +391,55 @@ erDiagram
     analysis_runs ||--o{ premium_discount_zones : "produces"
     analysis_runs ||--o{ trading_sessions : "produces"
     analysis_runs ||--o{ opening_prices : "produces"
+    feature_datasets ||--o{ dataset_versions : "has"
+    dataset_versions ||--o{ detected_setups : "contains"
+    trading_symbols ||--o{ detected_setups : "has"
+    detected_setups ||--o| feature_records : "valid 才有"
+    detected_setups ||--o| labels : "valid 才有"
+    dataset_versions {
+        uuid id PK
+        uuid dataset_id FK
+        int version
+        string status
+        jsonb recipe "完整的建置配方（含各模組版本）"
+        string recipe_fingerprint
+        string source_data_version "輸入資料的 SHA-256"
+        string content_checksum "樣本內容的 SHA-256"
+        jsonb statistics
+        jsonb quality
+    }
+    detected_setups {
+        bigint id PK
+        uuid dataset_version_id FK
+        string setup_id "由定義、商品與型態決定"
+        string definition
+        string status "valid / rejected / excluded"
+        timestamptz detected_at "成立的時刻"
+        numeric entry_price
+        numeric stop_loss
+        numeric take_profit
+        numeric reference_price "成立當下的價格"
+        jsonb conditions
+        jsonb evidence "由哪些結構事件組成"
+    }
+    feature_records {
+        bigint id PK
+        bigint setup_ref FK
+        timestamptz timestamp "= detected_at"
+        string feature_version
+        string source_data_version
+        jsonb values
+    }
+    labels {
+        bigint id PK
+        bigint setup_ref FK
+        string outcome
+        float realized_r_net
+        timestamptz label_end_time "結果變成已知的時刻"
+        string resolution "判定依據"
+        string split "train / validation / test / purged"
+        float sample_weight
+    }
     analysis_runs {
         uuid id PK
         int symbol_id FK
@@ -410,11 +531,11 @@ erDiagram
 Market Data 的六張表（`market_candles`、`funding_rates`、`open_interest`、`order_book_snapshots`、`data_sync_jobs`、`data_quality_reports`）已在 Phase 2 建立。
 SMC / ICT 的十一張表已在 Phase 3 建立：`analysis_runs`，以及 `swing_points`、`market_structures`、`displacements`、`fair_value_gaps`、`order_blocks`、`liquidity_zones`、`liquidity_events`、`premium_discount_zones`、`trading_sessions`、`opening_prices`。
 比原本的規劃多了三張：`analysis_runs`（每筆結果所屬的分析）、`displacements`、`opening_prices`。
+Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`dataset_versions`、`detected_setups`、`feature_records`、`labels`。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| Setup | `detected_setups` | 4 |
-| Machine Learning | `feature_datasets`、`feature_records`、`labels`、`dataset_versions`、`training_jobs`、`model_registry`、`model_evaluations`、`prediction_records` | 4–5 |
+| Machine Learning | `training_jobs`、`model_registry`、`model_evaluations`、`prediction_records` | 5 |
 | Backtesting | `backtest_jobs`、`backtest_results`、`backtest_trades`、`backtest_equity_curves`、`backtest_metrics` | 6 |
 | Trading | `trading_strategies`、`strategy_versions`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`、`trading_accounts` | 6–7 |
 | Monitoring | `model_monitoring`（`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
@@ -424,18 +545,27 @@ SMC / ICT 的十一張表已在 Phase 3 建立：`analysis_runs`，以及 `swing
 - SMC / ICT 結構的核心欄位（價格、時間、方向、狀態）一律正規化成欄位；只有「可變動的參數與附加資訊」才放 JSONB。
 - 所有時間以 UTC `timestamptz` 儲存。
 - 每一筆偵測結果都屬於某一次分析（`analysis_runs`）；分析記錄了 `rule_version`、參數雜湊與完整設定，所以不同定義的結果可以並存。［已實作］
+- 每一個 Setup、特徵與標籤都屬於某一個資料集版本（`dataset_versions`）；版本記錄了完整的配方、各模組的版本與輸入資料的雜湊。［已實作］
 
-### 5.3 可追溯鏈［前兩段已實作；其餘為設計］
+### 5.3 可追溯鏈［到資料集為止已實作；其餘為設計］
 
 ```
-market_candles → analysis_runs（輸入檢查碼、規則版本、完整設定）
-  → swing_points / market_structures / fair_value_gaps / …        ← 目前實作到這裡
-  → detected_setups
-  → feature_records → model_registry（版本） → prediction_records
+market_candles
+  → analysis_runs（輸入檢查碼、規則版本、完整設定）
+      → swing_points / market_structures / fair_value_gaps / …
+  → dataset_versions（配方、各模組版本、輸入資料的雜湊、內容的雜湊）
+      → detected_setups（條件明細、evidence）
+      → feature_records / labels                                   ← 目前實作到這裡
+  → model_registry（版本） → prediction_records
   → trading_signals（風險決策） → trading_orders → trading_positions（最終結果）
 ```
 
 每一段都以外鍵或版本欄位連到前一段，任何一筆交易訊號都能一路回溯到原始 K 線。
+
+`analysis_runs` 與 `dataset_versions` 是兩條**各自從 K 線出發**的路徑：資料集建置時直接以同一份規則引擎重新逐根執行，
+不讀取 `analysis_runs` 的結果（分析是單一時間框架的快照，Setup 需要多個時間框架在同一個時鐘下的狀態）。
+Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時間與價位），可以在同樣範圍的分析結果裡找到對應的那一筆，
+但兩者之間沒有外鍵。
 
 目前已實作的兩段：偵測結果以外鍵連到分析（`run_id`）；分析記錄標的、時間框架、範圍與所用 K 線的檢查碼。
 結果與個別 K 線之間沒有外鍵，而是以「標的 × 時間框架 × `candle_time`」對應到 `market_candles` 的主鍵——已收盤的 K 線不可覆寫，所以這個對應是穩定的。
@@ -453,8 +583,11 @@ market_candles → analysis_runs（輸入檢查碼、規則版本、完整設定
 | 網路暴露 | 所有對外連接埠只綁定 `127.0.0.1` |
 | 交易所 | 只使用公開市場資料 API，不需要、也不儲存任何交易所金鑰 |
 | 實盤下單 | 未實作；設定為啟用時拒絕啟動 |
-| 稽核 | 建立同步工作（`market.sync.request`）與檔案匯入（`market.import_candles`，含檔案 SHA-256）都會寫入 `audit_logs`，與業務操作在同一個交易內；啟用模型、啟停 Paper Trading 等操作在對應階段加入 |
+| 稽核 | 建立同步工作（`market.sync.request`）、檔案匯入（`market.import_candles`，含檔案 SHA-256）、建立與重新執行分析（`analysis.run.request` / `analysis.run.retry`）、建立與重新建置資料集（`dataset.build.request` / `dataset.build.retry`）都會寫入 `audit_logs`，與業務操作在同一個交易內；啟用模型、啟停 Paper Trading 等操作在對應階段加入 |
 | Rate limit | 行程內滑動視窗（依來源 IP）；多行程部署時需改為 Redis 後端 |
+| 請求大小 | 請求內容最多 1,000,000 bytes：有 `Content-Length` 時不讀內容就回 413，串流的內容讀到上限就停（`core/body_limit.py`）。這一層在驗證金鑰之前，沒有金鑰的請求也不能用很大的內容占用記憶體 |
+| 輸入的界線 | 來自外部的設定（規則設定、Setup 定義、資料集配方）先檢查形狀再驗證內容：巢狀最多 16 層、字串最多 256 個字元、不可含 NUL 或不成對的代理字元。時間參數一律要帶時區，而且介於 2000 年與 2100 年之間。不合的輸入回 422，不會到資料庫才出錯 |
+| worker 的資料庫連線 | Celery 的子行程啟動時丟掉從父行程繼承的連線池（`worker_process_init`），各自建立自己的連線 |
 | 容器 | 以非 root 使用者執行 |
 
 已知限制：Redis 未設定密碼（僅在 Compose 內部網路與 `127.0.0.1` 可連）；前端沒有使用者登入，連得到前端連接埠就等同擁有管理權限。兩者都表示本系統目前不適合直接暴露到公開網路。
@@ -468,4 +601,5 @@ market_candles → analysis_runs（輸入檢查碼、規則版本、完整設定
 - `GET /metrics`：Prometheus 格式（HTTP 請求數與延遲，以路由樣板為 label）。
 - 日誌：development 為易讀格式，production 為單行 JSON。
 - 資料同步：每個工作的狀態、進度游標、筆數與錯誤訊息都在 `data_sync_jobs`，可由 `/api/v1/market/sync-jobs` 查詢；資料品質由 `/api/v1/market/quality-reports` 查詢。
+- 資料集建置：每個版本的狀態、嘗試次數、錯誤訊息、品質檢查結果都在 `dataset_versions`，可由 `/api/v1/datasets` 查詢。
 - **尚未實作**：同步失敗或品質異常的主動告警、Grafana 儀表板（Phase 8）。
