@@ -6,10 +6,13 @@ from datetime import time
 import pytest
 
 from app.modules.smc.config import (
+    MAX_OPENS,
+    MAX_SESSIONS,
     RULE_VERSION,
     FvgConfig,
     LiquidityConfig,
     OpenDefinition,
+    PremiumDiscountConfig,
     SessionConfig,
     SessionDefinition,
     SmcConfig,
@@ -112,3 +115,43 @@ class TestConfigFromDict:
     def test_settings_must_be_a_mapping(self) -> None:
         with pytest.raises(ValueError, match="設定"):
             config_from_dict(["swing"])  # type: ignore[arg-type]
+
+
+class TestInputLimits:
+    """設定可以由 API 傳入，所以在建立設定的當下就檢查，而不是等到引擎執行時才出錯。"""
+
+    @pytest.mark.parametrize("name", ["", "a" * 33, "new york", "asia/tokyo", "倫敦"])
+    def test_session_and_open_names_must_be_short_identifiers(self, name: str) -> None:
+        with pytest.raises(ValueError, match="名稱"):
+            SessionDefinition(name, "UTC", time(1, 0), time(2, 0))
+        with pytest.raises(ValueError, match="名稱"):
+            OpenDefinition(name, "UTC", time(0, 0))
+
+    @pytest.mark.parametrize("timezone", ["Mars/Olympus", "", "../etc/passwd", "America"])
+    def test_unknown_timezone_is_rejected_when_the_config_is_built(self, timezone: str) -> None:
+        builders = (
+            lambda: SessionDefinition("x", timezone, time(1, 0), time(2, 0)),
+            lambda: OpenDefinition("x", timezone, time(0, 0)),
+            lambda: LiquidityConfig(period_timezone=timezone),
+            lambda: PremiumDiscountConfig(timezone=timezone),
+        )
+        for build in builders:
+            with pytest.raises(ValueError, match="時區"):
+                build()
+
+    def test_number_of_sessions_and_opens_is_limited(self) -> None:
+        sessions = tuple(
+            SessionDefinition(f"s{index}", "UTC", time(1, 0), time(2, 0))
+            for index in range(MAX_SESSIONS + 1)
+        )
+        opens = tuple(
+            OpenDefinition(f"o{index}", "UTC", time(0, 0)) for index in range(MAX_OPENS + 1)
+        )
+
+        with pytest.raises(ValueError, match="最多"):
+            SessionConfig(sessions=sessions)
+        with pytest.raises(ValueError, match="最多"):
+            SessionConfig(opens=opens)
+
+    def test_longest_allowed_name_is_accepted(self) -> None:
+        assert SessionDefinition("a" * 32, "UTC", time(1, 0), time(2, 0)).name == "a" * 32

@@ -12,11 +12,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from enum import StrEnum
 
-from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.jobs import JobStatus
 from app.core.timeframes import Timeframe, ensure_utc
+from app.database.locks import LockNotAcquiredError, advisory_lock, uuid_lock_key
 from app.models import DataSyncJob, TradingSymbol
 from app.modules.market_data.backfill import iter_candle_pages, iter_candle_pages_forward
 from app.modules.market_data.errors import MarketDataError, ProviderProtocolError
@@ -35,6 +35,8 @@ from app.repositories.market_data import (
 from app.services.market_quality import write_candle_quality_report
 
 logger = logging.getLogger(__name__)
+
+__all__ = ["JobStatus"]  # 其他模組沿用 `market_sync.JobStatus` 這個匯入路徑
 
 # 增量同步但資料庫完全沒有資料時，往回抓取的 K 線數量
 INCREMENTAL_DEFAULT_LOOKBACK_CANDLES = 500
@@ -60,13 +62,6 @@ class SyncMode(StrEnum):
     """從檔案匯入；只由匯入流程建立，不能透過同步 API 請求。"""
 
 
-class JobStatus(StrEnum):
-    PENDING = "pending"
-    RUNNING = "running"
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
-
-
 class SyncJobNotFoundError(LookupError):
     pass
 
@@ -76,33 +71,18 @@ class SyncJobAlreadyRunningError(RuntimeError):
 
 
 def job_lock_key(job_id: uuid.UUID) -> int:
-    """把工作 ID 對應成 PostgreSQL advisory lock 使用的 64 位元整數。"""
-    return int.from_bytes(job_id.bytes[:8], "big", signed=True)
+    """同步工作的 advisory lock 鍵值。"""
+    return uuid_lock_key(job_id)
 
 
 @contextmanager
 def _exclusive_run(session: Session, job_id: uuid.UUID) -> Iterator[None]:
-    """確保同一個工作同時只有一個執行者。
-
-    長時間的工作可能被訊息佇列重新投遞（原本的 worker 還在執行，佇列卻以為它不見了）。
-    鎖放在獨立的連線上：worker 異常終止時連線中斷，鎖自動釋放，工作仍可被重新執行。
-    """
-    key = {"key": job_lock_key(job_id)}
-    connection = session.get_bind().engine.connect()
+    """確保同一個工作同時只有一個執行者（見 `app.database.locks`）。"""
     try:
-        connection.execution_options(isolation_level="AUTOCOMMIT")
-        if not connection.scalar(text("SELECT pg_try_advisory_lock(:key)"), key):
-            raise SyncJobAlreadyRunningError(f"同步工作 {job_id} 正在執行中")
-        try:
+        with advisory_lock(session, job_lock_key(job_id)):
             yield
-        finally:
-            try:
-                connection.execute(text("SELECT pg_advisory_unlock(:key)"), key)
-            except SQLAlchemyError:
-                logger.warning("無法釋放同步工作 %s 的鎖，改為關閉連線", job_id)
-                connection.invalidate()  # 連線關閉後，資料庫會自動釋放鎖
-    finally:
-        connection.close()
+    except LockNotAcquiredError as exc:
+        raise SyncJobAlreadyRunningError(f"同步工作 {job_id} 正在執行中") from exc
 
 
 def _utc_now() -> datetime:

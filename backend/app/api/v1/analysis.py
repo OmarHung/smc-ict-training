@@ -1,0 +1,237 @@
+"""Analysis API：建立 SMC / ICT 分析、查詢分析紀錄與結果。
+
+查詢結果時，預設讀取該標的 × 時間框架「最新完成」的一次分析；也可以用 `run_id` 指定。
+所有結果查詢都支援 `as_of`：只回傳那個時刻已經確認的內容，狀態也是那個時刻的狀態。
+"""
+
+import uuid
+from dataclasses import dataclass, replace
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import AwareDatetime
+
+from app.api.v1.params import (
+    TIMEFRAME_DESCRIPTION,
+    AppSettings,
+    Db,
+    ExchangeQuery,
+    timeframe_param,
+)
+from app.core.jobs import JobStatus
+from app.core.security import require_admin
+from app.repositories.analysis import ResultWindow
+from app.schemas.analysis import (
+    MAX_SYMBOL_LENGTH,
+    AnalysisRequest,
+    AnalysisRunDetailOut,
+    AnalysisRunOut,
+    DealingRangeOut,
+    LiquidityOut,
+    SessionsOut,
+    SnapshotOut,
+    StructureOut,
+    ZoneOut,
+)
+from app.schemas.common import ApiResponse, ok
+from app.services import analysis_api
+from app.services.analysis_api import RunContext
+from app.services.job_dispatch import JobDispatcher, get_job_dispatcher
+
+router = APIRouter(prefix="/analysis", tags=["analysis"])
+
+DEFAULT_RESULT_LIMIT = 500
+MAX_RESULT_LIMIT = 5000
+DEFAULT_LIST_LIMIT = 50
+MAX_LIST_LIMIT = 200
+
+SymbolQuery = Annotated[str, Query(min_length=1, max_length=MAX_SYMBOL_LENGTH)]
+TimeframeQuery = Annotated[str, Query(description=TIMEFRAME_DESCRIPTION)]
+OpenOnly = Annotated[
+    bool, Query(description="只回傳在 as_of（省略時為分析結束時）仍然有效 / 尚未被取走的項目")
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ResultQuery:
+    context: RunContext
+    window: ResultWindow
+
+
+async def result_query(
+    db: Db,
+    settings: AppSettings,
+    symbol: SymbolQuery,
+    timeframe: TimeframeQuery,
+    exchange: ExchangeQuery = None,
+    run_id: Annotated[
+        uuid.UUID | None, Query(description="指定某一次分析；省略時使用最新完成的一次")
+    ] = None,
+    start: Annotated[AwareDatetime | None, Query(description="視窗起點（含，需含時區）")] = None,
+    end: Annotated[AwareDatetime | None, Query(description="視窗終點（不含，需含時區）")] = None,
+    as_of: Annotated[
+        AwareDatetime | None, Query(description="只看這個時刻已經確認的結果（需含時區）")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_RESULT_LIMIT)] = DEFAULT_RESULT_LIMIT,
+) -> ResultQuery:
+    """所有結果查詢共用：決定讀哪一次分析，以及查詢的時間條件。"""
+    context = await analysis_api.resolve_run(
+        db,
+        exchange_code=exchange or settings.default_exchange,
+        symbol=symbol,
+        timeframe=timeframe_param(timeframe),
+        run_id=run_id,
+    )
+    return ResultQuery(context, ResultWindow(start=start, end=end, as_of=as_of, limit=limit))
+
+
+Results = Annotated[ResultQuery, Depends(result_query)]
+
+
+@router.post(
+    "/run",
+    response_model=ApiResponse[list[AnalysisRunOut]],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="建立分析（背景執行）",
+)
+async def request_analysis(
+    payload: AnalysisRequest,
+    request: Request,
+    db: Db,
+    settings: AppSettings,
+    actor: Annotated[str, Depends(require_admin)],
+    dispatch: Annotated[JobDispatcher, Depends(get_job_dispatcher)],
+) -> ApiResponse[list[AnalysisRunOut]]:
+    """立即回傳已建立的分析；實際運算在 worker 內進行，進度請查詢 `/analysis/runs`。"""
+    runs = await analysis_api.request_analysis(
+        db,
+        payload,
+        exchange_code=payload.exchange or settings.default_exchange,
+        actor=actor,
+        request_ip=request.client.host if request.client else None,
+        dispatch=dispatch,
+        max_bars=settings.analysis_max_bars,
+    )
+    return ok(runs)
+
+
+@router.get("/runs", response_model=ApiResponse[list[AnalysisRunOut]], summary="分析紀錄清單")
+async def list_runs(
+    db: Db,
+    symbol: Annotated[str | None, Query(max_length=MAX_SYMBOL_LENGTH)] = None,
+    timeframe: Annotated[str | None, Query(description=TIMEFRAME_DESCRIPTION)] = None,
+    run_status: Annotated[JobStatus | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
+) -> ApiResponse[list[AnalysisRunOut]]:
+    runs = await analysis_api.list_runs(
+        db,
+        symbol=symbol,
+        timeframe=timeframe_param(timeframe) if timeframe else None,
+        run_status=run_status,
+        limit=limit,
+    )
+    return ok(runs)
+
+
+@router.get(
+    "/runs/{run_id}",
+    response_model=ApiResponse[AnalysisRunDetailOut],
+    summary="單一分析的狀態、資料範圍與完整設定",
+)
+async def get_run(run_id: uuid.UUID, db: Db) -> ApiResponse[AnalysisRunDetailOut]:
+    return ok(await analysis_api.get_run(db, run_id))
+
+
+@router.get(
+    "/structure",
+    response_model=ApiResponse[StructureOut],
+    summary="市場結構：Swing、BOS / CHoCH / MSS、Displacement",
+)
+async def get_structure(db: Db, query: Results) -> ApiResponse[StructureOut]:
+    data = await analysis_api.get_structure(db, query.context.run, query.window)
+    return ok(data, meta=analysis_api.result_meta(query.context, query.window))
+
+
+@router.get(
+    "/liquidity",
+    response_model=ApiResponse[LiquidityOut],
+    summary="流動性價位與 Raid / Sweep 事件",
+)
+async def get_liquidity(
+    db: Db, query: Results, open_only: OpenOnly = False
+) -> ApiResponse[LiquidityOut]:
+    window = replace(query.window, open_only=open_only)
+    data = await analysis_api.get_liquidity(db, query.context.run, window)
+    return ok(data, meta=analysis_api.result_meta(query.context, window))
+
+
+@router.get(
+    "/order-blocks",
+    response_model=ApiResponse[list[ZoneOut]],
+    summary="Order Block 與 Breaker Block",
+)
+async def get_order_blocks(
+    db: Db, query: Results, open_only: OpenOnly = False
+) -> ApiResponse[list[ZoneOut]]:
+    window = replace(query.window, open_only=open_only)
+    data = await analysis_api.get_order_blocks(db, query.context.run, window)
+    return ok(data, meta=analysis_api.result_meta(query.context, window))
+
+
+@router.get(
+    "/fvg", response_model=ApiResponse[list[ZoneOut]], summary="Fair Value Gap 與 Inverse FVG"
+)
+async def get_fair_value_gaps(
+    db: Db, query: Results, open_only: OpenOnly = False
+) -> ApiResponse[list[ZoneOut]]:
+    window = replace(query.window, open_only=open_only)
+    data = await analysis_api.get_fair_value_gaps(db, query.context.run, window)
+    return ok(data, meta=analysis_api.result_meta(query.context, window))
+
+
+@router.get(
+    "/premium-discount",
+    response_model=ApiResponse[list[DealingRangeOut]],
+    summary="Dealing Range、Equilibrium 與 OTE",
+)
+async def get_dealing_ranges(db: Db, query: Results) -> ApiResponse[list[DealingRangeOut]]:
+    data = await analysis_api.get_dealing_ranges(db, query.context.run, query.window)
+    return ok(data, meta=analysis_api.result_meta(query.context, query.window))
+
+
+@router.get(
+    "/sessions",
+    response_model=ApiResponse[SessionsOut],
+    summary="已結束的交易時段（含高低點）與固定時刻的開盤價",
+)
+async def get_sessions(db: Db, query: Results) -> ApiResponse[SessionsOut]:
+    data = await analysis_api.get_sessions(db, query.context.run, query.window)
+    return ok(data, meta=analysis_api.result_meta(query.context, query.window))
+
+
+@router.get(
+    "/snapshot",
+    response_model=ApiResponse[SnapshotOut],
+    summary="多時間框架的標準化輸出（各時間框架最新一次完成的分析）",
+)
+async def get_snapshot(
+    db: Db,
+    settings: AppSettings,
+    symbol: SymbolQuery,
+    exchange: ExchangeQuery = None,
+    bias_timeframes: Annotated[
+        list[str] | None,
+        Query(
+            max_length=6,
+            description="決定 market_bias 的時間框架；省略時使用有分析結果的最大時間框架",
+        ),
+    ] = None,
+) -> ApiResponse[SnapshotOut]:
+    chosen = [timeframe_param(value) for value in bias_timeframes] if bias_timeframes else None
+    snapshot = await analysis_api.get_snapshot(
+        db,
+        exchange_code=exchange or settings.default_exchange,
+        symbol=symbol,
+        bias_timeframes=chosen,
+    )
+    return ok(snapshot)

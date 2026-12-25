@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     default_symbols: CsvList = ["BTC-USDT-SWAP", "ETH-USDT-SWAP"]
     default_timeframes: CsvList = ["1m", "5m", "15m", "1H", "4H", "1D"]
 
+    # ---- SMC / ICT 分析 ----
+    # 單次分析最多處理幾根 K 線；超過時請縮小時間範圍
+    analysis_max_bars: int = Field(default=300_000, ge=1)
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 

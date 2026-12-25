@@ -17,7 +17,7 @@ def create_celery_app() -> Celery:
         "smc_ict",
         broker=settings.broker_url,
         backend=settings.result_backend_url,
-        include=["app.workers.tasks", "app.workers.market_tasks"],
+        include=["app.workers.tasks", "app.workers.market_tasks", "app.workers.analysis_tasks"],
     )
     app.conf.update(
         task_serializer="json",

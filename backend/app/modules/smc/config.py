@@ -7,9 +7,12 @@
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import time
 from typing import Any, Literal
+
+from app.modules.smc.windows import zone_info
 
 # 規則的實作有任何會改變輸出的修改時，必須遞增這個版本號。
 RULE_VERSION = "1.0.0"
@@ -20,9 +23,23 @@ FvgMitigation = Literal["touch", "midpoint", "full"]
 ZoneBoundary = Literal["wick", "body"]
 
 
+# 時段與開盤價的名稱會出現在結果的標籤裡（例如 `asia_high`），所以限制字元與長度
+MAX_NAME_LENGTH = 32
+MAX_SESSIONS = 50
+MAX_OPENS = 20
+_NAME_PATTERN = re.compile(rf"[A-Za-z0-9_-]{{1,{MAX_NAME_LENGTH}}}")
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def _require_name(name: str) -> None:
+    _require(
+        isinstance(name, str) and _NAME_PATTERN.fullmatch(name) is not None,
+        f"名稱 {name!r} 不合規則：只能使用英數字、底線與連字號，長度 1 到 {MAX_NAME_LENGTH}",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +198,7 @@ class LiquidityConfig:
     track_sessions: bool = True
 
     def __post_init__(self) -> None:
+        zone_info(self.period_timezone)
         _require(self.equal_tolerance_atr >= 0, "equal_tolerance_atr 不可為負")
         _require(self.reclaim_window >= 1, "reclaim_window 必須 >= 1")
         _require(self.sweep_mss_window >= 1, "sweep_mss_window 必須 >= 1")
@@ -207,6 +225,7 @@ class PremiumDiscountConfig:
     """OTE：從走勢終點往回折返的比例區間。"""
 
     def __post_init__(self) -> None:
+        zone_info(self.timezone)
         _require(0 < self.ote_min < self.ote_max < 1, "OTE 必須滿足 0 < ote_min < ote_max < 1")
 
 
@@ -221,6 +240,10 @@ class SessionDefinition:
     """結束時間（不含）。小於或等於開始時間代表跨過午夜。"""
     category: Literal["session", "killzone", "macro"] = "session"
 
+    def __post_init__(self) -> None:
+        _require_name(self.name)
+        zone_info(self.timezone)
+
 
 @dataclass(frozen=True, slots=True)
 class OpenDefinition:
@@ -229,6 +252,10 @@ class OpenDefinition:
     name: str
     timezone: str
     time: time
+
+    def __post_init__(self) -> None:
+        _require_name(self.name)
+        zone_info(self.timezone)
 
 
 _NEW_YORK = "America/New_York"
@@ -258,6 +285,8 @@ class SessionConfig:
     opens: tuple[OpenDefinition, ...] = DEFAULT_OPENS
 
     def __post_init__(self) -> None:
+        _require(len(self.sessions) <= MAX_SESSIONS, f"時段最多 {MAX_SESSIONS} 個")
+        _require(len(self.opens) <= MAX_OPENS, f"開盤價最多 {MAX_OPENS} 個")
         names = [session.name for session in self.sessions]
         _require(len(names) == len(set(names)), "時段名稱不可重複")
         open_names = [definition.name for definition in self.opens]

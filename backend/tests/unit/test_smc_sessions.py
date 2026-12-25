@@ -223,11 +223,9 @@ class TestSessionTracker:
         assert (session.start, session.end) == (utc(2026, 3, 2, 7), utc(2026, 3, 2, 10))
         assert session.confirmed_at == utc(2026, 3, 2, 10)
 
-    def test_unknown_timezone_is_rejected_when_the_tracker_is_created(self) -> None:
-        broken = SessionDefinition("mars", "Mars/Olympus", time(1, 0), time(2, 0))
-
+    def test_unknown_timezone_is_rejected_when_the_session_is_defined(self) -> None:
         with pytest.raises(ValueError, match="時區"):
-            SessionTracker(SessionConfig(sessions=(broken,)))
+            SessionDefinition("mars", "Mars/Olympus", time(1, 0), time(2, 0))
 
 
 class TestPeriodWindow:
@@ -301,11 +299,9 @@ class TestOpeningPrices:
         assert tracker.latest["daily_open"].price == 124  # 第二天 00:00 的那一根
         assert "midnight_open" not in tracker.latest
 
-    def test_unknown_timezone_is_rejected(self) -> None:
-        broken = OpenDefinition("mars_open", "Mars/Olympus", time(0, 0))
-
+    def test_unknown_timezone_is_rejected_when_the_open_is_defined(self) -> None:
         with pytest.raises(ValueError, match="時區"):
-            OpeningPrices(SessionConfig(opens=(broken,)))
+            OpenDefinition("mars_open", "Mars/Olympus", time(0, 0))
 
     def test_open_names_must_be_unique(self) -> None:
         with pytest.raises(ValueError, match="名稱"):

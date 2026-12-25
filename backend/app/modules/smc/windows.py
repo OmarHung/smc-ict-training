@@ -35,7 +35,8 @@ _ONE_DAY = timedelta(days=1)
 def zone_info(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    except (ZoneInfoNotFoundError, ValueError, OSError, TypeError) as exc:
+        # OSError：名稱剛好是時區資料庫裡的目錄（例如 "America"）
         raise ValueError(f"無法辨識的時區 {name!r}（請使用 IANA 名稱）") from exc
 
 

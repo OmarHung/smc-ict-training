@@ -1,7 +1,5 @@
 """Market Data API 的應用層流程（async）。只做查詢與建立/派送工作，不直接呼叫交易所。"""
 
-import asyncio
-import logging
 import time
 import uuid
 from datetime import datetime
@@ -10,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.exchanges.registry import UnknownExchangeError, get_provider
-from app.core.errors import AppError, NotFoundError
+from app.core.errors import NotFoundError
 from app.core.timeframes import Timeframe
 from app.models import DataQualityReport, DataSyncJob, Exchange, TradingSymbol
 from app.repositories.market_data import candles_stmt, coverage_stmt, symbol_stmt, symbols_stmt
@@ -24,14 +22,11 @@ from app.schemas.market import (
     SyncRequest,
 )
 from app.services.audit import record_audit
-from app.services.job_dispatch import JobDispatcher
-from app.services.market_sync import JobStatus, SyncDataType, SyncMode, create_sync_job
+from app.services.job_dispatch import JobDispatcher, dispatch_all
+from app.services.market_sync import SyncDataType, SyncMode, create_sync_job
 from app.workers.market_tasks import RUN_SYNC_JOB_TASK
 
-logger = logging.getLogger(__name__)
-
 SYNC_AUDIT_ACTION = "market.sync.request"
-DISPATCH_FAILED_MESSAGE = "無法派送到背景工作佇列"
 # 資料涵蓋範圍要彙總整張 K 線表，而且不需要金鑰就能查詢：短暫快取，避免每個請求都重算
 COVERAGE_CACHE_SECONDS = 15.0
 _coverage_cache: tuple[float, list[CoverageOut]] | None = None
@@ -299,32 +294,6 @@ async def request_sync(
     )
     await db.commit()  # worker 必須看得到 job 才能派送
 
-    await _dispatch_all(db, [job for job, _ in created], dispatch)
+    jobs = [job for job, _ in created]
+    await dispatch_all(db, jobs, RUN_SYNC_JOB_TASK, dispatch, description="同步工作")
     return [_job_out(job, name, exchange_code) for job, name in created]
-
-
-async def _dispatch_all(db: AsyncSession, jobs: list[DataSyncJob], dispatch: JobDispatcher) -> None:
-    """依序派送。派送失敗的工作會被標記為 failed，並回報 503，而不是假裝已經排入佇列。
-
-    第一次失敗後就不再嘗試其餘的工作：佇列連不上時每次嘗試都要等到逾時，
-    逐一嘗試會讓請求卡住很久，期間的工作又都停在 pending。
-    """
-    failed: list[DataSyncJob] = []
-    for index, job in enumerate(jobs):
-        try:
-            job.task_id = await asyncio.to_thread(dispatch, RUN_SYNC_JOB_TASK, str(job.id))
-        except Exception as exc:
-            # 例外訊息可能含有佇列的連線字串，只記錄類別名稱
-            logger.error("無法派送同步工作 %s：%s", job.id, type(exc).__name__)
-            failed = jobs[index:]
-            break
-    for job in failed:
-        job.status = JobStatus.FAILED.value
-        job.error_message = DISPATCH_FAILED_MESSAGE
-    await db.commit()
-    if failed:
-        raise AppError(
-            "DISPATCH_FAILED",
-            f"{len(failed)} 個同步工作無法派送到背景工作佇列（請確認 Redis 與 worker 狀態）",
-            status_code=503,
-        )

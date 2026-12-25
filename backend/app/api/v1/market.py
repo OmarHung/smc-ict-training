@@ -5,13 +5,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import AwareDatetime
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.api.v1.params import (
+    TIMEFRAME_DESCRIPTION,
+    AppSettings,
+    Db,
+    ExchangeQuery,
+    timeframe_param,
+)
 from app.core.security import require_admin
-from app.core.timeframes import Timeframe, parse_timeframe
-from app.database.session import get_db
 from app.schemas.common import ApiResponse, ok
 from app.schemas.market import (
     CandleOut,
@@ -32,19 +34,6 @@ MAX_CANDLE_LIMIT = 5000
 DEFAULT_LIST_LIMIT = 50
 MAX_LIST_LIMIT = 200
 
-Db = Annotated[AsyncSession, Depends(get_db)]
-AppSettings = Annotated[Settings, Depends(get_settings)]
-ExchangeQuery = Annotated[str | None, Query(description="交易所代碼；省略時使用預設交易所")]
-
-
-def _timeframe(value: str) -> Timeframe:
-    try:
-        return parse_timeframe(value)
-    except ValueError as exc:
-        raise AppError(
-            "VALIDATION_ERROR", str(exc), status_code=status.HTTP_422_UNPROCESSABLE_CONTENT
-        ) from exc
-
 
 @router.get("/symbols", response_model=ApiResponse[list[SymbolOut]], summary="交易標的與合約規格")
 async def list_symbols(db: Db, exchange: ExchangeQuery = None) -> ApiResponse[list[SymbolOut]]:
@@ -56,7 +45,7 @@ async def get_candles(
     db: Db,
     settings: AppSettings,
     symbol: Annotated[str, Query(min_length=1, max_length=64)],
-    timeframe: Annotated[str, Query(description="1m / 5m / 15m / 1H / 4H / 1D")],
+    timeframe: Annotated[str, Query(description=TIMEFRAME_DESCRIPTION)],
     exchange: ExchangeQuery = None,
     start: Annotated[
         AwareDatetime | None, Query(description="開盤時間 >= start（需含時區）")
@@ -69,7 +58,7 @@ async def get_candles(
 ) -> ApiResponse[list[CandleOut]]:
     """回傳區間內最新的 `limit` 根 K 線，由舊到新排序。預設只回傳已收盤的 K 線。"""
     exchange_code = exchange or settings.default_exchange
-    parsed = _timeframe(timeframe)
+    parsed = timeframe_param(timeframe)
     candles = await market_api.get_candles(
         db,
         exchange_code=exchange_code,
@@ -150,7 +139,7 @@ async def list_quality_reports(
     timeframe: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
 ) -> ApiResponse[list[QualityReportOut]]:
-    parsed = _timeframe(timeframe) if timeframe else None
+    parsed = timeframe_param(timeframe) if timeframe else None
     reports = await market_api.list_quality_reports(
         db, symbol=symbol, timeframe=parsed, limit=limit
     )

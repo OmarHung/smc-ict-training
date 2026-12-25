@@ -152,6 +152,50 @@ def bar_from_candle(candle: Candle, timeframe: Timeframe) -> Bar:
     )
 
 
+def _happened(event_time: datetime | None, moment: datetime) -> bool:
+    return event_time is not None and event_time <= moment
+
+
+def zone_status_at(
+    moment: datetime,
+    *,
+    created_at: datetime,
+    mitigated_at: datetime | None,
+    invalidated_at: datetime | None,
+    expired_at: datetime | None,
+) -> ZoneStatus | None:
+    """由生命週期的時間重建價格區域在 `moment` 的狀態；那時還不存在則為 None。
+
+    引擎裡的區域與資料庫裡儲存的區域都用這個函式，確保「過去某個時刻的狀態」只有一種算法。
+    """
+    if created_at > moment:
+        return None
+    if _happened(invalidated_at, moment):
+        return ZoneStatus.INVALIDATED
+    if _happened(expired_at, moment):
+        return ZoneStatus.EXPIRED
+    if _happened(mitigated_at, moment):
+        return ZoneStatus.MITIGATED
+    return ZoneStatus.ACTIVE
+
+
+def liquidity_status_at(
+    moment: datetime,
+    *,
+    created_at: datetime,
+    raided_at: datetime | None,
+    swept_at: datetime | None,
+) -> LiquidityStatus | None:
+    """由時間欄位重建流動性價位在 `moment` 的狀態；那時還不存在則為 None。"""
+    if created_at > moment:
+        return None
+    if _happened(swept_at, moment):
+        return LiquidityStatus.SWEPT
+    if _happened(raided_at, moment):
+        return LiquidityStatus.RAIDED
+    return LiquidityStatus.INTACT
+
+
 @dataclass(frozen=True, slots=True)
 class SwingPoint:
     kind: SwingKind
@@ -268,15 +312,13 @@ class Zone:
         `fill_ratio` 沒有對應的時間欄位：它是「到最後一根 K 線為止」的最大值，
         不能當成過去某個時刻的值使用。
         """
-        if self.created_at > moment:
-            return None
-        if self.invalidated_at is not None and self.invalidated_at <= moment:
-            return ZoneStatus.INVALIDATED
-        if self.expired_at is not None and self.expired_at <= moment:
-            return ZoneStatus.EXPIRED
-        if self.mitigated_at is not None and self.mitigated_at <= moment:
-            return ZoneStatus.MITIGATED
-        return ZoneStatus.ACTIVE
+        return zone_status_at(
+            moment,
+            created_at=self.created_at,
+            mitigated_at=self.mitigated_at,
+            invalidated_at=self.invalidated_at,
+            expired_at=self.expired_at,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,13 +352,9 @@ class LiquidityLevel:
 
     def status_at(self, moment: datetime) -> LiquidityStatus | None:
         """`moment` 當下的狀態；那時還不存在則為 None。"""
-        if self.created_at > moment:
-            return None
-        if self.swept_at is not None and self.swept_at <= moment:
-            return LiquidityStatus.SWEPT
-        if self.raided_at is not None and self.raided_at <= moment:
-            return LiquidityStatus.RAIDED
-        return LiquidityStatus.INTACT
+        return liquidity_status_at(
+            moment, created_at=self.created_at, raided_at=self.raided_at, swept_at=self.swept_at
+        )
 
 
 @dataclass(frozen=True, slots=True)

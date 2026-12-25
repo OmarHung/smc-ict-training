@@ -19,7 +19,7 @@ from typing import Any
 from app.core.timeframes import Timeframe
 from app.modules.smc.config import SmcConfig
 from app.modules.smc.engine import SmcEngine
-from app.modules.smc.types import Bar, Direction, EngineEvent
+from app.modules.smc.types import Bar, EngineEvent
 
 _MergeKey = tuple[datetime, float]
 
@@ -37,13 +37,16 @@ def merge_bars(series: Mapping[Timeframe, Iterable[Bar]]) -> Iterator[tuple[Time
         yield timeframe, bar
 
 
-def _combined_bias(biases: Sequence[Direction | None]) -> str | None:
-    """全部一致才有方向；有任何一個不同或還不知道，就是 neutral；全部都不知道則為 None。"""
-    known = {bias for bias in biases if bias is not None}
+def combine_bias(biases: Sequence[str | None]) -> str | None:
+    """全部一致才有方向；有任何一個不同或還不知道，就是 neutral；全部都不知道則為 None。
+
+    接受 `Direction` 或它的字串值（儲存在資料庫裡的摘要是字串）。
+    """
+    known = {str(bias) for bias in biases if bias is not None}
     if not known:
         return None
     if len(known) == 1 and all(bias is not None for bias in biases):
-        return next(iter(known)).value
+        return next(iter(known))
     return "neutral"
 
 
@@ -97,7 +100,7 @@ class MultiTimeframeEngine:
         return {
             "symbol": symbol,
             "timestamp": self._clock.isoformat() if self._clock else None,
-            "market_bias": _combined_bias([summaries[timeframe].bias for timeframe in chosen]),
+            "market_bias": combine_bias([summaries[timeframe].bias for timeframe in chosen]),
             "timeframes": {
                 timeframe.value: engine.summary(lookback).to_dict()
                 for timeframe, engine in self._engines.items()
