@@ -1,0 +1,29 @@
+# 相依套件與建置產物：在映像檔裡重新安裝、重新建置
+node_modules
+.next
+out
+build
+coverage
+*.tsbuildinfo
+next-env.d.ts
+
+# 環境變數檔：BACKEND_INTERNAL_URL 與 ADMIN_API_KEY 只在執行期提供，不可以進到映像檔
+.env*
+
+# 測試：不影響正式建置，排除後改測試不會讓建置的快取失效
+**/*.test.ts
+**/*.test.tsx
+src/test
+vitest.config.mts
+
+# 版本控制、文件與本機工具的檔案
+.git
+.gitignore
+.dockerignore
+Dockerfile
+README.md
+AGENTS.md
+.taste-skill
+.DS_Store
+npm-debug.log*
+.pnpm-debug.log*

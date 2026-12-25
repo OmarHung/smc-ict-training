@@ -279,7 +279,7 @@ market_candles → swing_points / market_structures / … → detected_setups
 | 機密管理 | 全部來自環境變數 / `.env`（已被 `.gitignore` 排除）；程式碼與映像檔內沒有任何機密 |
 | 必要機密檢查 | Compose 以 `${VAR:?}` 強制要求；後端啟動時再驗證一次 |
 | 寫入類 API | 需要 `X-API-Key`；伺服器未設定金鑰時一律拒絕（fail closed）；比對使用固定時間比較 |
-| 前端 | 瀏覽器只連 Next.js；金鑰由 server-side proxy 附加，不使用 `NEXT_PUBLIC_` |
+| 前端 | 瀏覽器只連 Next.js；金鑰由 server-side proxy 附加（僅限非 GET / HEAD），不使用 `NEXT_PUBLIC_`；proxy 的請求 / 回應標頭採允許清單、拒絕跨站寫入、不跟隨重新導向、限制路徑在 `/api/v1/` 之內 |
 | 網路暴露 | 所有對外連接埠只綁定 `127.0.0.1` |
 | 交易所 | 只使用公開市場資料 API，不需要、也不儲存任何交易所金鑰 |
 | 實盤下單 | 未實作；設定為啟用時拒絕啟動 |
@@ -287,7 +287,7 @@ market_candles → swing_points / market_structures / … → detected_setups
 | Rate limit | 行程內滑動視窗（依來源 IP）；多行程部署時需改為 Redis 後端 |
 | 容器 | 以非 root 使用者執行 |
 
-已知限制：Redis 未設定密碼（僅在 Compose 內部網路與 `127.0.0.1` 可連），不適合直接暴露到公開網路。
+已知限制：Redis 未設定密碼（僅在 Compose 內部網路與 `127.0.0.1` 可連）；前端沒有使用者登入，連得到前端連接埠就等同擁有管理權限。兩者都表示本系統目前不適合直接暴露到公開網路。
 
 ---
 

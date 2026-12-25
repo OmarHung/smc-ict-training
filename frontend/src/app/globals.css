@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens：整個平台的顏色、字級、間距、圓角都只在這裡定義。
+ *
+ * 之後的頁面請一律使用這些 token 產生的 utility（bg-surface、text-muted、
+ * gap-gutter、rounded-card…），不要在元件裡寫死色碼或尺寸。
+ * Tailwind 預設的色票、字級、圓角與陰影已經移除，確保畫面只會用到這一套。
+ *
+ * 風格：深色、資訊密度高的研究終端機。
+ * - 卡片比底色更暗，用色階而不是外框區分層次。
+ * - 綠 / 紅只用在語意狀態（正常 / 異常，之後的多 / 空、盈 / 虧）。
+ * - accent 只用來標示「目前選取的項目」，而且只是一條 1px 的線。
+ */
+@theme {
+  /* ---- 顏色 ---- */
+  --color-*: initial;
+
+  --color-ground: #171719; /* 頁面底色（側邊欄、狀態列、畫布共用） */
+  --color-surface: #131217; /* 卡片 */
+  --color-raised: #212023; /* 卡片內的標籤、骨架、按下的控制項 */
+
+  --color-border: #222224; /* 結構線：側邊欄與狀態列的邊界 */
+  --color-rule: #1b1a1f; /* 卡片內的列分隔線 */
+  --color-control: #3a3a3e; /* 可互動控制項的外框，比結構線亮一階 */
+
+  --color-ink: #ffffff; /* 主要文字與數字 */
+  --color-secondary: #bdbdc0; /* 次要文字 */
+  --color-muted: #8a8c92; /* 標籤、說明、未啟用的項目（對比仍高於 4.5:1） */
+
+  --color-accent: #4a8ad6; /* 選取標記與鍵盤焦點 */
+
+  --color-positive: #44a282;
+  --color-positive-ink: #5fc39c;
+  --color-positive-bg: #1b2828;
+  --color-negative: #e5566f;
+  --color-negative-bg: #2c1a20;
+  --color-warning: #d9a441;
+  --color-warning-bg: #2a2416;
+
+  /* ---- 字級（字級 / 行高） ---- */
+  --text-*: initial;
+
+  --text-small: 12px; /* 標籤、表頭、狀態標籤 */
+  --text-small--line-height: 16px;
+  --text-body: 13px; /* 內文、表格、導覽 */
+  --text-body--line-height: 20px;
+  --text-card: 16px; /* 卡片標題 */
+  --text-card--line-height: 24px;
+  --text-section: 20px; /* 區段標題、重點數字 */
+  --text-section--line-height: 28px;
+  --text-title: 26px; /* 頁面標題 */
+  --text-title--line-height: 32px;
+
+  /* ---- 圓角與陰影 ---- */
+  --radius-*: initial;
+
+  --radius-chip: 4px;
+  --radius-card: 6px;
+  --radius-control: 999px;
+
+  --shadow-*: initial;
+
+  --shadow-card: 0 12px 28px rgb(0 0 0 / 0.2); /* 只有卡片可以用 */
+
+  /* ---- 版面尺寸（以 4px 為基準的間距仍然可以用數字 utility） ---- */
+  --spacing-gutter: 24px; /* 卡片之間，水平與垂直共用 */
+  --spacing-canvas: 32px; /* 畫布四周的留白 */
+  --spacing-card: 20px; /* 卡片內距 */
+  --spacing-sidebar: 240px;
+  --spacing-topbar: 64px;
+  --spacing-row: 42px; /* 表格列高 */
+  --spacing-nav-row: 34px; /* 導覽列高 */
+  --spacing-control: 34px; /* 按鈕等控制項高度 */
+}
+
+/* 字型由 next/font 以 CSS 變數注入；中文字交給系統內建的繁體中文字型。 */
+@theme inline {
+  --font-sans:
+    var(--font-public-sans), "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui,
+    sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* 所有數字與識別碼（價格、延遲、版本、標的代碼）都用等寬字型，上下對齊。 */
+@utility figure {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-ground);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--color-control);
+  }
+}
+
+/* 手機上內文放大一級，維持可讀性與可點擊的大小。 */
+@media (max-width: 640px) {
+  :root {
+    --text-body: 14px;
+  }
+}

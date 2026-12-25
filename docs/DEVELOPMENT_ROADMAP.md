@@ -3,7 +3,7 @@
 > 本文件記錄**實際進度**。狀態欄只有在「程式碼完成 + 測試通過 + 實際執行驗證過」之後才會標示為 ✅。
 > 尚未動工的項目一律標示 ⬜，不會把規劃寫成已完成。
 
-最後更新：2026-12-25（Phase 1 後端完成並驗證；前端驗證中）
+最後更新：2026-12-26（Phase 1 完成並驗證）
 
 狀態圖例：✅ 已完成並驗證　🟡 進行中　⬜ 尚未開始
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | Repository 結構、Docker Compose、PostgreSQL、Redis | 無 | ✅ Phase 1 |
 | FastAPI、SQLAlchemy、Alembic、Health Check | 無 | ✅ Phase 1 |
-| Next.js 前端骨架、Basic Dashboard | 無 | 🟡 Phase 1（驗證中） |
+| Next.js 前端骨架、Basic Dashboard | 無 | ✅ Phase 1 |
 | 市場資料收集（OKX adapter、回補、增量同步、品質檢查） | 無 | ⬜ Phase 2 |
 | SMC / ICT 規則引擎、多時間框架分析 | 無 | ⬜ Phase 3 |
 | Setup 偵測、特徵工程、標籤、資料集 | 無 | ⬜ Phase 4 |
@@ -54,7 +54,7 @@
 
 ## 3. 各階段任務與驗收
 
-### Phase 1 — Project Foundation 🟡
+### Phase 1 — Project Foundation ✅
 
 | 任務 | 狀態 |
 |---|---|
@@ -69,7 +69,7 @@
 | 管理金鑰驗證（`X-API-Key`，fail closed）、Rate limit | ✅ |
 | Celery worker 與 `system.ping` 工作 | ✅ |
 | 實盤下單防護：`LIVE_TRADING_ENABLED=true` 時拒絕啟動 | ✅ |
-| Next.js 骨架、設計系統、Basic Dashboard、server-side proxy | 🟡 驗證中 |
+| Next.js 骨架、設計系統、Basic Dashboard、server-side proxy | ✅ |
 | 測試：單元 + 整合（migration 往返、model/migration 一致性） | ✅ |
 
 **驗收標準**：可以使用 Docker Compose 啟動整個系統，並正常完成資料庫連線及 API Health Check。
@@ -188,4 +188,23 @@ status=ok  database=ok (PostgreSQL 16.16)  migrations=ok (revision 0001 head)  r
 2. 正式映像檔（不含開發依賴）缺少 kombu Redis transport 需要的 `packaging`，導致 worker 啟動失敗 → 列為明確依賴。
 3. Docker Compose 會對未啟用 profile 的服務做變數插值 → `GRAFANA_ADMIN_PASSWORD` 列為必填，而不是退回預設密碼。
 
-前端：驗證中，完成後補上結果。
+前端（2026-12-26）：
+
+```
+$ cd frontend && pnpm lint          → 無錯誤
+$ pnpm typecheck                    → 通過
+$ pnpm test                         → 30 個檔案、260 個測試通過
+$ pnpm build                        → `/` 靜態、`/api/v1/[...path]` 動態
+
+$ docker compose up -d              → frontend Up（127.0.0.1:3000，容器使用者 node）
+GET  /                              → 200；HTML 內搜尋不到管理金鑰
+GET  /api/v1/health（經 proxy）      → status=ok
+POST /api/v1/market/sync（跨站）     → 403 CROSS_SITE_REQUEST_BLOCKED
+POST /api/v1/market/sync（同源）     → 202（管理金鑰由 proxy 在伺服器端附加）
+POST 後端 :8000（不帶金鑰）           → 401
+```
+
+另以瀏覽器實際開啟總覽頁：四個元件狀態、設定、模組路線圖都來自後端的真實回應，console 無錯誤。
+
+前端的已知限制（詳見 `docs/operations/DEPLOYMENT.md` 第 8 節）：沒有使用者登入；
+連得到前端連接埠的人都能透過 proxy 送出帶管理金鑰的寫入請求，因此連接埠只綁定 `127.0.0.1`。

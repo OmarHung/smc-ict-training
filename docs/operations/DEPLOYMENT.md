@@ -189,3 +189,9 @@ make frontend-check   # 前端 lint + 測試 + 建置
 - Redis 未設定密碼，只適合目前「僅綁定 127.0.0.1 + Compose 內部網路」的部署方式。
 - Rate limit 為行程內實作；若以多個 API 行程部署，需改為以 Redis 為後端。
 - 沒有 TLS、沒有使用者帳號系統；管理金鑰是唯一的權限機制。**不適合直接暴露在公開網路上。**
+- **前端沒有登入機制。** 寫入請求由前端的 server-side proxy 代為附上管理金鑰，所以「連得到前端連接埠的人」就等同擁有管理權限。
+  前端連接埠因此只綁定 `127.0.0.1`；若要讓其他機器使用，必須先在前面加上有身分驗證的反向代理。
+- 前端 proxy 會拒絕來自其他網站的寫入請求（依 `Sec-Fetch-Site` / `Origin` 判斷），但不帶這些標頭的非瀏覽器用戶端（curl、腳本）不在此防護範圍內。
+- 經過前端 proxy 的請求在後端的 rate limit 中會被視為同一個來源。
+- 前端 proxy 不跟隨後端的重新導向（避免金鑰被帶到其他主機）；API 路徑結尾多一個 `/` 會得到 `502 BACKEND_REDIRECT_BLOCKED`。
+- 前端的 Content-Security-Policy 是靜態的，`script-src` 含 `'unsafe-inline'`（改用 nonce 會讓所有頁面變成動態渲染，目前未採用）。
