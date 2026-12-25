@@ -3,7 +3,7 @@
 > 本文件記錄**實際進度**。狀態欄只有在「程式碼完成 + 測試通過 + 實際執行驗證過」之後才會標示為 ✅。
 > 尚未動工的項目一律標示 ⬜，不會把規劃寫成已完成。
 
-最後更新：2026-12-26（Phase 1、Phase 2 完成並驗證；Phase 3 規則引擎進行中）
+最後更新：2026-12-26（Phase 1、Phase 2、Phase 3 完成並驗證；Phase 4 尚未開始）
 
 狀態圖例：✅ 已完成並驗證　🟡 進行中　⬜ 尚未開始
 
@@ -20,7 +20,7 @@
 | FastAPI、SQLAlchemy、Alembic、Health Check | 無 | ✅ Phase 1 |
 | Next.js 前端骨架、Basic Dashboard | 無 | ✅ Phase 1 |
 | 市場資料收集（OKX adapter、回補、增量同步、品質檢查） | 無 | ✅ Phase 2 |
-| SMC / ICT 規則引擎、多時間框架分析 | 無 | 🟡 Phase 3（後端完成並驗證；前端進行中） |
+| SMC / ICT 規則引擎、多時間框架分析 | 無 | ✅ Phase 3 |
 | Setup 偵測、特徵工程、標籤、資料集 | 無 | ⬜ Phase 4 |
 | ML 訓練、評估、SHAP、MLflow、Model Registry | 無 | ⬜ Phase 5 |
 | Event-driven 回測、績效分析、基準比較 | 無 | ⬜ Phase 6 |
@@ -110,7 +110,7 @@
 | 1m K 線 | 程式支援，但**尚未實際下載**（約 52 萬根 / 年 / 標的） | 需要時自行回補 |
 | 透過 API 上傳檔案匯入 | 未實作，只有命令列工具 | 檔案上傳會擴大攻擊面，目前沒有需求 |
 
-### Phase 3 — SMC / ICT Rule Engine 🟡
+### Phase 3 — SMC / ICT Rule Engine ✅
 
 | 任務 | 狀態 |
 |---|---|
@@ -127,12 +127,14 @@
 | 以合成 K 線建立可預期結果的測試、資料洩漏測試（含真實 OKX K 線） | ✅ |
 | 分析結果寫入資料庫（`analysis_runs` 與十張結果資料表）、背景執行 | ✅ |
 | API：`/analysis/run`、`/analysis/runs`、`/analysis/runs/{id}`、`/analysis/structure`、`/analysis/liquidity`、`/analysis/order-blocks`、`/analysis/fvg`、`/analysis/premium-discount`、`/analysis/sessions`、`/analysis/snapshot` | ✅ |
-| 稽核紀錄（建立分析） | ✅ |
+| `POST /analysis/runs/{id}/retry`：重新執行沒有完成的分析；worker 啟動時標記被中斷的分析；單次分析的時間上限 | ✅ |
+| 稽核紀錄（建立分析、重新執行） | ✅ |
 | 文件：`docs/concepts/SMC_RULES.md`（規則的實際定義與參數） | ✅ |
-| 前端：分析頁、K 線圖疊加分析結果 | 🟡 進行中 |
+| 前端：分析頁（建立分析、分析紀錄與重新執行、多時間框架快照） | ✅ |
+| 前端：K 線圖疊加 Swing、BOS / CHoCH / MSS、FVG、Order Block / Breaker、流動性、Premium / Discount、交易時段、Kill Zone / Macro；圖層個別開關、點選標記查看明細 | ✅ |
 
 **驗收標準**：使用已知的合成 K 線案例可以產生預期的結構分析結果，並可繪製在前端圖表。
-**驗收結果**：前半（合成 K 線案例產生預期的結果）已達成；前端圖表進行中。見第 5 節「驗證紀錄」。
+**驗收結果**：已達成。合成 K 線案例產生預期的結果（自動化測試）；真實 OKX K 線的分析結果可以繪製在前端圖表（在瀏覽器實際操作確認）。見第 5 節「驗證紀錄」。
 
 **規格書有列、但這個階段沒有做的項目**（如實列出，不視為完成）：
 
@@ -146,6 +148,10 @@
 | 刪除、清除分析結果 | 沒有 API，也沒有自動清除 | Phase 8 |
 | 1m K 線的分析 | 程式支援，但**沒有實際執行過**（資料庫裡沒有 1m 資料） | 需要時先回補 1m K 線 |
 | 成交量分布、Tick、委託簿相關的判定 | 未實作；所有規則只用 OHLCV | 目前沒有對應的資料 |
+| 圖表上的 Entry、Stop Loss、Take Profit | **未實作**。目前沒有 Setup，所以沒有進場與出場價位可以畫 | Phase 4 的 Setup 偵測完成後加入 |
+| 圖表上的開盤價（Daily Open、Midnight Open）、Displacement 標記 | API 有資料，圖表沒有畫 | 需要時再加 |
+| 結果查詢的分頁 | 沒有游標分頁；超過筆數上限時回應會標示 `truncated`，要分段查詢 | 需要時再加 |
+| 前端的端對端（E2E）自動化測試 | 沒有；前端有單元與元件測試，瀏覽器操作是手動驗證的 | 之後的階段視需要加入 |
 
 ### Phase 4 — Setup & Dataset Engine ⬜
 
@@ -495,6 +501,50 @@ POST /analysis/run（history_size = 10^30）                → 422
 **中斷與復原**（實際操作）：送出 ETH 5m 的分析 → 4 秒後強制結束 worker（`docker compose kill worker`）
 → 分析停在 `running`、資料庫裡沒有它的任何結果 → 重新啟動 worker，啟動時把它標成 `failed`（訊息說明是執行中斷）
 → `POST …/retry` → `succeeded`、`attempts` = 2，結果 252,738 筆、輸入檢查碼與先前那次相同。
+
+#### 前端：分析頁與 K 線圖疊加（2026-12-26）
+
+```
+$ cd frontend && pnpm lint          → 通過
+$ pnpm typecheck                    → 通過
+$ pnpm test:coverage                → 98 個測試檔、1,123 個測試通過
+                                      Statements 98.37%、Branches 97.26%、Functions 98.72%、Lines 98.34%
+$ docker compose up -d --build frontend（映像檔內執行 next build）→ 成功
+```
+
+在瀏覽器（獨立的測試 profile）對真實資料實際操作並確認：
+
+| 操作 | 結果 |
+|---|---|
+| 開啟「SMC / ICT 分析」頁 | 多時間框架快照顯示 BTC-USDT-SWAP 五個時間框架各自的 `as_of`、偏向、結構、Premium / Discount、Sweep、MSS、FVG；分析紀錄列出 16 次分析與各類結果的筆數 |
+| 分析紀錄裡被中斷而失敗的分析 → 按「重新執行」 | 狀態由失敗變為執行中，約 20 秒後變為完成（`attempts` = 2、252,738 筆結果）；`audit_logs` 多一筆 `analysis.run.retry` |
+| 開啟「K 線圖」頁（BTC-USDT-SWAP 1H） | K 線上疊加 BOS / CHoCH / MSS 標記、FVG 與 Order Block 色塊；資訊列顯示規則版本、設定識別碼、`analysed_until` 與分析的 id |
+| 逐一打開 Swing、流動性、Premium / Discount、交易時段、Kill Zone / Macro | 各圖層出現對應的標記（HH / HL / LH / LL、PDH / PDL 與時段高低點的水平線、Dealing Range 與 OTE、時段方框） |
+| 點選一根有標記的 K 線 | 明細列出該位置的 MSS、BOS、FVG、Inverse FVG、Order Block：發生時間、確認時間、價格或區間、判斷依據（層級、突破前的趨勢、是否有 Displacement、是否在 Sweep 之後…）、狀態、規則版本與設定識別碼 |
+| 點選 asia 時段的方框 | 明細的開始 / 結束時間與高低點（47,277.7 / 46,890.0）與 API 回傳的內容相同 |
+| 勾選「隱藏已回測的區域」 | 只剩仍未被回測的區域，圖面明顯變乾淨 |
+| 切換到 15m | 重新載入 K 線與該時間框架的分析結果 |
+| 切換到 1m（資料庫裡沒有 1m 資料） | 顯示「還沒有 K 線資料」，圖上沒有任何標記 |
+| 瀏覽器主控台 | 沒有錯誤訊息 |
+
+另外，前端實作時以真實資料逐一核對過：五個時間框架的時段方框所涵蓋的 K 線，最高與最低價都等於後端回報的 `high` / `low`
+（這一項是實作過程中的檢查，檢查用的腳本沒有保留在 repo 裡）。
+
+**只有自動化測試涵蓋、沒有在瀏覽器實際操作到的情況**（如實列出）：
+
+- 「有 K 線、但還沒有完成的分析」時的空狀態（目前十個標的 × 時間框架都已經分析過）。
+- 結果被筆數上限截斷時的提示（預設載入的 1,000 根 K 線範圍內沒有超過 5,000 筆的類別）。
+- 在前端的表單建立新的分析（這次的分析都是用 API 建立的；表單送出的請求格式有元件測試）。
+- 進階設定（JSON）輸入錯誤時的訊息、後端回報錯誤時的顯示。
+- 往左捲動載入更早的 K 線之後，疊加結果跟著更新。
+
+**前端目前的限制**：
+
+- 全部圖層打開時標記很多、文字會互相重疊；預設只開 BOS / CHoCH / MSS、FVG、Order Block。
+- 寬度太窄的時段方框不顯示名稱（例如 1H 圖上一小時的 Macro），要點選才看得到。
+- 圖層的開關狀態不會保存，重新整理後回到預設。
+- 沒有 `as_of` 的操作介面：圖表顯示的是分析結束時的狀態；要看過去某個時刻的狀態只能用 API。
+- 前端沒有使用者登入（見 `frontend/README.md`）；服務只綁定在 127.0.0.1。
 
 #### 過程中發現並修正的問題
 

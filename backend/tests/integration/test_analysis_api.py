@@ -819,8 +819,10 @@ async def test_results_are_404_until_an_analysis_has_finished(
 
     response = await api_client.get(f"/api/v1/analysis/{path}", params=TARGET)
 
+    error = response.json()["error"]
     assert response.status_code == 404
-    assert "分析" in response.json()["error"]["message"]
+    assert "分析" in error["message"]
+    assert error["details"] == {"reason": "NO_COMPLETED_ANALYSIS"}  # 與「標的不存在」區分
 
 
 async def test_named_run_must_be_finished_and_belong_to_the_target(
@@ -1059,6 +1061,7 @@ async def test_snapshot_combines_the_latest_run_of_each_timeframe(
     assert snapshot["timeframes"]["1H"]["bias"] == "bearish"
     assert snapshot["timeframes"]["1H"]["as_of"] == iso(hourly[-1].close_time)
     assert snapshot["market_bias"] == "bearish"  # 預設以最大的時間框架為準
+    assert snapshot["bias_timeframes"] == ["1H"]
     assert snapshot["timestamp"] == iso(hourly[-1].close_time)
 
 
@@ -1077,6 +1080,7 @@ async def test_snapshot_bias_is_neutral_when_the_chosen_timeframes_disagree(
     )
 
     assert response.json()["data"]["market_bias"] == "neutral"
+    assert response.json()["data"]["bias_timeframes"] == ["15m", "1H"]
     assert missing.status_code == 422  # 指定的時間框架沒有分析結果
 
 
@@ -1084,5 +1088,8 @@ async def test_snapshot_is_404_without_any_finished_analysis(
     api_client: AsyncClient, seeded: int
 ) -> None:
     response = await api_client.get("/api/v1/analysis/snapshot", params={"symbol": SYMBOL})
+    unknown = await api_client.get("/api/v1/analysis/snapshot", params={"symbol": "NOPE-USDT-SWAP"})
 
     assert response.status_code == 404
+    assert response.json()["error"]["details"] == {"reason": "NO_COMPLETED_ANALYSIS"}
+    assert (unknown.status_code, unknown.json()["error"]["details"]) == (404, None)

@@ -612,6 +612,7 @@ curl "http://127.0.0.1:8000/api/v1/analysis/runs?symbol=BTC-USDT-SWAP&timeframe=
 | `config_fingerprint` | 規則設定的識別碼 |
 | `result_counts` | 各類結果的筆數（`fair_value_gaps` 含 Inverse FVG，`order_blocks` 含 Breaker） |
 | `summary` | 分析結束時的狀態摘要；欄位定義見 SMC_RULES.md 第 10.1 節 |
+| `bars_processed` / `missing_bars` | 只有 `succeeded` 的分析才有意義。尚未完成或失敗的分析這兩個欄位是 0，**不代表**沒有缺漏 |
 | `attempts` | 執行過幾次（重新執行會增加） |
 | `error_message` | 失敗的原因。非預期的錯誤只顯示錯誤類別，細節在 worker 的日誌 |
 
@@ -689,7 +690,7 @@ curl "http://127.0.0.1:8000/api/v1/analysis/runs?symbol=BTC-USDT-SWAP&timeframe=
 
 | 情況 | 回應 |
 |---|---|
-| 標的不存在；這個標的 × 時間框架還沒有完成的分析；`run_id` 不存在或不屬於這個標的 × 時間框架 | 404 `NOT_FOUND` |
+| 標的不存在；這個標的 × 時間框架還沒有完成的分析；`run_id` 不存在或不屬於這個標的 × 時間框架 | 404 `NOT_FOUND`。「還沒有完成的分析」時 `details` 為 `{"reason": "NO_COMPLETED_ANALYSIS"}`，其餘情況 `details` 為 `null` |
 | `run_id` 指定的分析尚未完成或已失敗 | 409 `RUN_NOT_READY` |
 | 時間沒有時區、時間框架不支援、`limit` 超出範圍、`start` 晚於 `as_of`、名稱含不允許的字元 | 422 `VALIDATION_ERROR` |
 
@@ -865,6 +866,7 @@ curl "http://127.0.0.1:8000/api/v1/analysis/snapshot?symbol=BTC-USDT-SWAP&bias_t
   "symbol": "BTC-USDT-SWAP",
   "timestamp": "2026-12-25T16:45:00Z",
   "market_bias": "neutral",
+  "bias_timeframes": ["1D", "4H"],
   "timeframes": {
     "5m":  { "run_id": "…", "as_of": "2026-12-25T16:45:00Z", "bias": "bearish", "…": "…" },
     "15m": { "run_id": "…", "as_of": "2026-12-25T16:45:00Z", "bias": "bearish", "…": "…" },
@@ -879,14 +881,16 @@ curl "http://127.0.0.1:8000/api/v1/analysis/snapshot?symbol=BTC-USDT-SWAP&bias_t
 
 - 每個時間框架取**最新一次完成的分析**的摘要（欄位與 `summary` 相同，另加 `run_id`）。
 - `market_bias`：指定的時間框架方向全部一致才有方向；不一致或有任何一個還不知道時為 `neutral`；
-  全部都不知道時為 `null`。
+  全部都不知道時為 `null`。`bias_timeframes` 列出實際用來決定它的時間框架。
+- 摘要裡「最近發生」的項目（Sweep、MSS、Displacement、FVG）看的是最後 20 根 K 線，定義見 SMC_RULES.md 第 10.1 節。
 - **各時間框架的 `as_of` 可能不同**：它們來自各自獨立的分析，資料範圍與規則設定也可能不同。
   `timestamp` 是其中最晚的一個。使用前請確認每個時間框架的 `as_of`。
 - 這個 endpoint 只描述「各分析結束時」的狀態，不支援查詢過去的時刻。
   需要某個過去時刻的多時間框架狀態時（例如建立訓練資料），必須逐根執行引擎，
   見 SMC_RULES.md 第 10 節。
 
-錯誤：標的不存在、或沒有任何完成的分析 → 404；`bias_timeframes` 指定的時間框架沒有完成的分析 → 422。
+錯誤：標的不存在、或沒有任何完成的分析 → 404（後者的 `details` 為 `{"reason": "NO_COMPLETED_ANALYSIS"}`）；
+`bias_timeframes` 指定的時間框架沒有完成的分析 → 422。
 
 ---
 

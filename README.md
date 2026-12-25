@@ -16,7 +16,7 @@
 |---|---|---|
 | 1 | Project Foundation | ✅ 已完成並驗證 |
 | 2 | Market Data Engine | ✅ 已完成並驗證（後端、資料收集頁、K 線圖） |
-| 3 | SMC / ICT Rule Engine | 🟡 後端已完成並驗證（規則引擎、分析 API）；前端進行中 |
+| 3 | SMC / ICT Rule Engine | ✅ 已完成並驗證（規則引擎、分析 API、分析頁、K 線圖疊加） |
 | 4 | Setup & Dataset Engine | ⬜ 尚未開始 |
 | 5 | ML Training | ⬜ 尚未開始 |
 | 6 | Backtesting | ⬜ 尚未開始 |
@@ -31,6 +31,9 @@
 - 對已下載的 K 線執行 SMC / ICT 分析：Swing、BOS / CHoCH / MSS、Displacement、FVG、Order Block / Breaker、
   流動性與 Sweep、Premium / Discount / OTE、交易時段與 Kill Zone。每個概念的定義都可以用參數調整。
 - 查詢任何過去時刻「當時已經確認」的分析結果（`as_of`）——分析不使用未來的資料，並有測試驗證。
+- 在前端建立與重新執行分析、查看多時間框架的摘要，並在 K 線圖上疊加分析結果
+  （Swing、BOS / CHoCH / MSS、FVG、Order Block、流動性、Premium / Discount、交易時段、Kill Zone / Macro）；
+  每個圖層可以個別開關，點選標記可以看到它的時間、價格區間、判斷依據、規則版本與狀態。
 
 **目前還不能做的事**：ICT 進場模型（Silver Bullet、Judas Swing…）、Setup 偵測、訓練、回測、Paper Trading（Phase 4–8）。
 規則引擎只輸出偵測結果，**不產生交易訊號，也沒有經過獲利能力的驗證**。
@@ -89,6 +92,7 @@ curl "http://127.0.0.1:8000/api/v1/analysis/snapshot?symbol=BTC-USDT-SWAP"      
 curl "http://127.0.0.1:8000/api/v1/analysis/fvg?symbol=BTC-USDT-SWAP&timeframe=1H&open_only=true&limit=20"
 ```
 
+同樣的操作也可以在前端的「SMC / ICT 分析」頁進行；結果會疊加在「K 線圖」頁。
 規則的定義與可調整的參數見 [docs/concepts/SMC_RULES.md](docs/concepts/SMC_RULES.md)。
 
 ### 沒有網路時

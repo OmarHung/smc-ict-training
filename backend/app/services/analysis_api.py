@@ -67,6 +67,8 @@ from app.workers.analysis_tasks import RUN_ANALYSIS_TASK
 
 ANALYSIS_AUDIT_ACTION = "analysis.run.request"
 RETRY_AUDIT_ACTION = "analysis.run.retry"
+# 404 的 `details.reason`：標的存在，但還沒有任何完成的分析（與「標的不存在」區分）
+NO_COMPLETED_ANALYSIS = {"reason": "NO_COMPLETED_ANALYSIS"}
 UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
@@ -306,7 +308,8 @@ async def resolve_run(
         latest = await db.scalar(latest_succeeded_run_stmt(target.id, timeframe))
         if latest is None:
             raise NotFoundError(
-                f"{symbol} {timeframe.value} 尚未有完成的分析，請先以 POST /analysis/run 建立"
+                f"{symbol} {timeframe.value} 尚未有完成的分析，請先以 POST /analysis/run 建立",
+                details=NO_COMPLETED_ANALYSIS,
             )
         return RunContext(latest, symbol, exchange_code)
 
@@ -511,7 +514,10 @@ async def get_snapshot(
         if run is not None and run.summary is not None:
             runs[timeframe] = run
     if not runs:
-        raise NotFoundError(f"{symbol} 尚未有完成的分析，請先以 POST /analysis/run 建立")
+        raise NotFoundError(
+            f"{symbol} 尚未有完成的分析，請先以 POST /analysis/run 建立",
+            details=NO_COMPLETED_ANALYSIS,
+        )
 
     chosen = bias_timeframes or [max(runs, key=lambda item: item.delta)]
     missing = [timeframe.value for timeframe in chosen if timeframe not in runs]
@@ -527,6 +533,7 @@ async def get_snapshot(
         market_bias=combine_bias(
             [(runs[timeframe].summary or {}).get("bias") for timeframe in chosen]
         ),
+        bias_timeframes=[timeframe.value for timeframe in chosen],
         timeframes={
             timeframe.value: SnapshotTimeframeOut(run_id=run.id, **(run.summary or {}))
             for timeframe, run in runs.items()

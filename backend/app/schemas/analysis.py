@@ -278,4 +278,6 @@ class SnapshotOut(BaseModel):
     symbol: str
     timestamp: datetime | None
     market_bias: str | None
+    bias_timeframes: list[str]
+    """決定 `market_bias` 的時間框架。"""
     timeframes: dict[str, SnapshotTimeframeOut]
