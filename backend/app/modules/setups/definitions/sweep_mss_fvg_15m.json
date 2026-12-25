@@ -1,0 +1,22 @@
+{
+  "name": "sweep_mss_fvg_15m",
+  "model": "sweep_mss_fvg",
+  "version": "1.0.0",
+  "description": "15m：掃流動性 → MSS → FVG，順著 4H 與 1H 的方向，在 FVG 中點掛單。",
+  "timeframe": "15m",
+  "bias_timeframes": ["4H", "1H"],
+  "directions": ["long", "short"],
+  "sessions": ["london_killzone", "new_york_killzone"],
+  "required": ["htf_bias_aligned", "risk_reward_ok"],
+  "optional": ["favourable_price_zone", "in_session", "fvg_with_displacement", "swept_major_liquidity"],
+  "exclusions": ["stop_too_wide", "stop_too_tight"],
+  "entry": {"level": 0.5},
+  "stop_loss": {"buffer_atr": 0.1, "buffer_pct": 0.0},
+  "take_profit": {"mode": "risk_multiple", "risk_multiple": 2.0},
+  "invalidation": {"opposite_break": "mss"},
+  "min_risk_reward": 1.5,
+  "max_risk_atr": 6.0,
+  "min_risk_atr": 0.3,
+  "max_age_bars": 24,
+  "params": {"max_pattern_bars": 10}
+}

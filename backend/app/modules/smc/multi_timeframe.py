@@ -74,6 +74,12 @@ class MultiTimeframeEngine:
 
     def on_bar(self, timeframe: Timeframe, bar: Bar) -> list[EngineEvent]:
         engine = self.engine(timeframe)
+        if bar.close_time - bar.open_time != timeframe.delta:
+            # 收盤時間標錯的 K 線（例如整根 1H 的開高低收卻標成 15 分鐘後收盤）會被提早看到
+            raise ValueError(
+                f"{timeframe.value} K 線的長度不對：開盤 {bar.open_time.isoformat()}、"
+                f"收盤 {bar.close_time.isoformat()}，應該相隔 {timeframe.delta}"
+            )
         if self._clock is not None and bar.close_time < self._clock:
             raise ValueError(
                 f"{timeframe.value} K 線的收盤時間 {bar.close_time.isoformat()} "

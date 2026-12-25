@@ -102,6 +102,11 @@ class LiquidityBook:
     def intact_levels(self) -> list[LiquidityLevel]:
         return [level for level in self.levels() if level.status is LiquidityStatus.INTACT]
 
+    def nearest_intact(self, side: LiquiditySide) -> LiquidityLevel | None:
+        """這一側離現價最近、尚未被取走的價位（上方取最低的、下方取最高的）；沒有則為 None。"""
+        heap = self._buy_heap if side is LiquiditySide.BUY_SIDE else self._sell_heap
+        return self._levels[heap[0][1]] if heap else None
+
     def last_raid_time(self, side: LiquiditySide) -> datetime | None:
         """這一側的流動性最近一次被取走（Raid 或 Sweep）的時間。"""
         return self._last_raid[side]

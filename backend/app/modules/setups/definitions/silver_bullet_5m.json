@@ -1,0 +1,25 @@
+{
+  "name": "silver_bullet_5m",
+  "model": "silver_bullet",
+  "version": "1.0.0",
+  "description": "5m：Silver Bullet 時間窗內的第一個 FVG，順著 1H 的方向，必須在時間窗結束前成交。",
+  "timeframe": "5m",
+  "bias_timeframes": ["1H"],
+  "directions": ["long", "short"],
+  "required": ["htf_bias_aligned", "risk_reward_ok"],
+  "optional": ["favourable_price_zone", "fvg_with_displacement", "after_sweep"],
+  "exclusions": ["stop_too_wide", "stop_too_tight"],
+  "entry": {"level": 0.0},
+  "stop_loss": {"buffer_atr": 0.1, "buffer_pct": 0.0},
+  "take_profit": {"mode": "risk_multiple", "risk_multiple": 2.0},
+  "invalidation": {"opposite_break": "mss"},
+  "min_risk_reward": 1.5,
+  "max_risk_atr": 6.0,
+  "min_risk_atr": 0.5,
+  "max_age_bars": 12,
+  "params": {
+    "windows": ["silver_bullet_london", "silver_bullet_am", "silver_bullet_pm"],
+    "first_only": true,
+    "sweep_lookback": 12
+  }
+}

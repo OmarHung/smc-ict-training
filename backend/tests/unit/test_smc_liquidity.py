@@ -7,6 +7,7 @@ import pytest
 
 from app.core.timeframes import Timeframe
 from app.modules.smc.config import LiquidityConfig
+from app.modules.smc.engine import SmcEngine
 from app.modules.smc.liquidity import LiquidityBook, PeriodLevels
 from app.modules.smc.types import (
     Bar,
@@ -22,7 +23,7 @@ from app.modules.smc.types import (
     SwingLabel,
     SwingPoint,
 )
-from tests.fixtures.bars import bar_time, close_time, make_bar
+from tests.fixtures.bars import bar_time, close_time, make_bar, random_walk_bars
 
 pytestmark = pytest.mark.unit
 
@@ -668,3 +669,20 @@ class TestPreviousPeriodLevels:
 
         assert all(events == [] for events in per_bar)
         assert book.levels() == []
+
+
+class TestNearestIntactLevel:
+    def test_nearest_level_matches_a_scan_of_all_intact_levels(self) -> None:
+        engine = SmcEngine()
+
+        for bar in random_walk_bars(600, seed=4):
+            engine.on_bar(bar)
+            for side in LiquiditySide:
+                intact = [level for level in engine.intact_liquidity() if level.side is side]
+                nearest = engine.nearest_liquidity(side)
+                if not intact:
+                    assert nearest is None
+                    continue
+                pick = min if side is LiquiditySide.BUY_SIDE else max
+                assert nearest is not None
+                assert nearest.price == pick(level.price for level in intact)

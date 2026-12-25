@@ -1,0 +1,20 @@
+{
+  "name": "breaker_retest_1h",
+  "model": "breaker_retest",
+  "version": "1.0.0",
+  "description": "1H：失效的 Order Block 轉成的 Breaker，順著 4H 的方向，在區域近端掛單等回測。",
+  "timeframe": "1H",
+  "bias_timeframes": ["4H"],
+  "directions": ["long", "short"],
+  "required": ["htf_bias_aligned", "risk_reward_ok"],
+  "optional": ["favourable_price_zone", "breaker_external", "after_sweep"],
+  "exclusions": ["stop_too_wide"],
+  "entry": {"level": 0.0},
+  "stop_loss": {"buffer_atr": 0.1, "buffer_pct": 0.0},
+  "take_profit": {"mode": "risk_multiple", "risk_multiple": 2.0},
+  "invalidation": {"opposite_break": "mss"},
+  "min_risk_reward": 1.5,
+  "max_risk_atr": 5.0,
+  "max_age_bars": 48,
+  "params": {"sweep_lookback": 20}
+}

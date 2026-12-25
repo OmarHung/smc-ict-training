@@ -144,12 +144,28 @@ class SmcEngine:
     def dealing_range(self) -> DealingRange | None:
         return self._dealing_range.current
 
+    @property
+    def atr(self) -> float | None:
+        """到最後一根已處理的 K 線為止（含）的 ATR；資料還不夠時為 None。"""
+        return self._atr.value
+
+    def recent_bars(self, count: int) -> list[Bar]:
+        """最近 `count` 根已處理的 K 線（由舊到新）；最多回溯到 `history_size`。"""
+        if count < 1:
+            raise ValueError("count 必須 >= 1")
+        history = self._history
+        return [history[index] for index in range(max(len(history) - count, 0), len(history))]
+
     def trend(self, scope: Scope) -> Direction | None:
         """這一層結構目前的趨勢方向；還沒有任何突破時為 None。"""
         return self._structures[scope].trend
 
     def zones(self) -> list[Zone]:
         return self._zones.zones()
+
+    def zone(self, zone_id: int) -> Zone:
+        """以 id 取得價格區域目前的狀態。"""
+        return self._zones.get(zone_id)
 
     def open_zones(self) -> list[Zone]:
         return self._zones.open_zones()
@@ -159,6 +175,14 @@ class SmcEngine:
 
     def intact_liquidity(self) -> list[LiquidityLevel]:
         return self._liquidity.intact_levels()
+
+    def nearest_liquidity(self, side: LiquiditySide) -> LiquidityLevel | None:
+        """這一側離現價最近、尚未被取走的流動性價位；沒有則為 None。"""
+        return self._liquidity.nearest_intact(side)
+
+    def session_category(self, name: str) -> str:
+        """時段的類別：session、killzone 或 macro。"""
+        return self._sessions.category(name)
 
     def active_sessions(self, moment: datetime) -> tuple[str, ...]:
         return self._sessions.active(moment)
@@ -180,8 +204,13 @@ class SmcEngine:
         )
 
     def open_prices(self) -> dict[str, OpenPrice]:
-        """每個開盤價（Midnight Open、Daily Open……）最近一次的值。"""
-        return dict(self._opens.latest)
+        """目前有效的開盤價（Midnight Open、Daily Open……）。
+
+        只包含「到最後一根 K 線為止仍是最近一次」的；已經過期的不列入
+        （見 `OpeningPrices.current`）。
+        """
+        last_bar = self.last_bar
+        return self._opens.current(last_bar.open_time) if last_bar else {}
 
     def pending_swings(self, scope: Scope) -> list[PendingSwing]:
         """尚未確認的 Swing 候選。只供顯示；不屬於分析結果，不可用於特徵或交易決策。"""

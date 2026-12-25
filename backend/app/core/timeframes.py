@@ -11,6 +11,17 @@ _SECONDS_PER_MINUTE = 60
 _SECONDS_PER_HOUR = 3600
 _SECONDS_PER_DAY = 86400
 
+# 系統接受的年份。更極端的時間換算成 UTC、或再往前後推算（暖機、觀察視窗）時，
+# 會超出 datetime 可以表示的範圍；真實的市場資料也不會落在這個範圍之外
+MIN_YEAR = 2000
+MAX_YEAR = 2100
+UNSUPPORTED_TIME_MESSAGE = f"時間必須介於 {MIN_YEAR} 年與 {MAX_YEAR} 年之間"
+
+
+def is_supported_time(moment: datetime) -> bool:
+    """只看 `moment` 自己標示的年份，不做時區換算——換算本身就可能超出範圍。"""
+    return MIN_YEAR <= moment.year < MAX_YEAR
+
 
 def ensure_utc(moment: datetime) -> datetime:
     """確認 datetime 帶有時區並轉成 UTC；不接受 naive datetime。"""

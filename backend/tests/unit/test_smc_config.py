@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, time
+from typing import Any
 
 import pytest
 
@@ -24,7 +25,7 @@ from app.modules.smc.config import (
     StructureConfig,
     SwingConfig,
 )
-from app.modules.smc.config_io import config_from_dict
+from app.modules.smc.config_io import MAX_DEPTH, config_from_dict
 
 pytestmark = pytest.mark.unit
 
@@ -300,6 +301,37 @@ class TestOversizedInput:
 
         assert len(str(error.value)) < 500
         assert len(str(unknown_key.value)) < 500
+
+    @pytest.mark.parametrize("depth", [MAX_DEPTH + 1, 5000])
+    def test_deeply_nested_input_is_rejected_without_exhausting_the_stack(self, depth: int) -> None:
+        nested: Any = 1
+        for _ in range(depth):
+            nested = {"a": nested}
+
+        with pytest.raises(ValueError, match="巢狀") as error:
+            config_from_dict({"swing": nested})
+
+        assert len(str(error.value)) < 500
+
+    def test_nesting_up_to_the_limit_is_left_to_the_later_checks(self) -> None:
+        nested: Any = 1
+        for _ in range(MAX_DEPTH - 1):
+            nested = [nested]
+
+        with pytest.raises(ValueError, match="未知的設定"):
+            config_from_dict({"nope": nested})
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"session": {"sessions": [{"name": "lon\u0000don"}]}},
+            {"swing\u0000": {}},
+        ],
+    )
+    def test_text_with_a_nul_character_is_rejected(self, payload: dict[str, Any]) -> None:
+        """PostgreSQL 的 JSONB 不能存 NUL；設定會連同結果一起儲存，所以在這裡就拒絕。"""
+        with pytest.raises(ValueError, match="NUL"):
+            config_from_dict(payload)
 
 
 class TestNegativeZero:

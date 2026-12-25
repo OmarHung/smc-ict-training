@@ -299,6 +299,75 @@ class TestOpeningPrices:
         assert tracker.latest["daily_open"].price == 124  # 第二天 00:00 的那一根
         assert "midnight_open" not in tracker.latest
 
+    def test_open_stays_current_until_the_next_one_is_due(self) -> None:
+        tracker = OpeningPrices(SessionConfig(opens=(self.DAILY,)))
+        bars = [
+            make_bar(i, 100 + i, 110 + i, 90 + i, 105 + i, timeframe=Timeframe.H1)
+            for i in range(24)
+        ]
+        for bar in bars:
+            tracker.update(bar)
+
+        current = tracker.current(bars[-1].open_time)  # 當天 23:00
+
+        assert current["daily_open"].price == 100
+
+    def test_open_is_not_current_once_the_next_one_was_due_without_a_bar(self) -> None:
+        # 隔天 00:00 的那一根缺漏：昨天的開盤價不可以當成今天的
+        tracker = OpeningPrices(SessionConfig(opens=(self.DAILY,)))
+        bars = [
+            make_bar(i, 100 + i, 110 + i, 90 + i, 105 + i, timeframe=Timeframe.H1)
+            for i in range(27)
+            if i != 24
+        ]
+        for bar in bars:
+            tracker.update(bar)
+
+        assert tracker.latest["daily_open"].price == 100  # 仍然記得昨天的
+        assert tracker.current(bars[-1].open_time) == {}
+
+    def test_midnight_open_on_4h_bars_stops_being_current_when_winter_time_starts(self) -> None:
+        # 2026-11-01 06:00 UTC 起是冬令時間：紐約午夜從 04:00 UTC 變成 05:00 UTC，4H K 線對不上
+        tracker = OpeningPrices(SessionConfig(opens=(self.MIDNIGHT,)))
+        bars = [
+            make_bar(
+                i,
+                100 + i,
+                110 + i,
+                90 + i,
+                105 + i,
+                timeframe=Timeframe.H4,
+                start=utc(2026, 10, 31),
+            )
+            for i in range(15)
+        ]
+
+        is_current = []
+        for bar in bars:
+            tracker.update(bar)
+            is_current.append("midnight_open" in tracker.current(bar.open_time))
+
+        # 第 1 根（10/31 04:00）起有午夜開盤價；第 13 根（11/2 04:00 UTC = 紐約 11/1 23:00）時
+        # 11/1 的仍是目前這一個；第 14 根（11/2 08:00 UTC）時 11/2 的午夜已經過了卻沒有 K 線
+        assert is_current == [False] + [True] * 13 + [False]
+
+    def test_open_at_a_local_time_skipped_by_daylight_saving_keeps_the_previous_one(self) -> None:
+        # 2026-03-08 紐約 02:00 直接跳到 03:00：那一天沒有 02:30，前一天的仍是最近一次
+        half_past_two = OpenDefinition("early_open", NEW_YORK, time(2, 30))
+        tracker = OpeningPrices(SessionConfig(opens=(half_past_two,)))
+        bars = [
+            make_bar(
+                i, 100 + i, 110 + i, 90 + i, 105 + i, timeframe=Timeframe.M15, start=utc(2026, 3, 7)
+            )
+            for i in range(96 * 2)
+        ]
+        for bar in bars:
+            tracker.update(bar)
+
+        current = tracker.current(bars[-1].open_time)
+
+        assert current["early_open"].time == utc(2026, 3, 7, 7, 30)  # 3/7 02:30 EST
+
     def test_unknown_timezone_is_rejected_when_the_open_is_defined(self) -> None:
         with pytest.raises(ValueError, match="時區"):
             OpenDefinition("mars_open", "Mars/Olympus", time(0, 0))

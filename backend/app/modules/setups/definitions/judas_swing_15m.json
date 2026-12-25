@@ -1,0 +1,25 @@
+{
+  "name": "judas_swing_15m",
+  "model": "judas_swing",
+  "version": "1.0.0",
+  "description": "15m：Kill Zone 裡對亞洲時段高低點的假突破，在被掃的價位掛單等回測，目標是時段另一端。",
+  "timeframe": "15m",
+  "bias_timeframes": ["4H"],
+  "directions": ["long", "short"],
+  "required": ["risk_reward_ok"],
+  "optional": ["htf_bias_aligned", "beyond_open"],
+  "exclusions": ["htf_bias_opposed", "stop_too_tight"],
+  "entry": {"level": 1.0},
+  "stop_loss": {"buffer_atr": 0.1, "buffer_pct": 0.0},
+  "take_profit": {"mode": "structure", "risk_multiple": 2.0},
+  "invalidation": {"opposite_break": "mss"},
+  "min_risk_reward": 1.5,
+  "min_risk_atr": 0.3,
+  "max_age_bars": 16,
+  "params": {
+    "reference_sessions": ["asia"],
+    "windows": ["london_killzone", "new_york_killzone"],
+    "max_session_age_hours": 12.0,
+    "open_name": "midnight_open"
+  }
+}

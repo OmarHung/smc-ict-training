@@ -8,8 +8,9 @@
 """
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from types import MappingProxyType
+from zoneinfo import ZoneInfo
 
 from app.core.timeframes import ensure_utc
 from app.modules.smc.config import SessionConfig, SessionDefinition
@@ -81,6 +82,26 @@ class SessionTracker:
         return closed
 
 
+# 往回找幾天：日光節約時間跳過的當地時間那一天沒有這個時刻，要再往前一天
+_OCCURRENCE_LOOKBACK_DAYS = 2
+
+
+def latest_occurrence(local_time: time, zone: ZoneInfo, at: datetime) -> datetime | None:
+    """`at`（含）之前，當地時間最近一次正好是 `local_time` 的時刻。
+
+    日光節約時間跳過的那個當地時間，當天沒有這個時刻；重複的那一小時取較晚的一次。
+    """
+    today = at.astimezone(zone).date()
+    moments: list[datetime] = []
+    for days_back in range(_OCCURRENCE_LOOKBACK_DAYS + 1):
+        wall = datetime.combine(today - timedelta(days=days_back), local_time, tzinfo=zone)
+        for fold in (0, 1):
+            moment = wall.replace(fold=fold).astimezone(UTC)
+            if moment <= at and moment.astimezone(zone).time() == local_time:
+                moments.append(moment)
+    return max(moments, default=None)
+
+
 class OpeningPrices:
     """固定時刻的開盤價（Midnight Open、Daily Open……）。
 
@@ -98,6 +119,21 @@ class OpeningPrices:
     def latest(self) -> Mapping[str, OpenPrice]:
         """每個開盤價最近一次的值。"""
         return MappingProxyType(self._latest)
+
+    def current(self, as_of: datetime) -> dict[str, OpenPrice]:
+        """到 `as_of` 為止仍然是「目前這一個」的開盤價。
+
+        下一次的時刻已經過了卻沒有 K 線在那時開盤（資料缺漏，或時間框架對不上）時，
+        上一次的開盤價已經過期，不列入——不會把昨天（甚至幾個月前）的當成今天的。
+        """
+        found: dict[str, OpenPrice] = {}
+        for definition, zone in self._definitions:
+            opened = self._latest.get(definition.name)
+            if opened is None:
+                continue
+            if opened.time == latest_occurrence(definition.time, zone, as_of):
+                found[definition.name] = opened
+        return found
 
     def update(self, bar: Bar) -> list[OpenPrice]:
         found: list[OpenPrice] = []

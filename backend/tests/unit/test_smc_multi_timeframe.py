@@ -1,11 +1,13 @@
 """多時間框架：依收盤時間合併，小週期永遠看不到尚未收盤的大週期 K 線。"""
 
+from dataclasses import replace
+
 import pytest
 
 from app.core.timeframes import Timeframe
 from app.modules.smc.config import SmcConfig, SwingConfig
 from app.modules.smc.multi_timeframe import MultiTimeframeEngine, merge_bars
-from app.modules.smc.types import EventType
+from app.modules.smc.types import Bar, EventType
 from tests.fixtures.bars import make_bar, random_walk_bars
 
 pytestmark = [pytest.mark.unit, pytest.mark.leakage]
@@ -13,7 +15,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.leakage]
 M15, H1 = Timeframe.M15, Timeframe.H1
 
 
-def flat(index: int, timeframe: Timeframe) -> object:
+def flat(index: int, timeframe: Timeframe) -> Bar:
     return make_bar(index, 100.0, 101.0, 99.0, 100.0, timeframe=timeframe)
 
 
@@ -64,6 +66,15 @@ class TestMultiTimeframeEngine:
 
         with pytest.raises(ValueError, match="收盤時間"):
             engines.on_bar(M15, flat(2, M15))  # 00:45 收盤
+
+    def test_bar_that_is_not_as_long_as_its_timeframe_is_rejected(self) -> None:
+        # 帶著整根 1H 的開高低收、收盤時間卻標成開盤後 15 分鐘：等於提早 45 分鐘看到這根 K 線
+        engines = MultiTimeframeEngine({M15: SmcConfig(), H1: SmcConfig()})
+        hourly = flat(0, H1)
+        mislabelled = replace(hourly, close_time=hourly.open_time + M15.delta)
+
+        with pytest.raises(ValueError, match="長度"):
+            engines.on_bar(H1, mislabelled)
 
     def test_higher_timeframe_state_is_never_ahead_of_the_lower_timeframe(self) -> None:
         series = {

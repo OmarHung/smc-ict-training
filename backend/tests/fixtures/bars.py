@@ -6,6 +6,7 @@
 import random
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from itertools import groupby
 
 from app.core.timeframes import Timeframe
 from app.modules.smc.types import Bar
@@ -99,3 +100,24 @@ def random_walk_bars(
                 )
             )
     return bars
+
+
+def aggregate_bars(bars: Sequence[Bar], timeframe: Timeframe, per: int) -> list[Bar]:
+    """把小週期 K 線合成 `timeframe`；不滿 `per` 根的那一根不產生（它還沒收盤）。"""
+    merged: list[Bar] = []
+    for open_time, group in groupby(bars, key=lambda bar: timeframe.floor(bar.open_time)):
+        parts = list(group)
+        if len(parts) != per:
+            continue
+        merged.append(
+            Bar(
+                open_time=open_time,
+                close_time=open_time + timeframe.delta,
+                open=parts[0].open,
+                high=max(part.high for part in parts),
+                low=min(part.low for part in parts),
+                close=parts[-1].close,
+                volume=sum(part.volume for part in parts),
+            )
+        )
+    return merged

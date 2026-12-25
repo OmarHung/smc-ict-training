@@ -1,7 +1,7 @@
 """規則引擎主體：各個偵測器串在一起之後，逐根 K 線回報的結果。"""
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -621,6 +621,22 @@ class TestSessions:
         # 第 5 根的開盤價等於第 4 根的收盤價 99.5 + 0.4
         assert engine.open_prices()["midnight_open"].price == pytest.approx(99.9)
         assert engine.open_prices()["daily_open"].time == self.MONDAY
+
+    def test_open_prices_leave_out_an_open_that_is_no_longer_the_current_one(self) -> None:
+        # 隔天 00:00 的那一根缺漏：昨天的 Daily Open 不可以當成今天的
+        rows = [(100.0 + 0.1 * i, 99.0 + 0.1 * i, 99.5 + 0.1 * i) for i in range(27)]
+        bars = hlc_bars(rows, timeframe=Timeframe.H1, start=self.MONDAY)
+        engine = SmcEngine()
+
+        feed(engine, bars[:24])
+        same_day = engine.open_prices()
+        feed(engine, bars[25:])
+        next_day = engine.open_prices()
+
+        assert same_day["daily_open"].time == self.MONDAY
+        assert "daily_open" not in next_day
+        # 紐約午夜（05:00 UTC）：星期一的到星期二 02:00 UTC 仍是目前這一個
+        assert next_day["midnight_open"].time == self.MONDAY + timedelta(hours=5)
 
     def test_dealing_range_can_follow_the_previous_day(self) -> None:
         config = SmcConfig(premium_discount=PremiumDiscountConfig(source="day"))

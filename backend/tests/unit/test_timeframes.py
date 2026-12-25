@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from app.core.timeframes import Timeframe, ensure_utc, parse_timeframe
+from app.core.timeframes import Timeframe, ensure_utc, is_supported_time, parse_timeframe
 
 pytestmark = pytest.mark.unit
 
@@ -100,6 +100,24 @@ def test_ceil_returns_the_first_open_time_at_or_after_the_moment(
 def test_naive_datetimes_are_rejected() -> None:
     with pytest.raises(ValueError, match="時區"):
         ensure_utc(datetime(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    ("moment", "expected"),
+    [
+        (utc(2000, 1, 1), True),
+        (utc(2099, 12, 31, 23, 59, 59), True),
+        (utc(1999, 12, 31, 23, 59, 59), False),
+        (utc(2100, 1, 1), False),
+        (datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=14))), False),
+        (datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone(timedelta(hours=-12))), False),
+    ],
+)
+def test_only_years_the_system_can_do_arithmetic_on_are_supported(
+    moment: datetime, expected: bool
+) -> None:
+    """極端的時間換算成 UTC 或再往前後推算會超出 datetime 的範圍；判斷本身不可以先出錯。"""
+    assert is_supported_time(moment) is expected
 
 
 @pytest.mark.parametrize(
