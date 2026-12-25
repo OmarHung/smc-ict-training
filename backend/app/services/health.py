@@ -115,7 +115,7 @@ async def build_health_report(session: AsyncSession, settings: Settings) -> Heal
     else:
         migrations = ComponentHealth(status="down", detail="資料庫無法連線，無法檢查 migration")
 
-    redis = await _guarded("redis", lambda: check_redis(settings.redis_url))
+    redis = await _guarded("redis", lambda: check_redis(settings.redis_dsn))
     if redis.status == "ok":
         worker = await _guarded("worker", check_worker)
     else:

@@ -1,5 +1,8 @@
 """資料庫整合測試：migration、constraint 與初始參考資料。"""
 
+from collections.abc import Iterator
+from datetime import timedelta
+
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -11,6 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
+from app.database.session import get_async_engine, get_engine
 from app.models import Base, Exchange, TradingSymbol
 from app.services.bootstrap import ensure_reference_data
 from tests.conftest import alembic_config, ensure_database
@@ -110,3 +114,44 @@ def test_duplicate_symbol_on_the_same_exchange_is_rejected(db_session: Session) 
 
     with pytest.raises(IntegrityError):
         db_session.flush()
+
+
+@pytest.fixture
+def database_defaulting_to_taipei_time(migrated_database: str) -> Iterator[None]:
+    """暫時把測試資料庫的預設時區改成非 UTC，模擬設定不同的資料庫伺服器。"""
+    name = make_url(migrated_database).database
+    admin = create_engine(migrated_database, isolation_level="AUTOCOMMIT", poolclass=NullPool)
+    try:
+        with admin.connect() as connection:
+            connection.execute(text(f"ALTER DATABASE \"{name}\" SET timezone = 'Asia/Taipei'"))
+        yield
+    finally:
+        with admin.connect() as connection:
+            connection.execute(text(f'ALTER DATABASE "{name}" RESET timezone'))
+        admin.dispose()
+
+
+def test_worker_connections_always_use_utc(database_defaulting_to_taipei_time: None) -> None:
+    get_engine.cache_clear()
+    engine = get_engine()
+    try:
+        with engine.connect() as connection:
+            moment = connection.scalar(text("SELECT now()"))
+    finally:
+        engine.dispose()
+        get_engine.cache_clear()
+
+    assert moment.utcoffset() == timedelta(0)
+
+
+async def test_api_connections_always_use_utc(database_defaulting_to_taipei_time: None) -> None:
+    get_async_engine.cache_clear()
+    engine = get_async_engine()
+    try:
+        async with engine.connect() as connection:
+            moment = await connection.scalar(text("SELECT now()"))
+    finally:
+        await engine.dispose()
+        get_async_engine.cache_clear()
+
+    assert moment.utcoffset() == timedelta(0)

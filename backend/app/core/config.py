@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, computed_field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 APP_VERSION = "0.1.0"
@@ -44,14 +44,15 @@ class Settings(BaseSettings):
     postgres_db: str = "smc_ict"
     postgres_user: str = "smc"
     postgres_password: SecretStr = SecretStr("")
-    database_url_override: str | None = Field(default=None, alias="DATABASE_URL")
+    database_url_override: SecretStr | None = Field(default=None, alias="DATABASE_URL")
     db_pool_size: int = 5
     db_max_overflow: int = 10
 
     # ---- Redis / Celery ----
-    redis_url: str = "redis://localhost:6380/0"
-    celery_broker_url: str | None = None
-    celery_result_backend: str | None = None
+    # 連線字串可能內含密碼，一律以 SecretStr 保存，避免出現在 repr、日誌或錯誤輸出中
+    redis_url: SecretStr = SecretStr("redis://localhost:6380/0")
+    celery_broker_url: SecretStr | None = None
+    celery_result_backend: SecretStr | None = None
 
     # ---- API 安全性 ----
     cors_origins: CsvList = ["http://localhost:3000"]
@@ -75,12 +76,14 @@ class Settings(BaseSettings):
     def _parse_csv(cls, value: object) -> object:
         return _split_csv(value)
 
-    @computed_field  # type: ignore[prop-decorator]
     @property
     def database_url(self) -> str:
-        """SQLAlchemy 連線字串（psycopg 3 driver）。"""
+        """SQLAlchemy 連線字串（psycopg 3 driver）。
+
+        刻意不是 pydantic 的 computed field：它內含密碼，不可以出現在 repr 或 model_dump。
+        """
         if self.database_url_override:
-            return self.database_url_override
+            return self.database_url_override.get_secret_value()
         password = self.postgres_password.get_secret_value()
         return (
             f"postgresql+psycopg://{self.postgres_user}:{password}"
@@ -88,12 +91,16 @@ class Settings(BaseSettings):
         )
 
     @property
+    def redis_dsn(self) -> str:
+        return self.redis_url.get_secret_value()
+
+    @property
     def broker_url(self) -> str:
-        return self.celery_broker_url or self.redis_url
+        return (self.celery_broker_url or self.redis_url).get_secret_value()
 
     @property
     def result_backend_url(self) -> str:
-        return self.celery_result_backend or self.redis_url
+        return (self.celery_result_backend or self.redis_url).get_secret_value()
 
 
 @lru_cache

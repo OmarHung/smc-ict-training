@@ -22,7 +22,12 @@ from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.engine import make_url  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
+from sqlalchemy.ext.asyncio import (  # noqa: E402
+    AsyncConnection,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import Session  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
@@ -96,23 +101,75 @@ def db_session(migrated_database: str) -> Iterator[Session]:
 
 
 @pytest_asyncio.fixture
-async def api_client(migrated_database: str) -> AsyncIterator[AsyncClient]:
-    """連到真實測試資料庫的 API client（整合測試用）。"""
+async def async_connection(migrated_database: str) -> AsyncIterator[AsyncConnection]:
+    """整個測試共用一條 async 連線並包在交易中，結束時 rollback。"""
+    engine = create_async_engine(migrated_database, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            transaction = await connection.begin()
+            try:
+                yield connection
+            finally:
+                await transaction.rollback()
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def async_session_factory(
+    async_connection: AsyncConnection,
+) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(
+        bind=async_connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
+
+
+@pytest_asyncio.fixture
+async def async_db(
+    async_session_factory: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncSession]:
+    """測試的 arrange 階段使用：與 API 共用同一個交易，寫入的資料 API 看得到。"""
+    async with async_session_factory() as session:
+        yield session
+
+
+@pytest.fixture(autouse=True)
+def fresh_coverage_cache() -> None:
+    """資料涵蓋範圍有短暫的快取；每個測試都從空的快取開始，互不影響。"""
+    from app.services import market_api
+
+    market_api.clear_coverage_cache()
+
+
+@pytest.fixture
+def dispatched_jobs() -> list[tuple[str, str]]:
+    """假的工作派送器記錄到的 (task 名稱, job id)。"""
+    return []
+
+
+@pytest_asyncio.fixture
+async def api_client(
+    async_session_factory: async_sessionmaker[AsyncSession],
+    dispatched_jobs: list[tuple[str, str]],
+) -> AsyncIterator[AsyncClient]:
+    """連到真實測試資料庫的 API client；背景工作派送改為記錄，不需要 Redis。"""
     from app.database.session import get_db
     from app.main import create_app
+    from app.services.job_dispatch import get_job_dispatcher
 
-    engine = create_async_engine(migrated_database, poolclass=NullPool)
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def override_get_db() -> AsyncIterator[object]:
-        async with session_factory() as session:
+    async def override_get_db() -> AsyncIterator[AsyncSession]:
+        async with async_session_factory() as session:
             yield session
+
+    def fake_dispatch(task_name: str, job_id: str) -> str:
+        dispatched_jobs.append((task_name, job_id))
+        return f"task-{len(dispatched_jobs)}"
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[get_job_dispatcher] = lambda: fake_dispatch
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             yield client
     finally:
         app.dependency_overrides.clear()
-        await engine.dispose()

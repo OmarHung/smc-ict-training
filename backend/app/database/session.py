@@ -21,6 +21,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 
+# 每條連線都固定使用 UTC，不受資料庫伺服器或資料庫本身的預設時區影響：
+# 讀出來的時間一律是 UTC 表示，API 與報告的輸出才會一致。
+CONNECT_ARGS = {"options": "-c timezone=utc"}
+
 
 @lru_cache
 def get_engine() -> Engine:
@@ -31,6 +35,7 @@ def get_engine() -> Engine:
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
         pool_pre_ping=True,
+        connect_args=CONNECT_ARGS,
     )
 
 
@@ -43,6 +48,7 @@ def get_async_engine() -> AsyncEngine:
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
         pool_pre_ping=True,
+        connect_args=CONNECT_ARGS,
     )
 
 

@@ -15,7 +15,7 @@
 | Phase | 內容 | 狀態 |
 |---|---|---|
 | 1 | Project Foundation | ✅ 已完成並驗證 |
-| 2 | Market Data Engine | ⬜ 尚未開始 |
+| 2 | Market Data Engine | 🟡 後端已完成並驗證；前端頁面製作中 |
 | 3 | SMC / ICT Rule Engine | ⬜ 尚未開始 |
 | 4 | Setup & Dataset Engine | ⬜ 尚未開始 |
 | 5 | ML Training | ⬜ 尚未開始 |
@@ -23,8 +23,14 @@
 | 7 | Paper Trading | ⬜ 尚未開始 |
 | 8 | Continuous Learning & Monitoring | ⬜ 尚未開始 |
 
-**目前可以做的事**：以 Docker Compose 啟動整個系統、查看系統健康狀態與設定。
-**目前還不能做的事**：下載市場資料、SMC / ICT 分析、訓練、回測、Paper Trading（Phase 2–8）。
+**目前可以做的事**：
+
+- 以 Docker Compose 啟動整個系統、查看系統健康狀態與設定。
+- 指定標的與日期區間，從 OKX 下載歷史 K 線（回補與增量同步）、合約規格、資金費率，並以 API 查詢。
+- 檢查資料品質（缺漏、重複、不合理的 K 線），匯入 / 匯出 CSV、Parquet、TradingView 檔案。
+
+**目前還不能做的事**：SMC / ICT 分析、Setup 偵測、訓練、回測、Paper Trading（Phase 3–8）。
+**永遠不會做的事**：實盤下單。系統沒有任何下單程式碼，也不需要交易所的 API Key。
 
 詳細任務、驗收標準與驗證紀錄見 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)。
 
@@ -51,6 +57,29 @@ curl http://127.0.0.1:8000/api/v1/health
 | 管理介面 | http://127.0.0.1:3000 |
 | API | http://127.0.0.1:8000 |
 | API 文件 | http://127.0.0.1:8000/docs |
+
+### 下載歷史資料
+
+```bash
+KEY=$(grep '^ADMIN_API_KEY=' .env | cut -d= -f2-)
+
+curl -X POST http://127.0.0.1:8000/api/v1/market/sync \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"symbols":["BTC-USDT-SWAP"],"timeframes":["1H","4H","1D"],
+       "mode":"backfill","start":"2024-01-01T00:00:00Z"}'
+
+curl "http://127.0.0.1:8000/api/v1/market/sync-jobs?limit=10"      # 進度
+curl  http://127.0.0.1:8000/api/v1/market/quality-reports          # 資料品質
+curl "http://127.0.0.1:8000/api/v1/market/candles?symbol=BTC-USDT-SWAP&timeframe=1D&limit=5"
+```
+
+沒有網路時，可以改匯入 repo 內附的真實資料（[`data/raw/demo/`](data/raw/demo/README.md)）：
+
+```bash
+docker compose exec backend python -m scripts.import_candles \
+  --file /workspace/data/raw/demo/okx_BTC-USDT-SWAP_1H_2026-01-01_2026-12-01.parquet \
+  --symbol BTC-USDT-SWAP --timeframe 1H
+```
 
 完整的設定說明、日常操作、備份與疑難排解見 [docs/operations/DEPLOYMENT.md](docs/operations/DEPLOYMENT.md)。
 
@@ -120,6 +149,7 @@ make frontend-check  # 前端：lint + 測試 + 建置
 
 - 整合測試使用獨立的 `<POSTGRES_DB>_test` 資料庫。
 - 測試會驗證：migration 可往返（upgrade → downgrade → upgrade）、ORM model 與 migration 一致。
+- 市場資料的測試使用假的資料來源與 mock transport，不需要網路；另有以 repo 內附的真實資料（`data/raw/demo/`）進行的匯入測試。
 
 ---
 

@@ -3,7 +3,7 @@
 > 本文件記錄**實際進度**。狀態欄只有在「程式碼完成 + 測試通過 + 實際執行驗證過」之後才會標示為 ✅。
 > 尚未動工的項目一律標示 ⬜，不會把規劃寫成已完成。
 
-最後更新：2026-12-26（Phase 1 完成並驗證）
+最後更新：2026-12-26（Phase 1 完成；Phase 2 後端完成並驗證，前端頁面製作中）
 
 狀態圖例：✅ 已完成並驗證　🟡 進行中　⬜ 尚未開始
 
@@ -19,7 +19,7 @@
 | Repository 結構、Docker Compose、PostgreSQL、Redis | 無 | ✅ Phase 1 |
 | FastAPI、SQLAlchemy、Alembic、Health Check | 無 | ✅ Phase 1 |
 | Next.js 前端骨架、Basic Dashboard | 無 | ✅ Phase 1 |
-| 市場資料收集（OKX adapter、回補、增量同步、品質檢查） | 無 | ⬜ Phase 2 |
+| 市場資料收集（OKX adapter、回補、增量同步、品質檢查） | 無 | 🟡 Phase 2（後端 ✅；前端頁面製作中） |
 | SMC / ICT 規則引擎、多時間框架分析 | 無 | ⬜ Phase 3 |
 | Setup 偵測、特徵工程、標籤、資料集 | 無 | ⬜ Phase 4 |
 | ML 訓練、評估、SHAP、MLflow、Model Registry | 無 | ⬜ Phase 5 |
@@ -32,6 +32,7 @@
 - macOS (Apple Silicon)、Docker 29 + Compose v5、Python 3.12（uv 管理）、Node 24 + pnpm 10。
 - 本機 5432 已被既有 PostgreSQL 占用 → Compose 對外連接埠預設改為 **5433**（Postgres）、**6380**（Redis），且只綁定 `127.0.0.1`。
 - OKX 公開市場資料 API 可直接連線（不需要 API Key），已實際取得 `BTC-USDT-SWAP` 合約規格。
+- 檔案讀寫使用 polars 2.2（CSV / Parquet）。
 
 ---
 
@@ -75,19 +76,39 @@
 **驗收標準**：可以使用 Docker Compose 啟動整個系統，並正常完成資料庫連線及 API Health Check。
 **驗收結果**：見本文件第 5 節「驗證紀錄」。
 
-### Phase 2 — Market Data Engine ⬜
+### Phase 2 — Market Data Engine 🟡
 
-- Provider Interface（`MarketDataProvider`）與能力宣告（哪些資料類型實際可取得）
-- OKX adapter：K 線（歷史 + 近期）、合約規格、Funding Rate、Open Interest、Order Book、Ticker
-- Rate limit 管理、重試與斷線恢復
-- 歷史回補、增量同步、同步進度追蹤（`data_sync_jobs`）
-- 資料驗證：重複、缺漏、排序、OHLC 合理性、未收盤 K 線區分
-- 資料品質報告（`data_quality_reports`）
-- CSV / Parquet 匯入
-- API：`/market/candles`、`/market/symbols`、`/market/sync`、`/market/sync-jobs`
-- 前端：資料收集狀態、K 線圖
+| 任務 | 狀態 |
+|---|---|
+| Provider Interface（`MarketDataProvider`）與能力宣告（`DataCapability`） | ✅ |
+| OKX adapter：K 線、合約規格、Funding Rate、Open Interest（快照 + 歷史）、Order Book、Ticker | ✅ |
+| Rate limit 管理、重試（指數退避）、斷線後從進度游標恢復 | ✅ |
+| 歷史回補、增量同步、同步進度追蹤（`data_sync_jobs`） | ✅ |
+| 資料驗證：重複、缺漏、排序、OHLC 合理性、時間對齊、未收盤 K 線區分 | ✅ |
+| 已收盤 K 線不可覆寫；收盤時間未到一律視為未收盤 | ✅ |
+| 資料品質報告（`data_quality_reports`） | ✅ |
+| CSV / Parquet / TradingView 匯入、匯出（命令列） | ✅ |
+| 離線示範資料集（`data/raw/demo/`，真實 OKX 資料） | ✅ |
+| API：`/market/symbols`、`/market/candles`、`/market/sync`、`/market/sync-jobs`、`/market/coverage`、`/market/quality-reports`、`/market/capabilities` | ✅ |
+| 稽核紀錄（建立同步工作、檔案匯入） | ✅ |
+| 前端：資料收集狀態、K 線圖 | 🟡 製作中 |
 
 **驗收標準**：可以指定交易標的及日期區間，下載、儲存及查詢歷史 K 線。
+**驗收結果**：後端已達成，見第 5 節「驗證紀錄」。
+
+**規格書有列、但這個階段沒有做的項目**（如實列出，不視為完成）：
+
+| 項目 | 現況 | 原因 / 之後的安排 |
+|---|---|---|
+| Liquidation Data | 未實作（`capabilities` 回報不支援） | 屬於選用資料；需要時再加入 adapter |
+| Long / Short Ratio | 未實作（同上） | OKX 有對應的 endpoint，尚未接入 |
+| Tick / Trade Data | 未實作 | 資料量大，目前的規則與特徵設計不需要 |
+| Open Interest 歷史、Ticker / Bid / Ask | adapter 可取得並有測試，**尚未接到同步流程與資料表** | Phase 4 需要 OI 特徵、Phase 7 需要即時報價時接入 |
+| Order Book | 只能手動觸發抓一筆快照 | 連續收集在 Phase 7 |
+| 自動排程的增量同步 | 未實作，需手動（或自行以 cron）呼叫 API | Phase 7 與即時資料流程一起實作 |
+| WebSocket 即時資料 | 未實作 | Phase 7 |
+| 1m K 線 | 程式支援，但**尚未實際下載**（約 52 萬根 / 年 / 標的） | 需要時自行回補 |
+| 透過 API 上傳檔案匯入 | 未實作，只有命令列工具 | 檔案上傳會擴大攻擊面，目前沒有需求 |
 
 ### Phase 3 — SMC / ICT Rule Engine ⬜
 
@@ -150,7 +171,7 @@
 |---|---|---|
 | `POSTGRES_PASSWORD`、`ADMIN_API_KEY`、`GRAFANA_ADMIN_PASSWORD` | 必要 | 寫在 `.env`（不提交）。`.env.example` 有產生方式 |
 | OKX API Key | **不需要** | 本系統只使用公開市場資料 API，不需要也不應該設定交易權限的金鑰 |
-| 歷史資料範圍 | 建議決定 | Phase 2 完成後可自行指定回補區間；資料量會直接影響模型可靠度 |
+| 歷史資料範圍 | 建議決定 | 目前已下載：1H / 4H / 1D 自 2024-01-01、5m / 15m 自 2026-01-01（BTC、ETH）。可自行指定回補區間；資料量會直接影響模型可靠度 |
 | TimescaleDB | 選用 | 資料量很大（多年 1m K 線）時再考慮 |
 
 ---
@@ -208,3 +229,130 @@ POST 後端 :8000（不帶金鑰）           → 401
 
 前端的已知限制（詳見 `docs/operations/DEPLOYMENT.md` 第 8 節）：沒有使用者登入；
 連得到前端連接埠的人都能透過 proxy 送出帶管理金鑰的寫入請求，因此連接埠只綁定 `127.0.0.1`。
+
+### Phase 2（2026-12-25 ～ 2026-12-26）
+
+#### 自動化測試
+
+```
+$ cd backend && uv run pytest --cov=app
+429 passed — 覆蓋率 96%（2026-12-26；其中 104 個是進行中的 Phase 3 規則引擎單元測試，其餘 325 個屬於 Phase 1–2）
+$ uv run ruff check app scripts tests             → All checks passed!
+$ uv run bandit -r app scripts -c pyproject.toml  → 無發現
+```
+
+`app/workers/` 已納入覆蓋率計算（Celery task 以直接呼叫的方式測試，不需要 broker）。
+
+測試涵蓋的行為（都使用假的資料來源或 mock transport，不需要網路）：
+
+- 回補：完整下載、重跑不重複、中斷後從游標繼續、早於上市日時自然停止。
+- 增量同步：從最後一根已收盤 K 線接續、把先前未收盤的 K 線更新成最終值、失敗後不留空洞、
+  資料來源每次少給時不留空洞、重新確認更早之前沒被確認到的 K 線。
+- 重複執行防護：工作已在執行時不會被執行第二次；執行結束（成功或失敗）後鎖會釋放。
+- 未收盤：正在形成的 K 線存成未收盤；來源誤標為已收盤但收盤時間未到者仍存成未收盤。
+- 不可變：已收盤的 K 線不被後續同步或匯入覆寫。
+- 驗證：不合理的 OHLC、非有限數值、負值（成交量、張數、quote 成交量、成交筆數）、超出可儲存範圍、
+  時間未對齊都會被拒絕並列入報告。
+- 缺漏偵測：區間頭尾與中間的缺漏、區間邊界未對齊的情況。
+- OKX adapter：分頁參數、回應解析、`code != "0"` 的錯誤、HTTP 429 / 5xx 的重試、rate limit。
+- API：權限（401 / 503）、參數驗證（422）、找不到（404）、派送失敗（503，第一次失敗後不再嘗試）、
+  清單去重與上限、稽核紀錄、錯誤訊息不外洩內部細節。
+- 檔案：CSV / Parquet / TradingView 格式、epoch 單位判斷、時區與日光節約時間、無法解析的資料列、往返一致。
+- 匯入的防護：時間框架不符（兩個方向）、未來的 K 線、任何一列被拒絕時整檔不匯入、
+  沒有 `is_closed` 欄位時最後一根存成未收盤、`--as-of`、反向合約的張數換算。
+- 資料庫連線固定使用 UTC（即使資料庫的預設時區不是 UTC）。
+- 示範資料集：SHA-256 未變、可完整匯入、區間內沒有缺漏。
+
+#### 以真實的 OKX 資料實際執行（Docker Compose）
+
+```
+migrate：0001 → 0002
+POST /api/v1/market/sync（不帶金鑰）→ 401
+POST /api/v1/market/sync（backfill）→ 建立 14 個工作，全部 succeeded（attempts=1、rejected=0）
+```
+
+| 標的 | 時間框架 | 區間起點 | K 線數 |
+|---|---|---|---|
+| BTC-USDT-SWAP / ETH-USDT-SWAP（各） | 1D | 2024-01-01 | 1,090 |
+| 同上 | 4H | 2024-01-01 | 6,538 |
+| 同上 | 1H | 2024-01-01 | 26,152 |
+| 同上 | 15m | 2026-01-01 | 34,432 |
+| 同上 | 5m | 2026-01-01 | 103,295 |
+
+- 合計 343,014 根 K 線；10 個 K 線回補工作從送出到全部完成 2 分 26 秒。
+- 另外同步了合約規格（BTC：面值 0.01 BTC、tick 0.1；ETH：面值 0.1 ETH、tick 0.01）與各 282 筆資金費率（OKX 只保留約 3 個月）。
+- 品質報告：10 份全部 `pass`（缺漏 0、重複 0、不合理 0；每個序列各有 1 根尚未收盤的 K 線）。
+
+後續檢查：
+
+| 檢查 | 結果 |
+|---|---|
+| 重新執行增量同步（10 個工作） | 總筆數不變（343,014）；每個工作 `inserted=0, updated=1`（只更新尚未收盤的那一根） |
+| 主鍵重複的群組數 | 0 |
+| 跨時間框架一致性：把 15m 聚合成 1H，與交易所提供的 1H 比對 | BTC、ETH 各 8,607 個小時，OHLC 與成交量**全部相同** |
+| 對已有資料的資料庫匯入示範 CSV（720 列） | `inserted=0, updated=0, rejected=0`，品質 `pass` |
+| `GET /market/candles`（指定區間） | 回傳正確的 K 線與 `meta` |
+| `POST /market/sync` 帶 `mode=import` | 422 |
+
+程式碼審查修正之後，重建映像再驗證一次（2026-12-26）：
+
+| 檢查 | 結果 |
+|---|---|
+| `GET /api/v1/health` | database / migrations / redis / worker 全部 `ok` |
+| `POST /market/sync`（incremental；請求中刻意放入重複的標的與時間框架） | 建立 10 個工作（重複項目已去除），全部 `succeeded`、`rejected=0` |
+| 上述工作的品質報告 | 10 份全部 `pass`，沒有 `stale_unclosed` |
+| `POST /market/sync`（incremental 帶 `start`） | 422 |
+| 資料庫：收盤時間已過卻仍未收盤的 K 線數 / 主鍵重複的群組數 | 0 / 0（共 343,048 根，其中 10 根正在形成中） |
+| 佇列連不上時的派送（把 broker 指到關閉的連接埠實測） | 單次約 6 秒回報失敗（修正前約 19 秒，且會逐一嘗試每個工作） |
+
+#### 實作過程中確認的 OKX API 行為（2026-12-25 實測，已寫進 adapter 與測試）
+
+- `history-candles` 單次最多 300 根，由新到舊排序；回應包含尚未收盤的最新一根（`confirm=0`）。
+- 只給 `before` 會回傳「最新的資料」而不是「緊接在後的資料」，所以回補必須用 `after` 往更早翻頁。
+- `bar=1D` 是 UTC+8 對齊（UTC 16:00 開盤）；要 UTC 00:00 對齊必須用 `1Dutc`。
+- 錯誤是 HTTP 200 加上 `code != "0"`（例如 51001：標的不存在）。
+- SWAP 的 `baseCcy` / `quoteCcy` 是空字串，要從 `uly` 推導。
+- 資金費率歷史只有約 3 個月。
+
+#### 過程中發現並修正的問題
+
+1. **設定物件的 `repr` 會印出資料庫密碼**（`database_url` 是 pydantic 的 computed field）。測試失敗時 pytest 會印出 fixture 的 `repr`，密碼因此出現在輸出中。
+   修正：`database_url` 改為一般屬性；`DATABASE_URL`、`REDIS_URL`、Celery 的連線字串改為 `SecretStr`；新增測試確保 `repr` / `model_dump` 不含任何憑證。已輪替開發環境的資料庫密碼。
+2. 增量同步原本由新到舊翻頁，失敗後重跑可能留下沒被發現的空洞 → 改為由舊到新。
+3. 同步工作的 `finished_at` 記錄的是開始時刻 → 改為實際結束的時刻。
+4. `find_gaps` 在區間結尾未對齊時少算最後一根 → 修正並加上測試。
+5. 覆蓋率工具預設不追蹤 greenlet 切換之後的程式碼，async 服務層的覆蓋率被低估 → 設定 `concurrency = ["greenlet", "thread"]`。
+6. 同步 API 的 `mode` 原本可以傳入 `snapshot`，會建立一個執行時才失敗的工作 → 只接受 `backfill` / `incremental`。
+
+#### 獨立程式碼審查（2026-12-26）
+
+Phase 2 的後端由另一個審查者（不參與實作、只讀程式碼並在測試資料庫的交易內做實驗）審查，
+結果沒有 CRITICAL，有 2 項 HIGH、7 項 MEDIUM、7 項 LOW。每一項都對照程式碼確認屬實後修正，並補上測試：
+
+| 等級 | 問題 | 修正 |
+|---|---|---|
+| HIGH | 匯入沒有 `is_closed` 欄位的檔案時，匯出當下還在形成的最後一根 K 線會被存成已收盤，之後無法修正 | 新增 `--as-of`（檔案的資料截止時間）；沒有提供時最後一根存成未收盤，之後的同步會確認它 |
+| HIGH | 用錯時間框架或時間格式匯入時，只要有一列有效就會寫入並回報成功，留下永久的錯誤 K 線 | 間隔與時間框架不符、出現未來的 K 線時整檔拒絕；預設任何一列被拒絕就不匯入（`--allow-rejected` 才略過）；epoch 限制在 2000–2100 年 |
+| MEDIUM | 增量同步假設資料來源每次都給滿一整段，來源少給時會留下之後不再被發現的空洞 | 每一段都確認最舊的一根接得上起點，接不上就繼續往回要 |
+| MEDIUM | 比「最後一根已收盤 K 線」更早的未收盤 K 線永遠不會被重新確認，品質報告仍是 `pass` | 增量起點取兩者較早者；收盤時間已過仍未確認的 K 線讓報告變成 `warn`（`stale_unclosed`） |
+| MEDIUM | 品質報告把整個區間的 K 線載入記憶體（一分鐘線數年會耗盡記憶體） | 改為串流讀取，只取需要的兩個欄位 |
+| MEDIUM | Redis 連不上時，每個工作的派送各等約 19 秒，而且逐一嘗試 | 派送不等待 result backend、不重試；第一次失敗後其餘工作直接標記為 `failed` |
+| MEDIUM | 同步失敗的原始例外文字（可能含 SQL 與參數）可以透過不需要金鑰的 GET 讀到 | 只保留市場資料模組自己定義的例外訊息，其他只存類別名稱 |
+| MEDIUM | `timeframes`、`data_types` 沒有上限也不去重複，一個請求可以建立上千個相同的工作 | 三個清單都去重複並設上限 |
+| MEDIUM | 合約張數換算沒有檢查面值的幣別，反向合約會把名目金額存進 base asset 欄位 | 面值不是以 base asset 計價時拒絕換算 |
+| LOW | 回補中斷後恢復，品質報告遺失恢復前被拒絕的筆數 | 以工作紀錄累計的 `rows_rejected` 為準 |
+| LOW | `count_between` 在邊界帶小數秒時差一 | 改用 datetime 運算 |
+| LOW | 增量模式的 `start` 被靜默忽略；未來的 `start` 被接受 | 兩者都回 422 |
+| LOW | 合約張數、quote 成交量、成交筆數不在驗證範圍 | 納入有限值與非負的檢查，並擋下超出可儲存範圍的數值 |
+| LOW | OKX 回應是合法 JSON 但不是物件時拋出未包裝的例外 | 轉成 `ProviderRequestError` |
+| LOW | 連線沒有固定時區 | 每條連線固定使用 UTC |
+| LOW | `/market/coverage` 每次都彙總整張表 | 伺服器端快取 15 秒 |
+
+審查者另外提出 4 個無法離線確認的疑點，處理如下：
+
+| 疑點 | 處理 |
+|---|---|
+| OKX 現貨 K 線的成交量欄位對應可能是錯的 | **屬實**。2026-12-26 實際呼叫確認：現貨的 `vol` 是 base asset 數量、`volCcy` 是 quote 金額（合約則是張數與 base asset 數量）。adapter 已依標的類型分別對應，並以實際回應做成測試。已下載的資料都是合約，不受影響 |
+| 長時間的工作可能被佇列重新投遞並同時執行兩份 | 加上以工作 ID 為鍵的 advisory lock，並把佇列的 visibility timeout 由 1 小時拉長到 12 小時 |
+| OKX `history-candles` 單次是否真的給到 300 根 | 2026-12-25 已實測確認；增量翻頁現在也不再依賴這個假設 |
+| Redis 是「逾時」而不是「拒絕連線」時可能等更久 | 連線逾時設為 3 秒，且第一次失敗後不再嘗試；「逾時」的情況沒有實測 |

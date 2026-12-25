@@ -41,6 +41,41 @@ def test_explicit_database_url_takes_precedence() -> None:
     assert settings.database_url == "postgresql+psycopg://a:b@c:1/d"
 
 
+def test_settings_repr_and_dump_never_expose_credentials() -> None:
+    # 測試失敗輸出、日誌或除錯訊息常會印出設定物件，裡面不可以出現任何密碼
+    settings = make_settings(
+        postgres_password=SecretStr("pg-secret"),
+        redis_url="redis://:redis-secret@cache:6379/0",
+        celery_broker_url="redis://:broker-secret@cache:6379/1",
+        celery_result_backend="redis://:backend-secret@cache:6379/2",
+    )
+
+    exposed = repr(settings) + str(settings.model_dump()) + settings.model_dump_json()
+
+    for secret in ("pg-secret", "redis-secret", "broker-secret", "backend-secret"):
+        assert secret not in exposed
+
+
+def test_explicit_database_url_is_never_exposed() -> None:
+    settings = make_settings(DATABASE_URL="postgresql+psycopg://a:url-secret@c:1/d")
+
+    exposed = repr(settings) + str(settings.model_dump()) + settings.model_dump_json()
+
+    assert "url-secret" not in exposed
+    assert settings.database_url == "postgresql+psycopg://a:url-secret@c:1/d"
+
+
+def test_celery_urls_can_be_overridden_separately() -> None:
+    settings = make_settings(
+        redis_url="redis://cache:6379/0",
+        celery_broker_url="redis://cache:6379/1",
+        celery_result_backend="redis://cache:6379/2",
+    )
+
+    assert settings.broker_url == "redis://cache:6379/1"
+    assert settings.result_backend_url == "redis://cache:6379/2"
+
+
 def test_celery_urls_default_to_redis_url() -> None:
     settings = make_settings(redis_url="redis://cache:6379/2")
 

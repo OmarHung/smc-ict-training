@@ -15,6 +15,7 @@ dependencies = [
     "prometheus-client>=0.21",
     "httpx>=0.28",
     "packaging>=24",
+    "polars>=2.2.0",
 ]
 
 [dependency-groups]
@@ -45,7 +46,8 @@ markers = [
 
 [tool.coverage.run]
 source = ["app"]
-omit = ["app/workers/*"]
+# SQLAlchemy 的 async 透過 greenlet 切換；不設定的話 await 之後的程式碼不會被計入
+concurrency = ["greenlet", "thread"]
 
 [tool.ruff]
 line-length = 100

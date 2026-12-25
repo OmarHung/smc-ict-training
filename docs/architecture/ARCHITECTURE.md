@@ -3,7 +3,7 @@
 > 本文件同時包含「已實作的架構」與「後續階段的設計」。
 > 每一節標題都會標示狀態：**［已實作］** 或 **［設計，尚未實作］**。設計內容在實作時可能調整，調整後會回頭更新本文件。
 
-最後更新：2026-12-25（Phase 1）
+最後更新：2026-12-26（Phase 2）
 
 ---
 
@@ -51,7 +51,7 @@ flowchart LR
     BE -->|"派送工作 / 快取"| RD
     RD --> WK
     WK -->|sync| PG
-    WK -.->|"Phase 2 起"| EX
+    WK -->|"下載市場資料<br/>（rate limit + 重試）"| EX
     MG -->|"alembic upgrade head<br/>+ 初始參考資料"| PG
     PM -->|"/metrics"| BE
     GF --> PM
@@ -76,7 +76,7 @@ backend/app/
   services/      應用層流程（組合 repository 與領域模組）
   repositories/  資料存取（查詢語句集中管理，sync / async 共用同一份語句）
   models/        SQLAlchemy ORM model
-  modules/       領域邏輯：純 Python，不依賴 FastAPI / 資料庫（Phase 2 起）
+  modules/       領域邏輯：純 Python，不依賴 FastAPI / 資料庫
   adapters/      外部系統的實作（交易所 API…），實作 modules 定義的介面
   workers/       Celery 應用程式與工作定義
   core/          設定、日誌、錯誤處理、權限、rate limit、指標
@@ -98,7 +98,7 @@ backend/app/
 
 ## 3. 模組邊界
 
-### 3.1 資料流［設計，Phase 2 起逐步實作］
+### 3.1 資料流［Market Data 已實作；其餘為設計］
 
 ```mermaid
 flowchart TD
@@ -138,7 +138,51 @@ flowchart TD
 | `paper_trading` | 7 | 即時模擬交易 | 即時資料 + 以上所有模組 | 模擬訂單、部位、PnL | 連接實盤下單 |
 | `monitoring` | 8 | 漂移、績效衰退、重新訓練流程 | 預測與實際結果 | 警示、候選模型 | 自動升級未通過門檻的模型 |
 
-### 3.3 四個責任的分離
+### 3.3 Market Data 模組［已實作］
+
+```
+modules/market_data/        純領域邏輯（不碰資料庫、不知道是哪一家交易所）
+  types.py                  不可變的領域型別：Candle、InstrumentSpec、FundingRate…
+  provider.py               MarketDataProvider 介面與能力宣告（DataCapability）
+  validation.py             K 線驗證、去重、缺漏偵測、完整性摘要（串流）、收盤確認
+  backfill.py               翻頁策略：回補（新→舊）、增量（舊→新，逐段確認連續）
+  resilience.py             rate limiter、重試策略
+  candle_files.py           CSV / Parquet 讀寫
+adapters/exchanges/
+  okx.py                    OKX 公開 REST API 的實作（唯一知道 OKX 細節的地方）
+  registry.py               交易所代碼 → provider
+repositories/market_data.py 查詢語句與寫入（upsert）
+services/
+  market_sync.py            同步工作的執行流程（worker 內，同步）
+  market_import.py          檔案匯入
+  market_export.py          檔案匯出
+  market_quality.py         品質報告
+  market_api.py             API 用的查詢與「建立工作 → 派送」（非同步）
+workers/market_tasks.py     Celery 工作：自動重試、從進度游標繼續
+```
+
+**加入新的交易所**只需要：實作 `MarketDataProvider`、在 `registry.py` 註冊、在 `exchanges` 表新增一筆。
+同步流程、驗證、儲存、API 都不需要修改；策略與規則邏輯完全不知道資料來自哪一家交易所。
+
+同步的關鍵設計：
+
+| 設計 | 原因 |
+|---|---|
+| 每抓完一頁就 commit 並更新 `progress_cursor` | 中斷時已完成的部分不會遺失；重跑從游標繼續 |
+| 回補由新到舊、增量由舊到新 | 回補遇到上市日之前沒有資料時自然停止；增量的進度永遠連續，失敗也不會留下沒被發現的空洞 |
+| 已收盤的 K 線不可覆寫（`ON CONFLICT … WHERE is_closed = false`） | 歷史資料是不可變的事實；資料集與回測才能重現 |
+| 收盤時間還沒到 → 一律存成未收盤 | 不信任來源的「已收盤」標記；未收盤的 K 線不會進入任何分析 |
+| 不合理的 K 線被拒絕並記錄，不會被修正或補值 | 系統不產生不存在的市場資料 |
+| 增量同步的每一段都確認「最舊的一根接得上起點」，接不上就繼續往回要 | 不假設資料來源一次就給滿整段；來源每次少給時也不會留下空洞 |
+| 增量同步的起點取「最後一根已收盤」與「最早一根未確認」中較早者 | 先前沒有被確認到的 K 線不會被永遠跳過 |
+| 同一個工作執行期間持有 PostgreSQL advisory lock（獨立連線） | 佇列重複投遞長時間的工作時不會同時執行兩份；worker 異常終止時鎖自動釋放 |
+| 品質報告檢查的是資料庫裡實際存下來的資料，並以串流方式讀取 | 報告反映的是後續分析真正會用到的內容；一分鐘線回補數年也不會耗盡記憶體 |
+| 檔案匯入對可疑的內容一律整檔拒絕（間隔與時間框架不符、未來的 K 線、預設任何一列被拒絕） | 已收盤的 K 線寫入後無法再修正，寧可不匯入 |
+| 寫進工作紀錄的錯誤訊息只保留本模組自己定義的例外內容 | 這個欄位可以透過 API 讀到；資料庫或程式錯誤的文字可能夾帶 SQL 與參數 |
+| 資料庫連線固定使用 UTC | 讀出的時間不受伺服器或資料庫預設時區影響 |
+| 資料來源不支援的資料類型拋出 `UnsupportedDataError` | 明確回報「沒有」，而不是回傳空值或假資料 |
+
+### 3.4 四個責任的分離
 
 ```
 Rule Engine   辨識市場結構、產生 Setup            → 確定性、可重現
@@ -194,11 +238,49 @@ engine.update(closed_candle) -> 新產生的事件
 
 ## 5. 核心資料模型
 
-### 5.1 已實作（Phase 1）
+### 5.1 已實作（Phase 1–2）
 
 ```mermaid
 erDiagram
     exchanges ||--o{ trading_symbols : "has"
+    trading_symbols ||--o{ market_candles : "has"
+    trading_symbols ||--o{ funding_rates : "has"
+    trading_symbols ||--o{ open_interest : "has"
+    trading_symbols ||--o{ order_book_snapshots : "has"
+    trading_symbols ||--o{ data_sync_jobs : "has"
+    data_sync_jobs ||--o{ data_quality_reports : "produces"
+    market_candles {
+        int symbol_id PK
+        string timeframe PK
+        timestamptz open_time PK
+        timestamptz close_time "從這一刻起才算已知"
+        numeric open
+        numeric high
+        numeric low
+        numeric close
+        numeric volume "base asset 數量"
+        bool is_closed "已收盤後不可覆寫"
+        string source
+    }
+    data_sync_jobs {
+        uuid id PK
+        string data_type
+        string timeframe
+        string mode "backfill / incremental / snapshot / import"
+        string status
+        timestamptz progress_cursor
+        int rows_inserted
+        int rows_rejected
+    }
+    data_quality_reports {
+        bigint id PK
+        uuid sync_job_id FK
+        string status "pass / warn / fail"
+        int missing_count
+        int invalid_count
+        jsonb gaps
+        jsonb issues
+    }
     exchanges {
         int id PK
         string code UK
@@ -243,10 +325,10 @@ erDiagram
 ### 5.2 後續階段的資料表分組［設計，尚未實作］
 
 每個階段會新增一支 migration；資料表在該階段實作時才建立，避免出現沒有程式碼使用的空表。
+Market Data 的六張表（`market_candles`、`funding_rates`、`open_interest`、`order_book_snapshots`、`data_sync_jobs`、`data_quality_reports`）已在 Phase 2 建立。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| Market Data | `market_candles`、`funding_rates`、`open_interest`、`order_book_snapshots`、`data_sync_jobs`、`data_quality_reports` | 2 |
 | SMC / ICT | `swing_points`、`market_structures`、`liquidity_zones`、`liquidity_events`、`order_blocks`、`fair_value_gaps`、`premium_discount_zones`、`trading_sessions` | 3 |
 | Setup | `detected_setups` | 4 |
 | Machine Learning | `feature_datasets`、`feature_records`、`labels`、`dataset_versions`、`training_jobs`、`model_registry`、`model_evaluations`、`prediction_records` | 4–5 |
@@ -276,14 +358,14 @@ market_candles → swing_points / market_structures / … → detected_setups
 
 | 項目 | 作法 |
 |---|---|
-| 機密管理 | 全部來自環境變數 / `.env`（已被 `.gitignore` 排除）；程式碼與映像檔內沒有任何機密 |
+| 機密管理 | 全部來自環境變數 / `.env`（已被 `.gitignore` 排除）；程式碼與映像檔內沒有任何機密。密碼與含密碼的連線字串在設定物件中一律是 `SecretStr`，不會出現在 `repr`、`model_dump`、日誌或測試失敗輸出 |
 | 必要機密檢查 | Compose 以 `${VAR:?}` 強制要求；後端啟動時再驗證一次 |
 | 寫入類 API | 需要 `X-API-Key`；伺服器未設定金鑰時一律拒絕（fail closed）；比對使用固定時間比較 |
 | 前端 | 瀏覽器只連 Next.js；金鑰由 server-side proxy 附加（僅限非 GET / HEAD），不使用 `NEXT_PUBLIC_`；proxy 的請求 / 回應標頭採允許清單、拒絕跨站寫入、不跟隨重新導向、限制路徑在 `/api/v1/` 之內 |
 | 網路暴露 | 所有對外連接埠只綁定 `127.0.0.1` |
 | 交易所 | 只使用公開市場資料 API，不需要、也不儲存任何交易所金鑰 |
 | 實盤下單 | 未實作；設定為啟用時拒絕啟動 |
-| 稽核 | `audit_logs` 資料表已建立；高風險操作（啟用模型、啟停 Paper Trading）在對應階段寫入 |
+| 稽核 | 建立同步工作（`market.sync.request`）與檔案匯入（`market.import_candles`，含檔案 SHA-256）都會寫入 `audit_logs`，與業務操作在同一個交易內；啟用模型、啟停 Paper Trading 等操作在對應階段加入 |
 | Rate limit | 行程內滑動視窗（依來源 IP）；多行程部署時需改為 Redis 後端 |
 | 容器 | 以非 root 使用者執行 |
 
@@ -297,3 +379,5 @@ market_candles → swing_points / market_structures / … → detected_setups
 - `GET /api/v1/health`：readiness，實際檢查資料庫、migration 版本、Redis、Celery worker；資料庫異常回 503。
 - `GET /metrics`：Prometheus 格式（HTTP 請求數與延遲，以路由樣板為 label）。
 - 日誌：development 為易讀格式，production 為單行 JSON。
+- 資料同步：每個工作的狀態、進度游標、筆數與錯誤訊息都在 `data_sync_jobs`，可由 `/api/v1/market/sync-jobs` 查詢；資料品質由 `/api/v1/market/quality-reports` 查詢。
+- **尚未實作**：同步失敗或品質異常的主動告警、Grafana 儀表板（Phase 8）。

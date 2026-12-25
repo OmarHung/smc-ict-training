@@ -101,6 +101,90 @@ make health      # readiness health check
 make down        # 停止（保留資料）
 ```
 
+### 下載歷史資料
+
+資料同步是背景工作：送出請求後立即返回，實際下載由 `worker` 執行。
+
+```bash
+KEY=$(grep '^ADMIN_API_KEY=' .env | cut -d= -f2-)
+
+# 回補：合約規格 + 指定時間框架的 K 線
+curl -X POST http://127.0.0.1:8000/api/v1/market/sync \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"symbols":["BTC-USDT-SWAP","ETH-USDT-SWAP"],
+       "timeframes":["15m","1H","4H","1D"],
+       "mode":"backfill","start":"2024-01-01T00:00:00Z"}'
+
+# 之後要補到最新：增量同步（不需要指定時間）
+curl -X POST http://127.0.0.1:8000/api/v1/market/sync \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"symbols":["BTC-USDT-SWAP","ETH-USDT-SWAP"],
+       "timeframes":["15m","1H","4H","1D"],
+       "mode":"incremental","data_types":["candles"]}'
+
+# 進度、已收集的範圍、資料品質
+curl "http://127.0.0.1:8000/api/v1/market/sync-jobs?limit=20"
+curl  http://127.0.0.1:8000/api/v1/market/coverage
+curl  http://127.0.0.1:8000/api/v1/market/quality-reports
+```
+
+- 實測（2026-12-25）：兩個標的 × 5 個時間框架共 10 個工作、343,014 根 K 線，從送出到全部完成 2 分 26 秒（worker 併發數 2）。
+- 資料量參考：1 年的 1m K 線約 52 萬根 / 標的；5m 約 10 萬根。
+- **增量同步目前需要手動觸發**（或自行以 cron 呼叫上面的 API）；自動排程會在 Phase 7 與即時資料流程一起實作。
+- 工作失敗時 `status=failed` 並帶有 `error_message`；重新送出相同的請求即可，已寫入的資料不會重複。
+
+### 匯入與匯出 K 線檔案
+
+支援 CSV（含 TradingView 匯出）與 Parquet。目前只提供命令列工具，沒有上傳檔案的 API。
+
+```bash
+# 匯入（檔案要放在 repo 的 data/ 底下，容器內的路徑是 /workspace/data）
+docker compose exec backend python -m scripts.import_candles \
+  --file /workspace/data/raw/demo/okx_BTC-USDT-SWAP_1H_2026-11-01_2026-12-01.csv \
+  --symbol BTC-USDT-SWAP --timeframe 1H
+
+# 匯出
+docker compose exec backend python -m scripts.export_candles \
+  --symbol BTC-USDT-SWAP --timeframe 1H \
+  --start 2026-11-01T00:00:00Z --end 2026-12-01T00:00:00Z \
+  --out /workspace/data/processed/btc_1h_2026-11.parquet
+```
+
+匯入檔案的格式：
+
+| 項目 | 規則 |
+|---|---|
+| 必要欄位 | 時間（`open_time` / `timestamp` / `datetime` / `time` / `date` / `ts` 擇一）、`open`、`high`、`low`、`close`、`volume`（或 `vol`）；欄位名稱不分大小寫 |
+| 選填欄位 | `volume_contracts`、`quote_volume`、`trade_count`、`is_closed`（或 `confirm`） |
+| 時間格式 | ISO-8601 字串，或 epoch（秒 / 毫秒 / 微秒 / 奈秒，依數值大小自動判斷；必須落在 2000–2100 年之間）。`20260101` 或 `20260101000000` 這類緊湊格式無法與 epoch 區分，會被拒絕 |
+| 時區 | 帶時區的時間會轉成 UTC。**沒有時區的時間必須用 `--timezone`（IANA 名稱，例如 `Asia/Taipei`）指定**，否則該列會被拒絕；換算時會套用該時區的日光節約規則 |
+| 成交量單位 | 預設視為 base asset 數量。若是合約張數，加上 `--volume-unit contracts`，系統會用已同步的合約面值換算。尚未同步合約規格時會拒絕（不會自行假設面值）；合約面值不是以 base asset 計價的合約（例如面值 100 USD 的反向合約）也會拒絕，因為張數 × 面值不是 base asset 數量 |
+| 時間框架必須相符 | K 線之間的最小間隔必須等於 `--timeframe`：把 15m 的檔案當成 1H 匯入、或把 1H 的檔案當成 15m 匯入，整個檔案都會被拒絕。個別沒有對齊邊界的列視為不合理的資料列 |
+| 不可以有未來的 K 線 | 只要有一根 K 線的開盤時間晚於現在，整個檔案都會被拒絕（通常是時間格式或時區弄錯） |
+| 是否已收盤 | 有 `is_closed` 欄位時以它為準。**沒有這個欄位時，系統無法得知最後一根 K 線在匯出當下是否還在形成**：請用 `--as-of` 提供檔案匯出的時間（需帶時區，例如 `--as-of 2026-12-01T02:10:00Z`），收盤時間晚於它的 K 線會存成未收盤；沒有提供時，最後一根 K 線一律存成未收盤，品質報告會是 `warn`（`stale_unclosed`），下一次增量同步會以交易所的資料確認它 |
+
+匯入的行為：
+
+- 已存在且已收盤的 K 線**不會被覆寫**，所以重複匯入是安全的。也因為寫入後無法再修正，匯入對可疑的檔案一律拒絕。
+- 收盤時間還沒到的 K 線會存成「未收盤」，不論檔案怎麼標示。
+- 只要有任何一列無法解析或不合理，**預設整個檔案都不匯入**，並列出前幾個問題。確認要略過那些列時加上 `--allow-rejected`：有效的列會被匯入，被拒絕的列記錄在品質報告的 `issues`（報告狀態為 `fail`），不會被修正或補值。
+- 每次匯入都會建立一筆 `mode=import` 的工作紀錄、一份品質報告，以及一筆含檔案 SHA-256 的稽核紀錄。
+- 整個檔案在同一個交易內寫入：要嘛全部成功，要嘛完全不寫。
+
+repo 內附一份可以直接匯入的真實資料：[`data/raw/demo/`](../../data/raw/demo/README.md)。
+
+### 輪替資料庫密碼
+
+資料庫密碼只在第一次建立 volume 時套用；之後修改 `.env` 不會改變資料庫裡的密碼，要先在資料庫內變更：
+
+```bash
+NEW=$(openssl rand -hex 24)
+printf "ALTER ROLE \"%s\" PASSWORD '%s';\n" "$(grep '^POSTGRES_USER=' .env | cut -d= -f2-)" "$NEW" \
+  | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+# 接著把 .env 的 POSTGRES_PASSWORD 改成 $NEW，再重新建立服務
+docker compose up -d
+```
+
 ### 更新程式碼後
 
 ```bash
