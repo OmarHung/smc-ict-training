@@ -30,10 +30,15 @@ SupportedTime = Annotated[AwareDatetime, AfterValidator(_require_supported_time)
 def _require_storable_text(value: str) -> str:
     if "\x00" in value:
         raise ValueError("不可包含 NUL 字元（\\u0000）")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("不可包含不成對的 Unicode 代理字元（例如 \\ud800）") from None
     return value
 
 
-# 使用者輸入、會存進資料庫的自由文字：資料庫的文字欄位不接受 NUL，在驗證階段就拒絕
+# 使用者輸入、會存進資料庫的自由文字：資料庫的文字欄位不接受 NUL 與不成對的代理字元，
+# 在驗證階段就拒絕
 StorableText = Annotated[str, AfterValidator(_require_storable_text)]
 
 

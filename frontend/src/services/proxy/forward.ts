@@ -11,7 +11,7 @@ export type FetchLike = (input: URL, init: RequestInit) => Promise<Response>;
 /** 這些狀態碼的回應不可以帶 body。 */
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 
-/** `AbortSignal.timeout()` 逾時的時候丟出的錯誤名稱。 */
+/** 逾時的時候丟出的錯誤名稱（和 `AbortSignal.timeout()` 用的一樣）。 */
 const TIMEOUT_ERROR_NAME = "TimeoutError";
 
 function isRedirectStatus(status: number): boolean {
@@ -69,6 +69,13 @@ export async function forwardToBackend(
     );
   }
 
+  // 時間上限只算到後端開始回應（標頭回來）為止。內容可能是一個要傳一陣子的檔案，
+  // 傳到一半不可以因為「等太久」被切斷；`AbortSignal.timeout()` 會連內容一起算，所以不用它。
+  const waiting = new AbortController();
+  const timer = setTimeout(
+    () => waiting.abort(new DOMException("The operation timed out", TIMEOUT_ERROR_NAME)),
+    UPSTREAM_TIMEOUT_MS,
+  );
   let upstream: Response;
   try {
     upstream = await fetchImpl(target.url, {
@@ -78,10 +85,12 @@ export async function forwardToBackend(
       // 不跟隨重新導向，避免管理金鑰被帶到其他主機。
       redirect: "manual",
       cache: "no-store",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: waiting.signal,
     });
   } catch (error) {
     return toUnreachableResponse(error);
+  } finally {
+    clearTimeout(timer);
   }
 
   if (isRedirectStatus(upstream.status)) {

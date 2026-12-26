@@ -35,6 +35,10 @@
 }
 ```
 
+錯誤訊息常會引用呼叫端送來的內容。引用時過長的部分只留開頭並註明原本的長度
+（`message` 最多 2,000 個字元，`details` 裡每一段文字最多 200 個字元），
+無法編成 UTF-8 的字元（不成對的 Unicode 代理字元）以 `?` 取代——回應不會跟著輸入變大，也不會因此送不出去。
+
 ### 錯誤代碼
 
 | HTTP | `error.code` | 說明 |
@@ -47,12 +51,12 @@
 | 409 | `DATASET_NOT_READY` | 指定的資料集版本尚未建好或已失敗，沒有可用的內容 |
 | 409 | `DATASET_ALREADY_BUILT` | 要重新執行的資料集版本已經建好 |
 | 413 | `HTTP_413` | 請求內容超過 1,000,000 bytes。有 `Content-Length` 時不讀內容就拒絕 |
-| 422 | `VALIDATION_ERROR` | 參數驗證失敗。請求欄位的錯誤：`details` 是欄位錯誤清單；規則設定、Setup 定義、資料集配方**內容**的錯誤：`message` 指出是哪個參數，`details` 是 `null` |
+| 422 | `VALIDATION_ERROR` | 參數驗證失敗。請求欄位的錯誤：`details` 是欄位錯誤清單（最多列 50 個，其餘以最後一筆 `type: "truncated"` 說明還有幾個）；規則設定、Setup 定義、資料集配方**內容**的錯誤：`message` 指出是哪個參數，`details` 是 `null` |
 | 422 | `NO_CANDLES` | 要分析（或建置資料集）的範圍內沒有已收盤的 K 線 |
 | 422 | `TOO_MANY_BARS` | 要讀取的 K 線超過單次的上限（`ANALYSIS_MAX_BARS` / `DATASET_MAX_BARS`） |
 | 422 | `EXPORT_TOO_LARGE` | 要匯出的樣本超過單次匯出的上限（50,000 筆） |
 | 429 | `RATE_LIMITED` | 超過速率限制（預設每個來源每分鐘 600 次，`RATE_LIMIT_PER_MINUTE` 可調） |
-| 429 | `EXPORT_BUSY` | 已經有 2 個資料集匯出正在進行，請稍後再試 |
+| 429 | `EXPORT_BUSY` | 已經有 2 個資料集匯出正在進行（從開始產生到檔案送完為止），請稍後再試 |
 | 500 | `INTERNAL_ERROR` | 未預期的錯誤；細節只寫入伺服器日誌 |
 | 503 | `ADMIN_KEY_NOT_CONFIGURED` | 伺服器未設定 `ADMIN_API_KEY`，寫入類操作一律停用 |
 | 503 | `DISPATCH_FAILED` | 背景工作無法排入佇列（Redis 或 worker 異常）；沒送出的工作會被標記為 `failed`，不會假裝已排入。`details` 為 `{"dispatched": [...], "not_dispatched": [...]}`（工作的 id） |
@@ -325,7 +329,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/market/sync \
 | 情況 | 回應 |
 |---|---|
 | 缺少或錯誤的金鑰 | 401 `UNAUTHORIZED` |
-| `backfill` 沒有 `start`、`incremental` 帶了 `start`、`start` 晚於現在、時間沒有時區、`end` ≤ `start`、時間框架不支援、清單超過上限、`mode` 不是 `backfill` / `incremental` | 422 `VALIDATION_ERROR` |
+| `backfill` 沒有 `start`、`incremental` 帶了 `start`、`start` 晚於現在、時間沒有時區、`end` ≤ `start`、時間框架不支援、清單超過上限、`mode` 不是 `backfill` / `incremental`、有不認得的欄位 | 422 `VALIDATION_ERROR` |
 | 標的或交易所不存在 | 404 `NOT_FOUND`（不會建立任何工作） |
 | 無法排入背景佇列 | 503 `DISPATCH_FAILED`。第一個工作派送失敗後不再嘗試其餘的工作：尚未派送的工作全部標記為 `failed`（`error_message` 為「無法派送到背景工作佇列」），在此之前已派送成功的工作不受影響 |
 
@@ -333,7 +337,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/market/sync \
 
 | 參數 | 說明 |
 |---|---|
-| `status` | 選填：`pending` / `running` / `succeeded` / `failed` |
+| `status` | 選填：`pending` / `running` / `succeeded` / `failed`（只接受這四個值，其他回 422） |
 | `symbol` | 選填 |
 | `limit` | 1–200，預設 50；由新到舊 |
 
@@ -507,9 +511,12 @@ CSV / Parquet（含 TradingView 匯出）的匯入與匯出目前只提供命令
   目前**沒有**刪除分析的 API。
 - 單次分析有時間上限（`ANALYSIS_TIME_LIMIT_SECONDS`，預設 1800 秒）。超過時會停止並標記為 `failed`，
   不留下任何結果。
+- 分析超過時間上限 60 秒仍沒有自行停止時（例如卡在等資料庫），worker 會中止它並標記為 `failed`；
+  那時資料庫連線可能還卡在查詢裡，worker 會丟棄那條連線，再用新的連線寫入失敗的狀態。
 - worker 在分析途中被強制結束時，那次分析會停在 `running`。worker **下次啟動時**會把這類分析標記為
-  `failed`（`error_message` 說明是執行中斷），之後可以重新執行。只有執行分析的子行程被結束（例如超過硬性
-  時間上限）而 worker 本身沒有重啟時，不會自動標記；這時直接用 retry，worker 會重新執行它。
+  `failed`（`error_message` 說明是執行中斷），之後可以重新執行。在 worker 重啟**之前**就按了 retry 也可以：
+  沒有人在執行的 `running` 會直接改回 `pending`，重啟後由排隊中的訊息執行，不會先被標成失敗。
+  只有執行分析的子行程被結束（例如超過硬性時間上限）而 worker 本身沒有重啟時，不會自動標記；這時直接用 retry。
 - 已經結束的分析（成功或失敗）不會因為佇列裡多一則訊息就重跑；失敗的分析只有在 retry 之後才會再執行一次。
 
 ### `POST /api/v1/analysis/run` — 建立分析 🔒
@@ -560,7 +567,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/analysis/run \
 | 分析目前的狀態 | 結果 |
 |---|---|
 | `failed` | 改回 `pending`、清除 `error_message` 與 `finished_at`，重新交給 worker |
-| `pending` / `running` | 只重新派送，狀態不變。用在訊息遺失、或 worker 中斷後還沒重啟的情況。分析確實還在執行時，這次派送會被 worker 略過，不會重複執行；多按幾次只是多送幾則訊息，分析結束之後剩下的訊息都會被略過 |
+| `running`，但沒有 worker 在執行它（worker 中斷後還沒重啟，或子行程被強制結束） | 改回 `pending` 再交給 worker；稽核紀錄的 `detail` 多一個 `"abandoned": true`。有沒有人在執行，是看那個分析的 advisory lock 有沒有被持有 |
+| `pending`，或確實還在執行的 `running` | 只重新派送，狀態不變（用在訊息遺失的情況）。還在執行時，這次派送會被 worker 略過，不會重複執行；多按幾次只是多送幾則訊息，分析結束之後剩下的訊息都會被略過 |
 | `succeeded` | 409 `RUN_ALREADY_SUCCEEDED`。要改用別的設定或範圍，請建立新的分析 |
 
 重新執行用的是**原本的設定與範圍**，讀的是**當下**資料庫裡的 K 線；`attempts` 會加 1。
@@ -988,10 +996,13 @@ Setup 來自**資料集的建置**（第 5 節），不是即時偵測：建置�
 - 沒有完成的建置可以用 `POST /datasets/{version_id}/retry` 再執行一次。目前**沒有**刪除資料集的 API。
 - 單次建置有時間上限（`DATASET_TIME_LIMIT_SECONDS`，預設 3600 秒）與讀取量上限
   （`DATASET_MAX_BARS`，預設 1,500,000 根，所有商品與時間框架合計）。超過時標記為 `failed`，不留下任何內容。
-- 建置超過時間上限 60 秒仍沒有自行停止時（例如卡在等資料庫），worker 會中止它並標記為 `failed`；
+- 建置超過時間上限 60 秒仍沒有自行停止時（例如卡在等資料庫），worker 會中止它並標記為 `failed`
+  （那條還卡在查詢裡的資料庫連線會被丟棄，失敗的狀態用新的連線寫入）；
   再過 240 秒還停不下來才強制結束子行程。
 - worker 在建置途中被強制結束時，那個版本會停在 `running`。worker **下次啟動時**會把它標記為 `failed`，
-  之後可以重新執行。只有子行程被強制結束而 worker 本身沒有重啟時，不會自動標記；這時直接用 retry。
+  之後可以重新執行。在 worker 重啟**之前**就按了 retry 也可以：沒有人在建置的 `running` 會直接改回
+  `pending`，重啟後由排隊中的訊息執行，不會先被標成失敗。只有子行程被強制結束而 worker 本身沒有重啟時，
+  不會自動標記；這時直接用 retry。
 - 已經結束的版本（建好或失敗）不會因為佇列裡多一則訊息就重跑；失敗的版本只有在 retry 之後才會再執行一次。
 
 ### `POST /api/v1/datasets/build` — 建立資料集的新版本 🔒
@@ -1042,7 +1053,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/datasets/build \
 |---|---|
 | 缺少或錯誤的金鑰 | 401 `UNAUTHORIZED` |
 | 標的不存在 | 404 `NOT_FOUND` |
-| 名稱格式不對、有不認得的欄位、配方內容不合規則、模組版本不符、說明或配方含有 NUL 字元、巢狀超過 16 層 | 422 `VALIDATION_ERROR` |
+| 名稱格式不對、有不認得的欄位、配方內容不合規則、模組版本不符、說明或配方含有 NUL 字元或不成對的 Unicode 代理字元、巢狀超過 16 層 | 422 `VALIDATION_ERROR` |
 | 請求內容超過 1,000,000 bytes | 413 `HTTP_413` |
 | 規則引擎需要的時間框架沒有已收盤的 K 線，或偵測用的時間框架在 `[start, end)` 內沒有資料 | 422 `NO_CANDLES`（不會建立任何版本） |
 | 需要讀取的 K 線超過上限 | 422 `TOO_MANY_BARS`（不會建立任何版本） |
@@ -1058,7 +1069,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/datasets/build \
 | 版本目前的狀態 | 結果 |
 |---|---|
 | `failed` | 改回 `pending`、清除 `error_message` 與 `finished_at`，重新交給 worker |
-| `pending` / `running` | 只重新派送，狀態不變（訊息遺失，或 worker 中斷）。同一個版本同時只會有一個執行者；多按幾次只是多送幾則訊息，建置結束之後剩下的訊息都會被略過，不會重複建置 |
+| `running`，但沒有 worker 在建置它（worker 中斷後還沒重啟，或子行程被強制結束） | 改回 `pending` 再交給 worker；稽核紀錄的 `detail` 多一個 `"abandoned": true` |
+| `pending`，或確實還在建置的 `running` | 只重新派送，狀態不變（訊息遺失）。同一個版本同時只會有一個執行者；多按幾次只是多送幾則訊息，建置結束之後剩下的訊息都會被略過，不會重複建置 |
 | `succeeded` | 409 `DATASET_ALREADY_BUILT`。要換配方或使用更新的資料，請建立新的版本 |
 
 重新執行用的是**原本的配方**，讀的是**當下**資料庫裡的 K 線；`attempts` 會加 1。
@@ -1175,7 +1187,8 @@ CSV 的時間是 `2026-03-04T00:15:00Z` 的格式；Parquet 的時間是 UTC 的
 | 情況 | 回應 |
 |---|---|
 | 符合條件的樣本超過 50,000 筆 | 422 `EXPORT_TOO_LARGE`；請用 `split` 或 `start` / `end` 分批 |
-| 已經有 2 個匯出正在進行 | 429 `EXPORT_BUSY`；稍後再試 |
+| 已經有 2 個匯出正在進行 | 429 `EXPORT_BUSY`；稍後再試。「進行中」從開始產生算到檔案**送完**為止（產生好的檔案在讀完之前都還佔著伺服器的記憶體） |
+| 檔案 300 秒內沒有被讀完 | 伺服器中止這次下載並關閉連線（收到的內容比 `Content-Length` 少，不是完整的檔案），名額歸還 |
 | `end` ≤ `start`、時間沒有時區或超出 2000–2100 年、`format` / `split` 不認得 | 422 `VALIDATION_ERROR` |
 | 版本還沒建好 | 409 `DATASET_NOT_READY` |
 

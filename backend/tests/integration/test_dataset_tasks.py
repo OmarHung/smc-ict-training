@@ -177,6 +177,28 @@ def test_worker_startup_marks_interrupted_builds_as_failed(db_session: Session) 
     assert "中斷" in (version.error_message or "")
 
 
+def test_retry_made_while_the_worker_was_down_is_not_lost(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    """worker 中斷後、重啟前按了 retry：版本已經改回 pending。
+
+    重啟時的檢查只處理 running，不會把它標成失敗；排隊中的那則訊息接著把它建完。
+    """
+    store_series(db_session, symbol.id)
+    version = pending_version(db_session)
+    version.attempts = 1  # 上一次建置到一半就中斷
+    db_session.commit()
+
+    dataset_tasks.recover_interrupted_builds()
+    result = dataset_tasks.build_dataset_task(str(version.id))
+
+    # 檢查與建置各自關閉過 session，原本的物件已經脫離，要重新讀取
+    stored = db_session.get(DatasetVersion, version.id)
+    assert stored is not None
+    assert result["status"] == "succeeded"
+    assert (stored.status, stored.attempts, stored.error_message) == ("succeeded", 2, None)
+
+
 def test_worker_startup_recovery_never_stops_the_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     def broken_factory() -> None:
         raise RuntimeError("資料庫連不上")

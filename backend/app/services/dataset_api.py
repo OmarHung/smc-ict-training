@@ -52,7 +52,7 @@ from app.services.dataset_build import create_dataset_version
 from app.services.dataset_export import EXPORT_SELECT, MEDIA_TYPES, batch_table, render
 from app.services.dataset_source import load_range, required_timeframes
 from app.services.job_dispatch import JobDispatcher, dispatch_all
-from app.services.job_runner import reopen
+from app.services.job_runner import reopen_if_stopped
 from app.workers.dataset_tasks import BUILD_DATASET_TASK
 
 BUILD_AUDIT_ACTION = "dataset.build.request"
@@ -65,7 +65,8 @@ TOO_MANY_REQUESTS = status.HTTP_429_TOO_MANY_REQUESTS
 MAX_EXPORT_ROWS = 50_000
 # 從資料庫一批讀幾筆樣本：每一批轉成精簡的表格之後才讀下一批
 EXPORT_BATCH_ROWS = 2_000
-# 匯出不需要管理金鑰；同時進行的數量有上限，超過的直接回 429，記憶體用量才有界線
+# 匯出不需要管理金鑰；同時進行的數量有上限，超過的直接回 429，記憶體用量才有界線。
+# 「進行中」算到檔案送完為止：產生好的檔案在客戶端讀完之前都還佔著記憶體
 MAX_CONCURRENT_EXPORTS = 2
 EXPORT_FILENAME_TIME = "%Y%m%dT%H%M%SZ"
 _EXPORT_SLOTS = asyncio.Semaphore(MAX_CONCURRENT_EXPORTS)
@@ -77,6 +78,22 @@ class ExportFile:
     filename: str
     media_type: str
     content: bytes
+
+
+class ExportSlot:
+    """一個匯出名額。拿到的人要在檔案送完（或確定送不出去）之後歸還。"""
+
+    __slots__ = ("_held", "_slots")
+
+    def __init__(self, slots: asyncio.Semaphore) -> None:
+        self._slots = slots
+        self._held = True
+
+    def release(self) -> None:
+        """歸還名額。可以重複呼叫，只有第一次有作用。"""
+        if self._held:
+            self._held = False
+            self._slots.release()
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,8 +334,10 @@ async def retry_build(
     """把沒有完成的建置再交給 worker 一次。
 
     - failed：改回 pending、清掉錯誤訊息，再派送。
-    - pending / running：訊息可能遺失，或 worker 在中途停止——只重新派送，狀態交給 worker 決定
-      （同一個版本同時只會有一個執行者；還在建置中的話，這次派送會被略過）。
+    - running 但沒有執行者（worker 在中途停止、還沒重啟）：同樣改回 pending 再派送，
+      worker 重啟時才不會先把它標成失敗、讓這次重試落空。
+    - pending，或真的還在建置中：只重新派送，狀態交給 worker 決定（同一個版本同時只會有
+      一個執行者；還在建置中的話，這次派送會被略過）。
       多送的訊息不會造成重複執行：worker 只執行還沒結束的版本。
     - succeeded：內容已經存在，不會重建；要換配方或資料，請建立新的版本。
     """
@@ -340,8 +359,7 @@ async def retry_build(
             "要換配方或使用更新的資料，請建立新的版本",
             status_code=status.HTTP_409_CONFLICT,
         )
-    if previous_status == JobStatus.FAILED.value:
-        reopen(version)
+    audit_detail = await reopen_if_stopped(db, version)
     record_audit(
         db,
         actor=actor,
@@ -349,7 +367,7 @@ async def retry_build(
         target_type="dataset_version",
         target_id=str(version.id),
         request_ip=request_ip,
-        detail={"previous_status": previous_status},
+        detail=audit_detail,
     )
     await db.commit()
 
@@ -482,20 +500,34 @@ async def _export(
     )
 
 
-async def export_dataset(
-    db: AsyncSession, version_id: uuid.UUID, *, file_format: ExportFormat, filters: SetupFilter
-) -> ExportFile:
-    """把樣本匯出成檔案。`filters` 只使用 `split`、`start`、`end`。"""
-    if filters.start is not None and filters.end is not None and filters.end <= filters.start:
-        raise AppError("VALIDATION_ERROR", "end 必須晚於 start", status_code=UNPROCESSABLE)
-    if _EXPORT_SLOTS.locked():
+async def _take_export_slot() -> ExportSlot:
+    slots = _EXPORT_SLOTS
+    if slots.locked():
         raise AppError(
             "EXPORT_BUSY",
             f"已經有 {MAX_CONCURRENT_EXPORTS} 個匯出正在進行，請稍後再試",
             status_code=TOO_MANY_REQUESTS,
         )
-    async with _EXPORT_SLOTS:
-        return await _export(db, version_id, file_format, filters)
+    await slots.acquire()  # 上面確認過有空位，這裡不會等待
+    return ExportSlot(slots)
+
+
+async def export_dataset(
+    db: AsyncSession, version_id: uuid.UUID, *, file_format: ExportFormat, filters: SetupFilter
+) -> tuple[ExportFile, ExportSlot]:
+    """把樣本匯出成檔案。`filters` 只使用 `split`、`start`、`end`。
+
+    回傳檔案與它佔用的匯出名額。檔案在送完之前都還在記憶體裡，所以名額由呼叫端在
+    **送完之後**歸還（`ExportSlot.release`）；產生檔案失敗時這裡會自己歸還。
+    """
+    if filters.start is not None and filters.end is not None and filters.end <= filters.start:
+        raise AppError("VALIDATION_ERROR", "end 必須晚於 start", status_code=UNPROCESSABLE)
+    slot = await _take_export_slot()
+    try:
+        return await _export(db, version_id, file_format, filters), slot
+    except BaseException:
+        slot.release()
+        raise
 
 
 # ---- Setup（/analysis/setups）----

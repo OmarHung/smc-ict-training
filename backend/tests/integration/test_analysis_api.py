@@ -32,6 +32,7 @@ from app.workers.analysis_tasks import RUN_ANALYSIS_TASK
 from tests.conftest import TEST_ADMIN_KEY
 from tests.fixtures.analysis import engine_output, priced_bars, store_bars
 from tests.fixtures.bars import bar_time, close_time, ohlc_bars
+from tests.fixtures.job_locks import held_by_a_worker
 from tests.unit.test_smc_engine import SCENARIO, SMALL
 from tests.unit.test_smc_summary import BOTH_SCOPES
 
@@ -491,24 +492,65 @@ async def test_retry_is_recorded_in_the_audit_log(
     assert entry.detail == {"previous_status": "failed"}
 
 
-@pytest.mark.parametrize("stuck_status", ["pending", "running"])
-async def test_run_that_never_finished_is_sent_to_the_worker_again(
+async def test_run_whose_message_was_lost_is_sent_to_the_worker_again(
+    api_client: AsyncClient, seeded: int, dispatched_jobs: list[tuple[str, str]]
+) -> None:
+    run = await created_run(api_client)
+
+    response = await retry(api_client, run["id"], headers=ADMIN)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["data"]["status"] == "pending"
+    assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])] * 2
+
+
+async def test_run_still_running_is_left_alone(
     api_client: AsyncClient,
     async_db: AsyncSession,
     seeded: int,
     dispatched_jobs: list[tuple[str, str]],
-    stuck_status: str,
 ) -> None:
-    """訊息遺失（pending）或 worker 中斷（running）：再送一次，狀態交給 worker 決定。"""
+    """有 worker 正在執行：只多送一則訊息（會被略過），狀態不動。"""
     run = await created_run(api_client)
-    await async_db.execute(update(AnalysisRun).values(status=stuck_status))
+    await async_db.execute(update(AnalysisRun).values(status="running", attempts=1))
+    await async_db.commit()
+
+    with held_by_a_worker(run["id"]):
+        response = await retry(api_client, run["id"], headers=ADMIN)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["data"]["status"] == "running"
+    assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])] * 2
+    entry = (
+        await async_db.scalars(select(AuditLog).where(AuditLog.action == "analysis.run.retry"))
+    ).one()
+    assert entry.detail == {"previous_status": "running"}
+
+
+async def test_run_abandoned_by_a_stopped_worker_goes_back_to_pending(
+    api_client: AsyncClient,
+    async_db: AsyncSession,
+    seeded: int,
+    dispatched_jobs: list[tuple[str, str]],
+) -> None:
+    """worker 中斷後還沒重啟：狀態是 running 但沒有人在跑。
+
+    改回 pending，worker 重啟時的檢查就不會把它標成失敗、讓這次重試白按。
+    """
+    run = await created_run(api_client)
+    await async_db.execute(update(AnalysisRun).values(status="running", attempts=1))
     await async_db.commit()
 
     response = await retry(api_client, run["id"], headers=ADMIN)
 
     assert response.status_code == 202, response.text
-    assert response.json()["data"]["status"] == stuck_status
+    data = response.json()["data"]
+    assert (data["status"], data["attempts"]) == ("pending", 1)
     assert dispatched_jobs == [(RUN_ANALYSIS_TASK, run["id"])] * 2
+    entry = (
+        await async_db.scalars(select(AuditLog).where(AuditLog.action == "analysis.run.retry"))
+    ).one()
+    assert entry.detail == {"previous_status": "running", "abandoned": True}
 
 
 async def test_finished_run_cannot_be_run_again(
@@ -556,6 +598,7 @@ async def test_retry_that_cannot_be_dispatched_leaves_the_run_failed(
     stored = (await async_db.scalars(select(AnalysisRun))).one()
     await async_db.refresh(stored)
     assert (stored.status, stored.error_message) == ("failed", DISPATCH_FAILED_MESSAGE)
+    assert stored.finished_at is not None
 
 
 # ---- 分析紀錄 ----

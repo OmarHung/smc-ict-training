@@ -4,6 +4,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from sqlalchemy import update
@@ -31,6 +32,7 @@ class DispatchableJob(Protocol):
     status: str
     task_id: str | None
     error_message: str | None
+    finished_at: datetime | None
 
 
 def celery_dispatch(task_name: str, job_id: str) -> str:
@@ -101,6 +103,10 @@ async def _mark_not_dispatched(db: AsyncSession, job: DispatchableJob) -> None:
     await db.execute(
         update(model)
         .where(model.id == job.id, model.status == JobStatus.PENDING.value)
-        .values(status=JobStatus.FAILED.value, error_message=DISPATCH_FAILED_MESSAGE)
+        .values(
+            status=JobStatus.FAILED.value,
+            error_message=DISPATCH_FAILED_MESSAGE,
+            finished_at=datetime.now(UTC),
+        )
         .execution_options(synchronize_session=False)
     )

@@ -23,7 +23,9 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.core.jobs import JobStatus
 from app.models import AuditLog, DatasetVersion
+from app.repositories.datasets import SetupFilter
 from app.repositories.market_data import find_symbol
+from app.schemas.dataset import ExportFormat
 from app.services import dataset_api
 from app.services.bootstrap import ensure_reference_data
 from app.services.dataset_build import DatasetBuildError, build_dataset
@@ -40,6 +42,7 @@ from tests.fixtures.dataset_db import (
     make_recipe,
     store_series,
 )
+from tests.fixtures.job_locks import held_by_a_worker
 from tests.fixtures.setups import make_definition
 
 pytestmark = pytest.mark.integration
@@ -319,6 +322,39 @@ class TestBuildRequest:
         )
 
         assert response.status_code == 422, response.text
+        assert dispatched_jobs == []
+
+    async def test_field_name_that_is_not_valid_unicode_is_rejected_without_a_server_error(
+        self, api_client: AsyncClient, seeded: None, dispatched_jobs: list[tuple[str, str]]
+    ) -> None:
+        """不認得的欄位名稱會被寫進錯誤訊息；它不是合法的文字時，回應仍然要送得出去。"""
+        body = json.dumps(build_payload(name="broken-key"))
+        assert body.count('"recipe": {') == 1
+        body = body.replace('"recipe": {', '"recipe": {"\\ud800": 1, ')
+
+        response = await api_client.post(
+            BUILD, content=body, headers={**ADMIN, "content-type": "application/json"}
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert dispatched_jobs == []
+
+    async def test_description_that_is_not_valid_unicode_says_what_is_wrong(
+        self, api_client: AsyncClient, seeded: None, dispatched_jobs: list[tuple[str, str]]
+    ) -> None:
+        body = json.dumps(build_payload(name="broken-text"))
+        assert body.count(json.dumps("API 測試")) == 1
+        body = body.replace(json.dumps("API 測試"), '"\\ud83d"')
+
+        response = await api_client.post(
+            BUILD, content=body, headers={**ADMIN, "content-type": "application/json"}
+        )
+
+        error = json.dumps(response.json()["error"], ensure_ascii=False)
+        assert response.status_code == 422, response.text
+        assert "代理字元" in error
+        assert "codec" not in error
         assert dispatched_jobs == []
 
     async def test_unknown_symbol_is_not_found(self, api_client: AsyncClient, seeded: None) -> None:
@@ -835,6 +871,34 @@ class TestExport:
         assert refused.status_code == 422
         assert (first.status_code, second.status_code) == (200, 200)
 
+    async def test_slot_stays_taken_until_the_download_is_over(
+        self, async_db: AsyncSession, built: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """檔案產生之後還留在記憶體裡等人下載；名額要到下載結束才歸還，記憶體用量才有上限。"""
+        monkeypatch.setattr(dataset_api, "_EXPORT_SLOTS", asyncio.Semaphore(1))
+        version_id = uuid.UUID(built["id"])
+
+        async def export() -> Any:
+            return await dataset_api.export_dataset(
+                async_db,
+                version_id,
+                file_format=ExportFormat.CSV,
+                filters=SetupFilter(split="test"),
+            )
+
+        exported, slot = await export()
+        with pytest.raises(AppError) as busy:
+            await export()
+        slot.release()
+        slot.release()  # 重複歸還不會多出名額
+        _, second = await export()
+        with pytest.raises(AppError):
+            await export()
+        second.release()
+
+        assert busy.value.code == "EXPORT_BUSY"
+        assert exported.content.startswith(b"setup_id")
+
     async def test_export_over_the_row_limit_is_refused(
         self, api_client: AsyncClient, built: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -882,25 +946,92 @@ class TestRetry:
         ).one()
         assert entry.detail == {"previous_status": "failed"}
 
-    @pytest.mark.parametrize("stuck_status", ["pending", "running"])
-    async def test_build_that_never_finished_is_sent_to_the_worker_again(
+    async def test_build_whose_message_was_lost_is_sent_to_the_worker_again(
+        self,
+        api_client: AsyncClient,
+        seeded: None,
+        dispatched_jobs: list[tuple[str, str]],
+    ) -> None:
+        version = await request_build(api_client)
+
+        response = await api_client.post(f"/api/v1/datasets/{version['id']}/retry", headers=ADMIN)
+
+        assert response.status_code == 202, response.text
+        assert response.json()["data"]["status"] == "pending"
+        assert dispatched_jobs == [(BUILD_DATASET_TASK, version["id"])] * 2
+
+    async def test_build_still_running_is_left_alone(
         self,
         api_client: AsyncClient,
         async_db: AsyncSession,
         seeded: None,
         dispatched_jobs: list[tuple[str, str]],
-        stuck_status: str,
     ) -> None:
-        """訊息遺失（pending）或 worker 中斷（running）：再送一次，狀態交給 worker 決定。"""
+        """有 worker 正在建置：只多送一則訊息（會被略過），狀態不動。"""
         version = await request_build(api_client)
-        await async_db.execute(update(DatasetVersion).values(status=stuck_status))
+        await async_db.execute(update(DatasetVersion).values(status="running", attempts=1))
+        await async_db.commit()
+
+        with held_by_a_worker(version["id"]):
+            response = await api_client.post(
+                f"/api/v1/datasets/{version['id']}/retry", headers=ADMIN
+            )
+
+        assert response.status_code == 202, response.text
+        assert response.json()["data"]["status"] == "running"
+        assert dispatched_jobs == [(BUILD_DATASET_TASK, version["id"])] * 2
+        entry = (
+            await async_db.scalars(
+                select(AuditLog).where(AuditLog.action == dataset_api.RETRY_AUDIT_ACTION)
+            )
+        ).one()
+        assert entry.detail == {"previous_status": "running"}
+
+    async def test_build_abandoned_by_a_stopped_worker_goes_back_to_pending(
+        self,
+        api_client: AsyncClient,
+        async_db: AsyncSession,
+        seeded: None,
+        dispatched_jobs: list[tuple[str, str]],
+    ) -> None:
+        """worker 中斷後還沒重啟：狀態是 running 但沒有人在跑。
+
+        改回 pending，worker 重啟時的檢查就不會把它標成失敗、讓這次重試白按。
+        """
+        version = await request_build(api_client)
+        await async_db.execute(
+            update(DatasetVersion).values(status="running", attempts=1, error_message="舊訊息")
+        )
         await async_db.commit()
 
         response = await api_client.post(f"/api/v1/datasets/{version['id']}/retry", headers=ADMIN)
 
         assert response.status_code == 202, response.text
-        assert response.json()["data"]["status"] == stuck_status
+        data = response.json()["data"]
+        assert (data["status"], data["error_message"], data["attempts"]) == ("pending", None, 1)
         assert dispatched_jobs == [(BUILD_DATASET_TASK, version["id"])] * 2
+        entry = (
+            await async_db.scalars(
+                select(AuditLog).where(AuditLog.action == dataset_api.RETRY_AUDIT_ACTION)
+            )
+        ).one()
+        assert entry.detail == {"previous_status": "running", "abandoned": True}
+
+    async def test_checking_for_a_worker_does_not_leave_the_build_locked(
+        self,
+        api_client: AsyncClient,
+        async_db: AsyncSession,
+        seeded: None,
+    ) -> None:
+        version = await request_build(api_client)
+        await async_db.execute(update(DatasetVersion).values(status="running"))
+        await async_db.commit()
+
+        await api_client.post(f"/api/v1/datasets/{version['id']}/retry", headers=ADMIN)
+
+        # 鎖沒有留在 API 的連線上：另一條連線（worker）拿得到
+        with held_by_a_worker(version["id"]):
+            pass
 
     async def test_retrying_twice_runs_the_build_only_once(
         self,
@@ -956,6 +1087,7 @@ class TestRetry:
         await async_db.refresh(stored)
         assert stored.status == "failed"
         assert stored.error_message != "範圍內沒有資料"
+        assert stored.finished_at is not None
 
     async def test_finished_build_cannot_be_retried(
         self, api_client: AsyncClient, built: dict[str, Any]

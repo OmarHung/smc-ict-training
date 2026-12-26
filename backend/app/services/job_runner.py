@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Generic, TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core.jobs import JobStatus
@@ -104,17 +105,36 @@ def _run_locked(
     record.error_message = None
     session.commit()
 
+    job_id = record.id  # 先記下來：連線被丟棄之後，原本的物件讀不到屬性
     try:
         execute(job, started)
+        record.status = JobStatus.SUCCEEDED.value
+        record.finished_at = utc_now()
+        session.commit()
     except Exception as exc:
-        session.rollback()  # 捨棄這次執行已送出但尚未 commit 的所有結果
-        _mark_failed(session, kind, record, exc)
+        record = _discard_changes(session, kind, job_id, record)
+        if record is None:  # 工作紀錄在執行期間被刪除，沒有地方可以寫
+            logger.error("%s %s 失敗，但工作紀錄已經不存在", kind.noun, job_id, exc_info=exc)
+        else:
+            _mark_failed(session, kind, record, exc)
         raise
+    logger.info("%s完成 id=%s", kind.noun, job_id)
 
-    record.status = JobStatus.SUCCEEDED.value
-    record.finished_at = utc_now()
-    session.commit()
-    logger.info("%s完成 id=%s", kind.noun, record.id)
+
+def _discard_changes(session: Session, kind: JobKind[Any], job_id: uuid.UUID, record: Any) -> Any:
+    """捨棄這次執行已送出但尚未 commit 的所有結果，回傳可以繼續寫入的工作紀錄。
+
+    工作在等資料庫回應時被執行環境打斷（例如軟性時間上限），那條連線還停在「查詢進行中」，
+    rollback 會失敗。這時直接丟棄連線——資料庫會自己捨棄沒有 commit 的內容——再用新的連線
+    把工作紀錄讀回來，失敗的狀態才寫得進去。
+    """
+    try:
+        session.rollback()
+    except Exception:
+        logger.warning("%s %s 的連線無法 rollback，改為丟棄連線", kind.noun, job_id)
+        session.invalidate()
+        return session.get(kind.model, job_id)
+    return record
 
 
 def _mark_failed(session: Session, kind: JobKind[Any], record: Any, exc: Exception) -> None:
@@ -139,6 +159,37 @@ def reopen(job: Any) -> None:
     job.status = JobStatus.PENDING.value
     job.error_message = None
     job.finished_at = None
+
+
+async def has_no_executor(db: AsyncSession, job_id: uuid.UUID) -> bool:
+    """這個工作現在是不是沒有人在執行。
+
+    執行中的工作持有以工作 ID 為鍵的 advisory lock；拿得到鎖就代表沒有執行者。
+    拿到之後立刻放掉，不會把鎖留在 API 的連線上。
+    """
+    key = {"key": uuid_lock_key(job_id)}
+    if not await db.scalar(text("SELECT pg_try_advisory_lock(:key)"), key):
+        return False
+    await db.execute(text("SELECT pg_advisory_unlock(:key)"), key)
+    return True
+
+
+async def reopen_if_stopped(db: AsyncSession, job: Any) -> dict[str, Any]:
+    """使用者要求重試：把已經停下來的工作改回等待執行。回傳要寫進稽核紀錄的內容。
+
+    - failed：改回 pending。
+    - running 但沒有執行者（worker 被強制結束、還沒重啟）：同樣改回 pending。不這麼做的話，
+      worker 重啟時會先把它標成失敗，接著這次重試的訊息就因為「已經結束」被略過。
+    - 其餘（pending，或真的還在執行）：狀態不動，交給 worker 決定。
+    """
+    previous = job.status
+    detail: dict[str, Any] = {"previous_status": previous}
+    if previous == JobStatus.FAILED.value:
+        reopen(job)
+    elif previous == JobStatus.RUNNING.value and await has_no_executor(db, job.id):
+        reopen(job)
+        detail["abandoned"] = True
+    return detail
 
 
 def fail_interrupted_jobs(session: Session, kind: JobKind[Any]) -> list[uuid.UUID]:

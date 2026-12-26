@@ -181,6 +181,52 @@ async def test_names_with_control_characters_are_rejected(
     assert response.status_code == 422
 
 
+async def test_error_for_a_very_long_timeframe_does_not_echo_it_back(
+    api_client: AsyncClient, seeded: int
+) -> None:
+    response = await api_client.get(
+        "/api/v1/market/candles", params={"symbol": "BTC-USDT-SWAP", "timeframe": "x" * 20_000}
+    )
+
+    assert response.status_code == 422
+    assert len(response.content) < 2_000
+
+
+async def test_error_for_a_very_long_field_name_does_not_echo_it_back(
+    api_client: AsyncClient, seeded: int
+) -> None:
+    payload = {"symbols": ["BTC-USDT-SWAP"], "y" * 300_000: 1}
+
+    response = await api_client.post("/api/v1/market/sync", json=payload, headers=ADMIN)
+
+    assert response.status_code == 422
+    assert len(response.content) < 2_000
+    assert "共 300000 個字元" in response.text
+
+
+async def test_a_long_list_of_validation_problems_is_cut_short(
+    api_client: AsyncClient, seeded: int
+) -> None:
+    payload = {"symbols": ["BTC-USDT-SWAP"], **{f"field_{index}": 1 for index in range(500)}}
+
+    response = await api_client.post("/api/v1/market/sync", json=payload, headers=ADMIN)
+
+    details = response.json()["error"]["details"]
+    assert response.status_code == 422
+    assert len(details) == 51
+    assert details[-1] == {"loc": [], "msg": "另有 450 個問題沒有列出", "type": "truncated"}
+
+
+@pytest.mark.parametrize("value", ["\x00", "running\x00", "done", "a" * 5000, "RUNNING"])
+async def test_sync_jobs_only_accept_the_four_job_statuses(
+    api_client: AsyncClient, seeded: int, value: str
+) -> None:
+    response = await api_client.get("/api/v1/market/sync-jobs", params={"status": value})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
 # ---- sync ----
 def sync_payload(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
@@ -229,6 +275,21 @@ async def test_sync_exchange_code_is_not_case_sensitive(
 
     assert response.status_code == 202
     assert len(dispatched_jobs) == len(response.json()["data"]) == 3
+
+
+async def test_sync_refuses_fields_it_does_not_know(
+    api_client: AsyncClient, seeded: int, dispatched_jobs: list[tuple[str, str]]
+) -> None:
+    """打錯的欄位名稱（例如把 end 打成 endd）不可以被默默忽略、改用預設範圍。"""
+    response = await api_client.post(
+        "/api/v1/market/sync",
+        json=sync_payload(endd="2026-01-02T00:00:00Z"),
+        headers=ADMIN,
+    )
+
+    assert response.status_code == 422
+    assert "endd" in str(response.json()["error"])
+    assert dispatched_jobs == []
 
 
 async def test_sync_request_is_recorded_in_the_audit_log(

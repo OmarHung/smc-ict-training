@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 
-import type { ProxyConfig } from "./config";
+import { UPSTREAM_TIMEOUT_MS, type ProxyConfig } from "./config";
 import { forwardToBackend, type FetchLike } from "./forward";
 
 const ADMIN_KEY = "server-side-admin-key";
@@ -208,6 +208,65 @@ describe("forwardToBackend", () => {
 
     expect(response.status).toBe(504);
     expect((await response.json()).error.code).toBe("BACKEND_TIMEOUT");
+  });
+
+  test("returns a 504 envelope when the backend sends no response within the time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      // 後端完全沒有回應：只有在請求被中止時才結束
+      const silentBackend: FetchLike = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+
+      const pending = forwardToBackend(new Request(`${ORIGIN}/api/v1/health`), CONFIG, silentBackend);
+      await vi.advanceTimersByTimeAsync(UPSTREAM_TIMEOUT_MS);
+      const response = await pending;
+
+      expect(response.status).toBe(504);
+      expect((await response.json()).error.code).toBe("BACKEND_TIMEOUT");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("does not cut off a download that is still arriving after the time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      // 標頭馬上回來，內容（例如匯出的檔案）過了很久才送完
+      const { fetchImpl, calls } = stubFetch(
+        new Response("setup_id\nabc\n", {
+          headers: { "Content-Disposition": 'attachment; filename="set-v1.csv"' },
+        }),
+      );
+
+      const response = await forwardToBackend(
+        new Request(`${ORIGIN}/api/v1/datasets/abc/export`),
+        CONFIG,
+        fetchImpl,
+      );
+      await vi.advanceTimersByTimeAsync(UPSTREAM_TIMEOUT_MS * 3);
+
+      expect(calls[0]?.init.signal?.aborted).toBe(false);
+      expect(await response.text()).toBe("setup_id\nabc\n");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("stops waiting for the time limit once the backend has failed", async () => {
+    vi.useFakeTimers();
+    try {
+      await forwardToBackend(
+        new Request(`${ORIGIN}/api/v1/health`),
+        CONFIG,
+        failingFetch(new TypeError("fetch failed")),
+      );
+
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("refuses to follow or relay a backend redirect", async () => {

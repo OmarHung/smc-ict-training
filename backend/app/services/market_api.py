@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.exchanges.registry import UnknownExchangeError, get_provider
 from app.core.errors import NotFoundError
+from app.core.jobs import JobStatus
 from app.core.timeframes import Timeframe
 from app.models import DataQualityReport, DataSyncJob, Exchange, TradingSymbol
 from app.repositories.market_data import candles_stmt, coverage_stmt, symbol_stmt, symbols_stmt
@@ -129,7 +130,7 @@ async def get_candles(
 
 
 async def list_sync_jobs(
-    db: AsyncSession, *, status: str | None, symbol: str | None, limit: int
+    db: AsyncSession, *, status: JobStatus | None, symbol: str | None, limit: int
 ) -> list[SyncJobOut]:
     stmt = (
         select(DataSyncJob, TradingSymbol.symbol, Exchange.code)
@@ -139,7 +140,7 @@ async def list_sync_jobs(
         .limit(limit)
     )
     if status:
-        stmt = stmt.where(DataSyncJob.status == status)
+        stmt = stmt.where(DataSyncJob.status == status.value)
     if symbol:
         stmt = stmt.where(TradingSymbol.symbol == symbol)
     rows = await db.execute(stmt)

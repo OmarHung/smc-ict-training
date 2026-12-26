@@ -5,7 +5,7 @@ import "server-only";
 
 export const DEFAULT_BACKEND_INTERNAL_URL = "http://localhost:8000";
 
-/** 等待後端回應的上限，超過就回 504，避免輪詢請求無限期堆積。 */
+/** 等待後端開始回應的上限，超過就回 504，避免輪詢請求無限期堆積。開始回應之後的內容傳輸不計時。 */
 export const UPSTREAM_TIMEOUT_MS = 30_000;
 
 export interface ProxyConfig {

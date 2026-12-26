@@ -96,9 +96,19 @@ _ALIASES: dict[str, Timeframe] = {
 }
 
 
+MAX_ECHO_LENGTH = 32
+
+
+def _shown(value: str) -> str:
+    """錯誤訊息裡引用輸入值：過長的只顯示開頭，不把大量輸入原樣寫回去。"""
+    if len(value) <= MAX_ECHO_LENGTH:
+        return repr(value)
+    return f"{value[:MAX_ECHO_LENGTH]!r}…（共 {len(value)} 個字元）"
+
+
 def parse_timeframe(value: str) -> Timeframe:
     timeframe = _ALIASES.get(value.strip())
     if timeframe is None:
         supported = ", ".join(tf.value for tf in Timeframe)
-        raise ValueError(f"不支援的時間框架：{value!r}（支援：{supported}）")
+        raise ValueError(f"不支援的時間框架：{_shown(value)}（支援：{supported}）")
     return timeframe

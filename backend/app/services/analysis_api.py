@@ -63,7 +63,7 @@ from app.schemas.analysis import (
 from app.services.analysis_run import create_analysis_run
 from app.services.audit import record_audit
 from app.services.job_dispatch import JobDispatcher, dispatch_all
-from app.services.job_runner import reopen
+from app.services.job_runner import reopen_if_stopped
 from app.workers.analysis_tasks import RUN_ANALYSIS_TASK
 
 ANALYSIS_AUDIT_ACTION = "analysis.run.request"
@@ -221,8 +221,10 @@ async def retry_analysis(
     """把沒有完成的分析再交給 worker 一次。
 
     - failed：改回 pending、清掉錯誤訊息，再派送。
-    - pending / running：訊息可能遺失，或 worker 在中途停止——只重新派送，狀態交給 worker 決定
-      （同一個分析同時只會有一個執行者；還在執行中的話，這次派送會被略過）。
+    - running 但沒有執行者（worker 在中途停止、還沒重啟）：同樣改回 pending 再派送，
+      worker 重啟時才不會先把它標成失敗、讓這次重試落空。
+    - pending，或真的還在執行中：只重新派送，狀態交給 worker 決定（同一個分析同時只會有
+      一個執行者；還在執行中的話，這次派送會被略過）。
       多送的訊息不會造成重複執行：worker 只執行還沒結束的分析。
     - succeeded：結果已經存在，不能重新執行；想用別的設定或範圍，請建立新的分析。
     """
@@ -241,8 +243,7 @@ async def retry_analysis(
             f"分析 {run_id} 已經完成，不需要重新執行；要改用別的設定或範圍，請建立新的分析",
             status_code=status.HTTP_409_CONFLICT,
         )
-    if previous_status == JobStatus.FAILED.value:
-        reopen(run)
+    audit_detail = await reopen_if_stopped(db, run)
     record_audit(
         db,
         actor=actor,
@@ -250,7 +251,7 @@ async def retry_analysis(
         target_type="analysis_run",
         target_id=str(run.id),
         request_ip=request_ip,
-        detail={"previous_status": previous_status},
+        detail=audit_detail,
     )
     await db.commit()
 

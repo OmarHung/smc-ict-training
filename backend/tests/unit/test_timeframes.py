@@ -136,6 +136,22 @@ def test_parse_timeframe_accepts_common_spellings(raw: str, expected: Timeframe)
     assert parse_timeframe(raw) is expected
 
 
+def test_parse_timeframe_error_does_not_echo_a_very_long_value() -> None:
+    with pytest.raises(ValueError) as caught:
+        parse_timeframe("x" * 20_000)
+
+    assert len(str(caught.value)) < 200
+    assert "共 20000 個字元" in str(caught.value)
+
+
+@pytest.mark.parametrize("raw", ["2H", "", "1 hour"])
+def test_parse_timeframe_error_still_shows_short_values(raw: str) -> None:
+    with pytest.raises(ValueError, match="不支援的時間框架") as caught:
+        parse_timeframe(raw)
+
+    assert repr(raw) in str(caught.value)
+
+
 @pytest.mark.parametrize("raw", ["1M", "2H", "", "abc"])
 def test_parse_timeframe_rejects_unsupported_values(raw: str) -> None:
     # "1M" 可能被誤解為「月」，本系統不支援，必須明確拒絕而不是當成 1 分鐘

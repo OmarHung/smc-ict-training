@@ -14,6 +14,7 @@ from app.api.v1.params import (
     SymbolQuery,
     timeframe_param,
 )
+from app.core.jobs import JobStatus
 from app.core.security import require_admin
 from app.schemas.common import ApiResponse, SupportedTime, ok
 from app.schemas.market import (
@@ -108,7 +109,7 @@ async def request_sync(
 @router.get("/sync-jobs", response_model=ApiResponse[list[SyncJobOut]], summary="同步工作清單")
 async def list_sync_jobs(
     db: Db,
-    job_status: Annotated[str | None, Query(alias="status")] = None,
+    job_status: Annotated[JobStatus | None, Query(alias="status")] = None,
     symbol: OptionalSymbolQuery = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = DEFAULT_LIST_LIMIT,
 ) -> ApiResponse[list[SyncJobOut]]:

@@ -68,6 +68,9 @@ class CandleOut(BaseModel):
 class SyncRequest(BaseModel):
     """建立同步工作。每個「標的 × 資料類型（× 時間框架）」會產生一個獨立的工作。"""
 
+    # 打錯的欄位名稱要被拒絕，不可以默默忽略後改用預設值
+    model_config = ConfigDict(extra="forbid")
+
     exchange: str | None = Field(
         default=None,
         min_length=1,

@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
 
+from app.api.v1.downloads import DownloadResponse
 from app.api.v1.params import AppSettings, Db, OptionalSymbolQuery
 from app.core.jobs import JobStatus
 from app.core.security import require_admin
@@ -187,11 +188,13 @@ async def export_dataset(
     分批匯出的檔案可以直接接在一起。
     """
     filters = SetupFilter(split=split.value if split else None, start=start, end=end)
-    exported = await dataset_api.export_dataset(
+    exported, slot = await dataset_api.export_dataset(
         db, version_id, file_format=file_format, filters=filters
     )
-    return Response(
-        content=exported.content,
+    # 匯出的名額握到檔案送完才歸還
+    return DownloadResponse(
+        exported.content,
         media_type=exported.media_type,
-        headers={"Content-Disposition": f'attachment; filename="{exported.filename}"'},
+        filename=exported.filename,
+        on_finished=slot.release,
     )
