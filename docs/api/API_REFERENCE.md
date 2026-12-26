@@ -56,6 +56,11 @@
 | 409 | `MODEL_ALREADY_ACTIVE` / `MODEL_NOT_ACTIVE` | 要啟用的模型已經是使用中 / 要停用的模型不是使用中 |
 | 409 | `BACKTEST_NOT_READY` | 指定的回測尚未完成或已失敗，沒有可用的結果 |
 | 409 | `BACKTEST_ALREADY_SUCCEEDED` | 要重新執行的回測已經完成 |
+| 409 | `LLM_NOT_CONFIGURED` | 要建立 LLM 審查，但沒有設定 `LLM_PROVIDER` |
+| 409 | `REVIEW_ALREADY_SUCCEEDED` | 要接著做的 LLM 審查已經完成 |
+| 409 | `KNOWLEDGE_REJECTED` | 知識來源不能這樣操作（同一版本已匯入、已撤回、不是等待審核…），`message` 說明原因 |
+| 422 | `REVIEW_SET_NOT_FOUND` / `REVIEW_SET_NOT_USABLE` | 回測引用的審查不存在 / 還沒完成，或是針對另一份設定做的 |
+| 429 | `TOO_MANY_ACTIVE_REVIEWS` | 等待中與執行中的審查達到上限（`REVIEW_MAX_ACTIVE_JOBS`） |
 | 409 | `MARKET_DATA_NOT_READY` | 開始模擬交易時，商品沒有合約規格，或某個要用到的時間框架完全沒有已收盤的 K 線（請先同步市場資料） |
 | 409 | `PAPER_SESSION_ALREADY_RUNNING` | 同名的模擬交易還在進行中 |
 | 409 | `PAPER_SESSION_NOT_ACTIVE` | 要停止的模擬交易已經結束 |
@@ -89,7 +94,9 @@
 `POST /api/v1/training/jobs/{job_id}/retry`、`POST /api/v1/models/{model_id}/activate`、
 `POST /api/v1/models/{model_id}/deactivate`、`POST /api/v1/backtests`、
 `POST /api/v1/backtests/{job_id}/retry`、`POST /api/v1/paper-trading/start`、
-`POST /api/v1/paper-trading/stop`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
+`POST /api/v1/paper-trading/stop`、`POST /api/v1/agents/review-sets`、
+`POST /api/v1/agents/review-sets/{id}/retry`、`POST /api/v1/knowledge/sources`、
+`POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
 因為啟用檢查沒有通過而被拒絕的模型啟用（409 `MODEL_GATES_FAILED`）也會留下紀錄。
 其他被拒絕的請求（401、404、422，以及 409 `MODEL_ALREADY_ACTIVE`、`MODEL_NOT_ACTIVE`、
 `TRAINING_ALREADY_SUCCEEDED`）沒有改變任何狀態，不寫稽核紀錄。
@@ -1895,7 +1902,30 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/start \
 
 ---
 
-## 9. 尚未實作的 endpoint
+## 9. Agents 與 Knowledge（V2：LLM 審查）
+
+LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。要量測它有沒有用，建立一個以
+`llm_reviews: [{"review_set_id": "..."}]` 引用審查的回測；回測只重播紀錄，不呼叫 LLM。
+每個策略的摘要多了兩個欄位：`decision_mode`（`RULE_BASED` / `ML_ASSISTED` / `LLM_HYBRID`）與 `review_set_id`。
+
+| Endpoint | 說明 |
+|---|---|
+| `GET /api/v1/agents/options` | 是否啟用、供應商、模型、是不是離線 provider、上限 |
+| `POST /api/v1/agents/review-sets` 🔒 | 建立審查：`name`、`spec`（回測設定，不含 `llm_reviews`）、`pipeline`（`multi_agent` / `single_agent`）、`max_setups`（預設 100）、`max_total_tokens`（預設 5,000,000）。回 202。**使用真正的 LLM 會產生費用** |
+| `POST /api/v1/agents/review-sets/{id}/retry` 🔒 | 接著做沒有完成的審查；做過的 Setup 不會再問一次。prompt、知識庫、工具、市場資料、模型或 effort 變過就會失敗並說明 |
+| `GET /api/v1/agents/review-sets` | 清單（`status`、`limit`） |
+| `GET /api/v1/agents/review-sets/{id}` | 設定、進度（`reviewed_count` / `setup_count`）、固定的版本、token 用量、估計費用 |
+| `GET /api/v1/agents/review-sets/{id}/runs` | 每個 Setup 的結論（`outcome` = `approve` / `wait` / `reject` / `abstain`、`limit`、`offset`） |
+| `GET /api/v1/agents/runs/{id}` | 一個 Setup 的完整紀錄：市場快照、每個 Agent 的報告與可見的對話、每一次工具呼叫 |
+| `POST /api/v1/knowledge/sources` 🔒 | 匯入一份 Markdown，狀態是 `pending`；`findings` 列出清理掉的可疑內容 |
+| `POST /api/v1/knowledge/sources/{id}/approve` 🔒 | 核准之後才檢索得到 |
+| `POST /api/v1/knowledge/sources/{id}/revoke` 🔒 | 不再被檢索；紀錄保留 |
+| `GET /api/v1/knowledge/sources`、`/{id}` | 清單；單一來源與所有段落 |
+| `GET /api/v1/knowledge/search?q=&as_of=&top_k=` | 與 Agent 使用的檢索相同；`dated` 來源在 `available_at` 之前查不到 |
+
+---
+
+## 10. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 

@@ -31,6 +31,7 @@ from app.models.dataset import (
     FeatureRecord,
     LabelRecord,
 )
+from app.models.knowledge import KnowledgeChunkRecord, KnowledgeSource
 from app.models.market import (
     DataQualityReport,
     DataSyncJob,
@@ -40,6 +41,7 @@ from app.models.market import (
     OrderBookSnapshotRecord,
 )
 from app.models.reference import Exchange, TradingSymbol
+from app.models.review import AgentRun, AgentStepRecord, ReviewSet, ToolCallRow
 from app.models.system import AuditLog, SystemEvent
 from app.models.trading import (
     StrategyVersion,
@@ -60,6 +62,8 @@ from app.models.training import (
 )
 
 __all__ = [
+    "AgentRun",
+    "AgentStepRecord",
     "AnalysisRun",
     "AuditLog",
     "BacktestEquityPoint",
@@ -78,6 +82,8 @@ __all__ = [
     "FeatureDataset",
     "FeatureRecord",
     "FundingRateRecord",
+    "KnowledgeChunkRecord",
+    "KnowledgeSource",
     "LabelRecord",
     "LiquidityEventRecord",
     "LiquidityZoneRecord",
@@ -92,9 +98,11 @@ __all__ = [
     "OrderBookSnapshotRecord",
     "PredictionRecord",
     "PremiumDiscountZoneRecord",
+    "ReviewSet",
     "StrategyVersion",
     "SwingPointRecord",
     "SystemEvent",
+    "ToolCallRow",
     "TradingAccount",
     "TradingEquityPoint",
     "TradingOrder",

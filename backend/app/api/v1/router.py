@@ -3,9 +3,11 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    agents,
     analysis,
     backtests,
     datasets,
+    knowledge,
     market,
     models,
     paper_trading,
@@ -22,3 +24,5 @@ api_router.include_router(training.router)
 api_router.include_router(models.router)
 api_router.include_router(backtests.router)
 api_router.include_router(paper_trading.router)
+api_router.include_router(knowledge.router)
+api_router.include_router(agents.router)

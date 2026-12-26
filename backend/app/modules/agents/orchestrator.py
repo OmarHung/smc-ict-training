@@ -8,13 +8,13 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from enum import StrEnum
 from typing import Any
 
-from app.modules.agents.gate import Outcome, Verdict, critic_verdict, judge
+from app.modules.agents.gate import critic_verdict, judge
 from app.modules.agents.prompts import PromptBundle
 from app.modules.agents.reports import AgentReport
 from app.modules.agents.runner import AgentRunner, AgentStep, RunLimits, RunMeter, StepStatus
+from app.modules.agents.types import Outcome, Pipeline, RunState, Verdict
 from app.modules.llm.provider import LLMProvider
 from app.modules.llm.types import Usage
 from app.modules.tool_gateway.catalog import build_gateway
@@ -22,21 +22,6 @@ from app.modules.tool_gateway.context import ReviewContext
 from app.modules.tool_gateway.types import ToolBudget, ToolCallRecord
 
 RULE_STAGE = frozenset({"setup_rules", "market_conditions", "risk_reward", "stop_loss"})
-
-
-class Pipeline(StrEnum):
-    MULTI_AGENT = "multi_agent"
-    SINGLE_AGENT = "single_agent"
-
-
-class RunState(StrEnum):
-    CREATED = "created"
-    CONTEXT_READY = "context_ready"
-    ANALYZING = "analyzing"
-    CRITIQUING = "critiquing"
-    RISK_CHECK = "risk_check"
-    DECIDED = "decided"
-    ABSTAINED = "abstained"
 
 
 _ANALYSTS: Mapping[str, tuple[str, ...]] = {

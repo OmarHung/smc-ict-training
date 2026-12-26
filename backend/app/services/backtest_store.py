@@ -57,13 +57,14 @@ _FUTURE_SETUP_KEYS = ("invalidated_at", "invalidation_reason")
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Variant:
-    """回測裡的一個策略：純規則的基準，或加上一個模型門檻。"""
+    """回測裡的一個策略：純規則的基準，或加上一個模型門檻或一份 LLM 審查。"""
 
     key: str
     label: str
     result: SimulationResult
     model_id: uuid.UUID | None = None
     threshold: float | None = None
+    review_set_id: uuid.UUID | None = None
     comparison: Mapping[str, Any] | None = None
     """與純規則基準的比較；基準自己沒有。"""
     warnings: tuple[str, ...] = ()
@@ -71,7 +72,7 @@ class Variant:
 
     @property
     def is_baseline(self) -> bool:
-        return self.model_id is None
+        return self.model_id is None and self.review_set_id is None
 
 
 def _result_record(
@@ -98,6 +99,7 @@ def _result_record(
         is_baseline=variant.is_baseline,
         model_id=variant.model_id,
         threshold=variant.threshold,
+        review_set_id=variant.review_set_id,
         trade_count=metrics["trades"],
         net_profit=metrics["net_profit"],
         total_return_pct=metrics["total_return_pct"],

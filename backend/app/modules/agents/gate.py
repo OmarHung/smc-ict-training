@@ -4,33 +4,17 @@
 對不上就不核准。核准也不等於下單——回測與模擬交易的決策引擎之後還會執行部位大小與風險限制。
 """
 
-from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
 
 from app.core.trading import TradeDirection
 from app.modules.agents.reports import AgentReport, CriticPayload, DecisionPayload
+from app.modules.agents.types import Outcome, Verdict
 from app.modules.agents.verification import eligible_preview
 from app.modules.setups.types import DetectedSetup
 from app.modules.tool_gateway.catalog import entry_plan_id
 from app.modules.tool_gateway.gateway import ToolGateway
 
 _SIDES = {"LONG": TradeDirection.LONG, "SHORT": TradeDirection.SHORT}
-
-
-class Outcome(StrEnum):
-    APPROVE = "approve"
-    WAIT = "wait"
-    REJECT = "reject"
-    ABSTAIN = "abstain"
-    """沒有得到可以使用的結論（失敗、逾時、資料不足、超出預算）。"""
-
-
-@dataclass(frozen=True, slots=True)
-class Verdict:
-    outcome: Outcome
-    reason: str
-    detail: str
 
 
 def critic_verdict(report: AgentReport) -> Verdict | None:

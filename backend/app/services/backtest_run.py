@@ -5,7 +5,8 @@
 1. 還原設定（建立時就完整存下來），確認它與識別碼相符。
 2. 讀取：每個商品的 K 線、資金費率與合約規格；設定裡有模型的話，載入並確認它可以用在這次回測上。
 3. 偵測：每個商品執行規則引擎，得到 Setup（訊號）與之後才發生的失效事件。所有策略共用這一份。
-4. 模擬：先跑純規則的基準，再對每一個模型各跑一次——唯一的差別是多一道模型門檻。
+4. 模擬：先跑純規則的基準，再對每一個模型、每一份 LLM 審查各跑一次——唯一的差別是多一道關卡。
+   LLM 審查是重播先前錄好的紀錄，不會呼叫 LLM。
 5. 儲存：每個策略的績效報告、逐筆交易、權益曲線、分組績效，以及與基準的比較。
 
 每進入一個階段就先 commit 階段名稱，讓進度查得到（那個時刻還沒有寫入任何結果）；
@@ -50,6 +51,7 @@ from app.services.backtest_source import (
 )
 from app.services.backtest_store import BASELINE_LABEL, Variant, store_results
 from app.services.job_runner import run_job
+from app.services.review_replay import LoadedReview, ReviewReplayError, load_reviews
 
 logger = logging.getLogger(__name__)
 
@@ -112,19 +114,23 @@ def _check_deadline(started: float, limit: float | None) -> None:
 
 def _load(
     session: Session, spec: BacktestSpec, max_bars: int, check: Callable[[], None]
-) -> tuple[list[MarketSource], tuple[LoadedModel, ...]]:
+) -> tuple[list[MarketSource], tuple[LoadedModel, ...], tuple[LoadedReview, ...]]:
     try:
         symbols = require_symbols(session, spec)
         require_bar_budget(session, spec, symbols, max_bars)
         # 先確認模型可以用：不行的話，不需要先花時間讀市場資料
         models = load_models(session, spec)
+        reviews = load_reviews(session, spec)
         sources: list[MarketSource] = []
         for symbol in symbols:
             check()
             sources.append(load_market_source(session, spec, symbol))
-    except (BacktestSourceError, ModelFilterError) as exc:
+        version = data_version(sources)
+        for review in reviews:
+            review.require_same_data(version)
+    except (BacktestSourceError, ModelFilterError, ReviewReplayError) as exc:
         raise BacktestJobError(str(exc)) from exc
-    return sources, models
+    return sources, models, reviews
 
 
 def _detect(
@@ -178,6 +184,31 @@ def _ai_variant(
     )
 
 
+def _llm_variant(
+    spec: BacktestSpec,
+    markets: dict[str, SymbolMarket],
+    signals: Sequence[Signal],
+    invalidations: Sequence[Invalidation],
+    baseline: SimulationResult,
+    review: LoadedReview,
+    check: Callable[[], None],
+) -> Variant:
+    result = simulate(spec, markets, signals, invalidations, review_gate=review.gate, tick=check)
+    return Variant(
+        key=review.variant,
+        label=review.label,
+        result=result,
+        review_set_id=review.review_set_id,
+        comparison=compare_with_baseline(
+            baseline,
+            result,
+            approves=review.gate.approves,
+            out_of_sample_from=review.out_of_sample_from,
+        ),
+        warnings=review.warnings,
+    )
+
+
 def _execute(
     session: Session,
     job: BacktestJob,
@@ -196,7 +227,7 @@ def _execute(
     spec = _restore_spec(job)
 
     enter(STAGE_LOADING)
-    sources, models = _load(session, spec, max_bars, check)
+    sources, models, reviews = _load(session, spec, max_bars, check)
 
     enter(STAGE_DETECTING)
     detected = _detect(spec, sources, check)
@@ -210,6 +241,11 @@ def _execute(
     for model in models:
         check()
         variants.append(_ai_variant(spec, markets, signals, invalidations, baseline, model, check))
+    for review in reviews:
+        check()
+        variants.append(
+            _llm_variant(spec, markets, signals, invalidations, baseline, review, check)
+        )
 
     enter(STAGE_SAVING)
     setups = {signal.setup.setup_id: signal.setup for signal in signals}

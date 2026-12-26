@@ -1,7 +1,8 @@
 """Backtest API：建立回測、查詢進度與結果（績效報告、逐筆交易、權益曲線、分組績效）。
 
 回測在 worker 內進行。每個回測一定有純規則的基準策略（`variant=rule`）；設定裡每多一個模型，
-就多一個加上那個模型門檻的策略（`variant=ai:<model_id>`），並附上與基準的比較。
+就多一個加上那個模型門檻的策略（`variant=ai:<model_id>`）；每引用一份 LLM 審查，就多一個
+重播那份審查的策略（`variant=llm:<review_set_id>`，不會呼叫 LLM）。都附上與基準的比較。
 所有績效都已扣除交易成本。
 """
 
@@ -47,7 +48,7 @@ VariantQuery = Annotated[
         min_length=1,
         max_length=64,
         pattern=NAME_PATTERN,
-        description="哪一個策略：`rule`（純規則的基準）或 `ai:<model_id>`",
+        description="哪一個策略：`rule`（純規則的基準）、`ai:<model_id>` 或 `llm:<review_set_id>`",
     ),
 ]
 OptionalName = Annotated[str | None, Query(min_length=1, max_length=64, pattern=NAME_PATTERN)]

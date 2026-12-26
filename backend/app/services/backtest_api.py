@@ -11,10 +11,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError, NotFoundError
 from app.core.jobs import JobStatus
 from app.core.timeframes import Timeframe
-from app.models import BacktestJob, BacktestResult, BacktestTrade, DatasetVersion, ModelRecord
+from app.models import (
+    BacktestJob,
+    BacktestResult,
+    BacktestTrade,
+    DatasetVersion,
+    ModelRecord,
+    ReviewSet,
+)
 from app.modules.backtesting.config import (
     BACKTEST_VERSION,
     MAX_AI_FILTERS,
+    MAX_LLM_REVIEWS,
     MAX_PARTIAL_TARGETS,
     MIN_TRADES_FOR_STATISTICS,
     AccountConfig,
@@ -27,6 +35,7 @@ from app.modules.backtesting.config import (
 from app.modules.backtesting.spec_io import spec_from_dict
 from app.modules.datasets.recipe import MAX_DEFINITIONS, MAX_SYMBOLS
 from app.modules.decision.engine import DecisionRules
+from app.modules.decision.modes import DecisionMode
 from app.modules.labels.types import FillRule
 from app.modules.risk_management.limits import RiskLimits
 from app.modules.setups.definition_io import builtin_definitions
@@ -61,6 +70,7 @@ from app.services.backtest_jobs import RUN_BACKTEST_TASK, create_backtest_job
 from app.services.backtest_model_rules import model_problem
 from app.services.job_dispatch import JobDispatcher, dispatch_all
 from app.services.job_runner import reopen_if_stopped
+from app.services.review_jobs import replay_problem
 
 REQUEST_AUDIT_ACTION = "backtest.job.request"
 RETRY_AUDIT_ACTION = "backtest.job.retry"
@@ -86,6 +96,12 @@ _METRIC_FIELDS = tuple(GroupMetricOut.model_fields)
 
 
 # ---- 輸出 ----
+def _decision_mode(result: BacktestResult) -> DecisionMode:
+    if result.is_baseline:
+        return DecisionMode.RULE_BASED
+    return DecisionMode.LLM_HYBRID if result.review_set_id else DecisionMode.ML_ASSISTED
+
+
 def _summary_fields(result: BacktestResult) -> dict[str, Any]:
     return {
         "id": result.id,
@@ -94,6 +110,8 @@ def _summary_fields(result: BacktestResult) -> dict[str, Any]:
         "is_baseline": result.is_baseline,
         "model_id": result.model_id,
         "threshold": result.threshold,
+        "decision_mode": _decision_mode(result).value,
+        "review_set_id": result.review_set_id,
         "costs_included": True,  # 沒有不扣成本的回測：建立時就會拒絕
         "trade_count": result.trade_count,
         "is_small_sample": result.trade_count < MIN_TRADES_FOR_STATISTICS,
@@ -189,6 +207,21 @@ async def require_models(db: AsyncSession, spec: BacktestSpec) -> None:
             raise AppError("MODEL_NOT_USABLE", problem, status_code=UNPROCESSABLE)
 
 
+async def require_reviews(db: AsyncSession, spec: BacktestSpec) -> None:
+    """要引用的 LLM 審查必須存在、已經完成，而且是針對同一份設定做的。"""
+    for item in spec.llm_reviews:
+        record = await db.get(ReviewSet, uuid.UUID(item.review_set_id))
+        if record is None:
+            raise AppError(
+                "REVIEW_SET_NOT_FOUND",
+                f"找不到審查 {item.review_set_id}",
+                status_code=UNPROCESSABLE,
+            )
+        problem = replay_problem(spec, record)
+        if problem:
+            raise AppError("REVIEW_SET_NOT_USABLE", problem, status_code=UNPROCESSABLE)
+
+
 async def _require_capacity(db: AsyncSession, max_active_jobs: int) -> None:
     """等待中與執行中的回測太多時不再收新的：每個回測可能要跑很久，worker 同時只能跑幾個，
     排太多會把其他背景工作（同步、分析、訓練）一起卡住。
@@ -219,6 +252,7 @@ async def request_backtest(
     spec = _parse_spec(request)
     await require_symbols(db, spec)
     await require_models(db, spec)
+    await require_reviews(db, spec)
     await _require_capacity(db, max_active_jobs)
     try:
         job = await db.run_sync(
@@ -243,6 +277,7 @@ async def request_backtest(
             "end": spec.end.isoformat(),
             "definitions": [definition.name for definition in spec.definitions],
             "ai_models": [item.model_id for item in spec.ai_filters],
+            "llm_reviews": [item.review_set_id for item in spec.llm_reviews],
             "spec_fingerprint": job.spec_fingerprint,
         },
     )
@@ -421,6 +456,7 @@ def backtest_options() -> BacktestOptionsOut:
             "max_symbols": MAX_SYMBOLS,
             "max_definitions": MAX_DEFINITIONS,
             "max_ai_filters": MAX_AI_FILTERS,
+            "max_llm_reviews": MAX_LLM_REVIEWS,
             "max_partial_targets": MAX_PARTIAL_TARGETS,
         },
         dimensions=list(DIMENSIONS),

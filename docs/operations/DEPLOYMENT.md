@@ -96,6 +96,10 @@ curl http://127.0.0.1:8000/api/v1/health
 | `FRONTEND_ALLOWED_HOSTS` | | `localhost,127.0.0.1` | 前端的 API proxy 接受的 Host 標頭（逗號分隔的主機名稱，不含連接埠）；其他的回 400 `INVALID_HOST`，請求不會送到後端。要用其他主機名稱開啟前端時把它加進來；`*` 代表全部接受（不建議：proxy 會替寫入請求附上管理金鑰） |
 | `MLFLOW_TRACKING_URI` | | （空） | **只給本機直接執行後端時使用**：留空 = 不記錄到 MLflow；要記錄到 Compose 啟動的 MLflow 請填 `http://localhost:5001`。Compose 內的容器固定連 `http://mlflow:5000`，不讀這個值。網址若帶帳號密碼，只寫在 `.env` |
 | `MLFLOW_EXPERIMENT_NAME` | | `smc-ict-training` | MLflow 裡的實驗名稱 |
+| `LLM_PROVIDER` | | `disabled` | `disabled` / `anthropic` / `offline`（寫死的規則，不是 LLM，只供測試與展示） |
+| `ANTHROPIC_API_KEY` | | （空） | 使用 `anthropic` 時需要。Compose 只把它給 `worker` |
+| `LLM_MODEL` / `LLM_EFFORT` / `LLM_KNOWLEDGE_CUTOFF` / `LLM_PRICE_*` | | 見 `.env.example` | 模型、effort、宣告的知識截止日（沒有填就不下結論）、每百萬 token 的價格（四個都填才估計費用） |
+| `REVIEW_MAX_SETUPS` / `REVIEW_MAX_TOTAL_TOKENS` / `REVIEW_TIME_LIMIT_SECONDS` / `REVIEW_MAX_ACTIVE_JOBS` | | 見 `.env.example` | 一份審查的上限與同時進行的數量 |
 | `LIVE_TRADING_ENABLED` | | `false` | 本版本未實作實盤下單。**只在本機直接執行後端時讀取**：設為 `true` 時 API、worker、排程都拒絕啟動。Compose 內的容器固定是 `false`，不讀這個值 |
 
 ### 啟動前檢查
@@ -438,6 +442,29 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
 
 實測（2026-12-26，Apple M4 Pro 上的 Docker，預設設定）見 PAPER_TRADING.md 第 16 節。
 
+### LLM 審查（V2，選用）
+
+預設停用；不設定時其他功能完全不受影響。
+
+```bash
+# 1. .env：LLM_PROVIDER=anthropic、ANTHROPIC_API_KEY=...、LLM_KNOWLEDGE_CUTOFF=...（或 LLM_PROVIDER=offline 試流程）
+docker compose up -d backend worker
+
+# 2. 知識庫（選用）：匯入專案的規則文件，看過內容之後逐一核准
+cd backend && uv run python -m scripts.seed_knowledge
+curl -s -X POST -H "X-API-Key: $ADMIN_API_KEY" http://127.0.0.1:8000/api/v1/knowledge/sources/$SOURCE_ID/approve
+
+# 3. 審查一份回測設定（spec 與 POST /backtests 相同）。先用很小的範圍與 max_setups 估計費用
+curl -s -X POST -H "X-API-Key: $ADMIN_API_KEY" -H 'Content-Type: application/json' \
+  http://127.0.0.1:8000/api/v1/agents/review-sets \
+  -d '{"name": "trial", "spec": {...}, "max_setups": 20, "max_total_tokens": 1000000}'
+
+# 4. 完成之後，用相同的 spec 加上 "llm_reviews": [{"review_set_id": "..."}] 建立回測
+```
+
+審查中斷或失敗時已完成的 Setup 會保留，用 `POST /agents/review-sets/{id}/retry` 接著做。
+沒有自動重試，因為重試會再花錢。審查與回測、同步共用同一批 worker，跑很久的審查會占用一個位置。
+
 ### 匯入與匯出 K 線檔案
 
 支援 CSV（含 TradingView 匯出）與 Parquet。目前只提供命令列工具，沒有上傳檔案的 API。
@@ -498,6 +525,15 @@ docker compose up -d --build
 
 `migrate` 會在 `backend` / `worker` / `scheduler` 啟動前自動套用新的 migration。
 有進行中的模擬交易時，先看上面「模擬交易」一節的「升級程式之後」。
+
+**從 V2 回到 V1**：V1 的映像不認得 migration 0008，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
+
+```bash
+docker compose run --rm migrate alembic downgrade 0007   # 先備份；有引用 LLM 審查的回測時會停下來說明
+git switch main && docker compose up -d --build
+```
+
+降級會刪除知識庫與審查紀錄；市場資料、模型、回測與模擬交易不受影響。
 
 ### 監控（選用）
 

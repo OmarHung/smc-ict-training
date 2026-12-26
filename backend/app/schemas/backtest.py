@@ -33,7 +33,7 @@ class BacktestRequest(BaseModel):
     name: str = Field(pattern=BACKTEST_NAME_PATTERN, description="回測的名稱（方便辨識，可以重複）")
     spec: dict[str, Any] = Field(
         description="回測設定：exchange、symbols、start、end、definitions，以及 execution、"
-        "management、account、risk、decision、ai_filters 等"
+        "management、account、risk、decision、ai_filters、llm_reviews 等"
     )
 
 
@@ -41,11 +41,16 @@ class BacktestResultSummaryOut(BaseModel):
     """一個策略在這次回測裡的摘要。"""
 
     id: uuid.UUID
-    variant: str = Field(description="`rule`（純規則的基準）或 `ai:<model_id>`（加上模型門檻）")
+    variant: str = Field(
+        description="`rule`（純規則的基準）、`ai:<model_id>`（加上模型門檻）或 "
+        "`llm:<review_set_id>`（加上 LLM 審查）"
+    )
     label: str
     is_baseline: bool
     model_id: uuid.UUID | None
-    threshold: float | None = Field(description="模型分數的下限；基準沒有")
+    threshold: float | None = Field(description="模型分數的下限；基準與 LLM 審查沒有")
+    decision_mode: str = Field(description="RULE_BASED / ML_ASSISTED / LLM_HYBRID")
+    review_set_id: uuid.UUID | None = Field(description="引用的 LLM 審查；其他策略是空值")
     costs_included: bool = Field(
         description="績效是否已扣除交易成本。固定是 true：回測一律計入手續費與滑價"
     )

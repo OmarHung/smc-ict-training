@@ -21,7 +21,8 @@
 | 5 | ML Training | ✅ 已完成並驗證（訓練流程、評估與校準、SHAP、模型登錄與啟用檢查、MLflow、模型訓練頁）；真實資料上沒有模型通過啟用檢查 |
 | 6 | Backtesting | ✅ 已完成並驗證（事件驅動回測、決策引擎、風險引擎、績效報告、純規則與 AI 過濾的比較、回測頁）；真實資料上純規則策略扣除成本後是虧損的，沒有模型被證明能改善它 |
 | 7 | Paper Trading | ✅ 已完成並驗證（行情更新、在最新行情上執行規則 / 模型 / 決策 / 風險、模擬下單與成交、部位與損益、每一筆的追溯紀錄、排程、模擬交易頁）；**只有模擬，沒有實盤**；成交在已收盤的 K 線上決定，不是逐筆即時撮合 |
-| 8 | Continuous Learning & Monitoring | ⬜ 尚未開始 |
+| 8 | Continuous Learning & Monitoring | ⬜ 尚未開始（併入 V2 第 16 階段） |
+| V2 | LLM 推理、多 Agent 審查、Hybrid 決策 | 🟡 進行中：回測可用，**還沒有用真正的 LLM 驗證過**；沒有前端頁面。狀態見 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) |
 
 **目前可以做的事**：
 
@@ -335,4 +336,6 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [RISK_MANAGEMENT.md](docs/backtesting/RISK_MANAGEMENT.md) | 決策流程、合約規格、部位大小、風險限制、限制 |
 | [PAPER_TRADING.md](docs/backtesting/PAPER_TRADING.md) | 模擬交易的運作方式、時間與資料完整性、留下的紀錄與追溯、停止與失敗、API、排程、安全、限制 |
 | [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) | 安裝、設定、操作、備份 |
+| [V2_GAP_ANALYSIS.md](docs/V2_GAP_ANALYSIS.md)、[V2_MIGRATION_PLAN.md](docs/V2_MIGRATION_PLAN.md)、[IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | V2 的差異分析、遷移計畫與實際進度 |
+| [THREAT_MODEL.md](docs/THREAT_MODEL.md)、[adr/](docs/adr/) | LLM 的威脅模型、設計決策 |
 

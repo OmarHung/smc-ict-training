@@ -91,7 +91,8 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 | 放寬 | `is_baseline = (model_id IS NULL)` → `is_baseline = (model_id IS NULL AND review_set_id IS NULL)` | 既有的列一定成立 |
 
 - `downgrade`：先確認沒有任何 LLM 變體的結果；有的話停下並說明，不默默刪除。
-- 部署順序：備份 → `alembic upgrade head` → 換新映像。舊映像可以在 `0008` 的資料庫上執行。
+- 部署順序：備份 → `alembic upgrade head` → 換新映像。**V1 的映像不能直接用在 `0008` 的資料庫上**
+  （它的 `migrate` 找不到這個 revision，健康檢查也會回報不一致），所以要先 downgrade。
 
 ## 6. 回復
 
@@ -99,7 +100,7 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 |---|---|
 | 不想使用 LLM | 不設定 `LLM_PROVIDER`（預設 `disabled`）。其他功能完全不受影響 |
 | 某個階段有問題 | `git revert` 那個階段的 commit |
-| 要回到 V1 | 回到 `main` 的映像；資料庫可以留在 `0008`，或 `alembic downgrade 0007` |
+| 要回到 V1 | 先用 V2 的映像執行 `alembic downgrade 0007`（有 LLM 變體的回測時會停下來說明），再換回 `main` 的映像 |
 
 ## 7. 不在這次範圍
 

@@ -447,7 +447,28 @@ Execution     下單與成交模擬                      → 回測與 Paper Tra
 Decision Engine 把前三者接起來：它只會讓一筆單**更難**成立，不會讓它更容易成立。
 回測與 Paper Trading 共用的不只是假設，而是同一段撮合程式（`modules/backtesting/simulator.py` 與 `broker.py`）：有測試確認停止之後的模擬帳戶與同一段範圍的回測，交易與權益完全相同。
 
-LLM 只能用於解釋分析結果與產生報告，不能取代以上任何一個確定性模組。
+LLM（V2）是決策引擎裡另一道**只能否決**的關卡，見 3.10；它不能取代以上任何一個確定性模組。
+
+### 3.10 LLM 審查［回測已實作；模擬交易尚未支援］
+
+```
+回測設定 ─→ 規則引擎 ─→ 每個成立的 Setup ─→ 唯讀工具 + Agent ─→ 驗證報告 ─→ 決定性關卡 ─→ review set（資料庫）
+                                                                                          │ 重播，不呼叫 LLM
+回測（同一份設定 + llm_reviews）─→ 規則 → 市場條件 → … → llm_review → 部位大小 → 風險引擎 ←─┘
+```
+
+| 模組 | 負責 | 不可以做的事 |
+|---|---|---|
+| `llm`、`adapters/llm` | 與供應商無關的介面；Anthropic adapter；離線 provider（寫死的規則，只供測試與展示） | 讓領域程式知道是哪一家；把離線 provider 當成 LLM 的證據 |
+| `knowledge` | 清理、切分、檢索；來源要人工核准 | 檢索到分析時刻之後才有的內容 |
+| `tool_gateway` | 11 個唯讀工具：參數驗證、角色權限、次數與時間上限、逐次紀錄 | 寫入、下單、執行 SQL、讀取快照時刻之後的資料 |
+| `agents` | 8 個角色（或 1 個，作為對照）、結構化報告、引用驗證、決定性關卡 | 讓沒有通過驗證的報告核准交易；改價位、部位或風險限制 |
+| `decision.modes` | `RULE_BASED` / `ML_ASSISTED` / `LLM_HYBRID` | |
+
+- 失敗、逾時、資料不足、預算用完都記成 `abstain`，等同沒有通過。
+- 一份審查固定 prompt、知識庫、工具、市場資料與模型的版本；任何一項變了就不能接著做。
+- 樣本外從宣告的模型知識截止日（`LLM_KNOWLEDGE_CUTOFF`）起算；沒有宣告或使用離線 provider 時，結論一律是「資料不足」。
+- 決策的理由見 [`adr/`](../adr/)，威脅模型見 [`THREAT_MODEL.md`](../THREAT_MODEL.md)。
 
 ---
 
@@ -800,6 +821,8 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 回測的策略就是「Setup 定義 + 規則設定 + 執行假設」，完整存在 `backtest_jobs.spec`，所以 Phase 6 沒有建立 `trading_strategies` / `strategy_versions`。
 
 模擬交易的八張表已在 Phase 7 建立：`trading_strategies`、`strategy_versions`、`trading_accounts`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`，以及比原本的規劃多的一張 `trading_equity_points`（每個時刻的餘額與權益）。
+
+V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|

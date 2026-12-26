@@ -3,7 +3,7 @@
 - `backtest_jobs`：一次回測的請求與執行狀態。完整的設定（商品、範圍、Setup 定義、撮合與成本、
   部位管理、風險限制、要比較的模型）在建立時就存下來；執行之後記下實際使用的市場資料與它的雜湊。
 - `backtest_results`：一個工作裡的每一個策略各一筆——純規則的基準一定有，
-  每一個 AI 過濾各多一筆。存放完整的績效報告、與基準的比較，以及結果的雜湊。
+  每一個 AI 過濾、每一份 LLM 審查各多一筆。存放完整的績效報告、與基準的比較，以及結果的雜湊。
 - `backtest_trades`：逐筆交易，包含每一次成交、成本的拆分、進場當下的 Setup 與模型分數。
 - `backtest_equity_curves`：畫圖用的權益曲線（壓縮過；最大回撤是用完整的曲線算的）。
 - `backtest_metrics`：依方向、商品、定義、時段、市場狀態、月份、出場原因分組的績效。
@@ -37,6 +37,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
 from app.models.dataset import CHECKSUM_LENGTH, NAME_LENGTH, VERSION_LENGTH
+from app.models.review import REVIEW_SET_FK
 from app.models.training import ACTOR_LENGTH, MODEL_FK
 
 JOB_FK = "backtest_jobs.id"
@@ -89,15 +90,21 @@ class BacktestJob(Base):
 
 
 class BacktestResult(Base):
-    """一個策略在這次回測裡的結果：純規則的基準，或加上一個模型門檻。"""
+    """一個策略在這次回測裡的結果：純規則的基準，或加上一個模型門檻或一份 LLM 審查。"""
 
     __tablename__ = "backtest_results"
     __table_args__ = (
         UniqueConstraint("job_id", "variant", name="uq_backtest_results_job_variant"),
         UniqueConstraint("job_id", "position", name="uq_backtest_results_job_position"),
         CheckConstraint("trade_count >= 0", name="trade_count_not_negative"),
-        # 基準沒有模型；其他策略一定有
-        CheckConstraint("is_baseline = (model_id IS NULL)", name="baseline_has_no_model"),
+        # 基準沒有模型也沒有 LLM 審查；其他策略剛好有其中一個
+        CheckConstraint(
+            "is_baseline = (model_id IS NULL AND review_set_id IS NULL)",
+            name="baseline_has_no_model",
+        ),
+        CheckConstraint(
+            "model_id IS NULL OR review_set_id IS NULL", name="single_source_per_variant"
+        ),
         # 結論是「與基準相比」：基準自己沒有，其他策略一定有
         CheckConstraint("is_baseline = (verdict IS NULL)", name="baseline_has_no_verdict"),
         CheckConstraint(
@@ -109,7 +116,7 @@ class BacktestResult(Base):
     job_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey(JOB_FK, ondelete="CASCADE"), nullable=False
     )
-    # `rule`（純規則）或 `ai:<model_id>`
+    # `rule`（純規則）、`ai:<model_id>` 或 `llm:<review_set_id>`
     variant: Mapped[str] = mapped_column(String(VARIANT_LENGTH), nullable=False)
     label: Mapped[str] = mapped_column(String(LABEL_LENGTH), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -117,6 +124,10 @@ class BacktestResult(Base):
     # 回測用過的模型不可以刪除：結果的來源必須查得到
     model_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey(MODEL_FK, ondelete="RESTRICT"))
     threshold: Mapped[float | None] = mapped_column(Float)
+    # 回測引用過的 LLM 審查同樣不可以刪除
+    review_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(REVIEW_SET_FK, ondelete="RESTRICT")
+    )
 
     # ---- 清單與排序用的摘要（都已扣除成本；完整內容在 metrics）----
     trade_count: Mapped[int] = mapped_column(Integer, nullable=False)

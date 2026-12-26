@@ -1151,7 +1151,7 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 ### 3.27 `backtest_results`
 
 一個策略在一次回測裡的結果：純規則的基準（`variant = rule`），或加上一個模型的門檻
-（`variant = ai:<model_id>`）。結果與工作的「成功」在同一個交易裡寫入，失敗的回測沒有任何結果。
+（`variant = ai:<model_id>`）或一份 LLM 審查（`variant = llm:<review_set_id>`）。結果與工作的「成功」在同一個交易裡寫入，失敗的回測沒有任何結果。
 
 | 欄位 | 型別 | 約束 | 說明 |
 |---|---|---|---|
@@ -1163,6 +1163,7 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `is_baseline` | bool | NOT NULL | |
 | `model_id` | uuid | NULL, FK → `model_registry.id`（**RESTRICT**） | 回測用過的模型不可以刪除：結果的來源必須查得到 |
 | `threshold` | float | NULL | 模型分數的下限 |
+| `review_set_id` | uuid | NULL, FK → `llm_review_sets.id`（**RESTRICT**） | 0008 新增；回測重播過的審查不可以刪除 |
 | `trade_count` | int | NOT NULL, ≥ 0 | |
 | `net_profit` / `total_return_pct` / `max_drawdown_pct` | float | NOT NULL | 都已扣除成本 |
 | `win_rate` / `profit_factor` / `average_r` / `sharpe` | float | NULL | 算不出來時是 NULL |
@@ -1174,7 +1175,7 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `checksum` | varchar(64) | NOT NULL | 每一筆成交與每一個權益點的雜湊 |
 | `created_at` | timestamptz | NOT NULL | |
 
-CHECK：`is_baseline = (model_id IS NULL)`、`is_baseline = (verdict IS NULL)`、
+CHECK：`is_baseline = (model_id IS NULL AND review_set_id IS NULL)`、模型與審查最多一個、`is_baseline = (verdict IS NULL)`、
 `in_sample_trades BETWEEN 0 AND trade_count`、`trade_count >= 0`。
 
 ### 3.28 `backtest_trades`
@@ -1427,6 +1428,23 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 | `time` | timestamptz | NOT NULL | |
 | `balance` | float | NOT NULL | 已實現的餘額 |
 | `equity` | float | NOT NULL | 餘額加未實現損益 |
+
+---
+
+### 3.39 V2：知識庫與 LLM 審查（migration 0008）
+
+欄位的完整說明在 `app/models/knowledge.py` 與 `app/models/review.py`。
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `knowledge_sources` | 知識來源：版本、作者、授權、允許的用途、時間政策、清理時的發現、審核狀態 | `(slug, version)` 唯一；不是 `pending` 就一定有審核人 |
+| `knowledge_chunks` | 切好的段落與原文行號 | `chunk_key`（`<slug>@<version>#<n>`）唯一；隨來源刪除 |
+| `llm_review_sets` | 一份審查工作：回測設定與識別碼、供應商 / 模型 / effort、是否離線、知識截止日、上限、固定的版本、用量、估計費用 | |
+| `agent_runs` | 一個 Setup 的審查：市場快照、經過的狀態、結論與原因 | `(review_set_id, setup_id)` 唯一；`outcome` 限四種 |
+| `agent_steps` | 每個 Agent 的報告、錯誤、可見的對話（**不含模型的私有推理**）、用量 | `(run_id, position)` 唯一 |
+| `tool_calls` | 每一次工具呼叫，包含被拒絕的 | `(run_id, sequence)` 唯一 |
+
+降級到 0007 時，只要有任何回測結果引用審查就會停下來，不會默默刪除。
 
 ---
 

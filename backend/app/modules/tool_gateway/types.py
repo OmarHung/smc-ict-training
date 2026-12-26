@@ -1,6 +1,5 @@
 """Tool Gateway 的型別：工具的結果、權限與預算、稽核紀錄。"""
 
-import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -90,7 +89,3 @@ class ToolCallRecord:
     arguments: Any
     result: ToolResult
     latency_ms: float
-
-    @property
-    def payload_hash(self) -> str:
-        return hashlib.sha256(self.result.to_json().encode()).hexdigest()
