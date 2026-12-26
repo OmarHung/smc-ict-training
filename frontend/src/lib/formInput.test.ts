@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { compactErrors, hasErrors, parseDecimalInput, parseUtcInput } from "./formInput";
+import {
+  compactErrors,
+  hasErrors,
+  parseCountInput,
+  parseDecimalInput,
+  parseUtcInput,
+  validateJobName,
+} from "./formInput";
 
 describe("parseUtcInput", () => {
   test("reads a datetime-local value as utc", () => {
@@ -51,5 +58,25 @@ describe("hasErrors", () => {
   test("is false for an empty result and true once a field has a message", () => {
     expect(hasErrors({})).toBe(false);
     expect(hasErrors({ symbols: "請至少選擇一個標的。" })).toBe(true);
+  });
+});
+
+describe("parseCountInput", () => {
+  test("accepts thousands separators and both ends of the range", () => {
+    expect(parseCountInput("3,000,000", 1, 3_000_000)).toEqual({ value: 3_000_000 });
+    expect(parseCountInput("1", 1, 5)).toEqual({ value: 1 });
+  });
+
+  test.each(["", "0", "6", "1.5", "abc"])("explains the range for %j", (text) => {
+    expect(parseCountInput(text, 1, 5)).toEqual({ value: null, error: "請填 1 到 5 的整數。" });
+  });
+});
+
+describe("validateJobName", () => {
+  test("follows the rule of the backend", () => {
+    expect(validateJobName(" review-1.a_b ")).toBeUndefined();
+    for (const name of ["", "-x", "有中文", "a".repeat(65)]) {
+      expect(validateJobName(name)).toBeDefined();
+    }
   });
 });

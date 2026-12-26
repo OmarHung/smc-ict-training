@@ -27,6 +27,6 @@ PLATFORM_MODULES: tuple[PlatformModule, ...] = (
     PlatformModule("backtesting", "Backtesting", 6, "available"),
     PlatformModule("paper_trading", "Paper Trading", 7, "available"),
     PlatformModule("continuous_learning", "Continuous Learning & Monitoring", 8, "planned"),
-    # V2：知識庫、Agent 審查與回測重播已完成；記憶、反思、評估與模擬交易整合還沒有
-    PlatformModule("llm_agents", "LLM Agents & Hybrid Decision", 9, "in_progress"),
+    # V2：知識庫、Agent 審查、回測重播、記憶與反思、題庫評估、模擬交易的旁觀都已完成
+    PlatformModule("llm_agents", "LLM Agents & Hybrid Decision", 9, "available"),
 )

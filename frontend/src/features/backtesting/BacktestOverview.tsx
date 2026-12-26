@@ -1,5 +1,9 @@
+import Link from "next/link";
+
 import { DetailSection } from "@/components/DetailList";
 import { FactList } from "@/components/FactList";
+import { LINK_CLASSES } from "@/components/linkClasses";
+import { reviewHref } from "@/features/agents/routes";
 import type { BacktestDetail } from "@/types/backtest";
 
 import { WarningList } from "./HonestyNotices";
@@ -21,9 +25,38 @@ type JobProps = {
 function AiFilterFacts({ job }: JobProps) {
   const facts = listAiFilterFacts(job.spec, job.results);
   if (facts.length === 0) {
-    return <p className="text-muted">沒有設定 AI 過濾：這個回測只有純規則策略。</p>;
+    const hasReviews = (job.spec.llm_reviews ?? []).length > 0;
+    return (
+      <p className="text-muted">
+        {hasReviews ? "沒有設定機器學習模型的過濾。" : "沒有設定 AI 過濾：這個回測只有純規則策略。"}
+      </p>
+    );
   }
   return <FactList facts={facts} />;
+}
+
+/** 這個回測重播了哪幾份 LLM 審查；沒有重播就不顯示這一段。 */
+function LlmReviews({ job }: JobProps) {
+  const reviews = job.spec.llm_reviews ?? [];
+  if (reviews.length === 0) {
+    return null;
+  }
+  return (
+    <DetailSection heading="h4" title="LLM 審查 LLM reviews">
+      <p className="text-secondary">
+        與純規則的基準並排比較「只做 LLM 核准的」。使用已經存下來的結論，沒有再呼叫 LLM。
+      </p>
+      <ul className="flex flex-col gap-1">
+        {reviews.map(({ review_set_id: id }) => (
+          <li key={id}>
+            <Link className={`figure ${LINK_CLASSES}`} href={reviewHref(id)}>
+              審查 {id}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </DetailSection>
+  );
 }
 
 /** 儲存的設定（含後端補上的預設值）：撮合與成本、帳戶、風險限制、AI 過濾與版本。 */
@@ -45,6 +78,7 @@ function SpecSections({ job }: JobProps) {
         <DetailSection heading="h4" title="AI 過濾 AI filters">
           <AiFilterFacts job={job} />
         </DetailSection>
+        <LlmReviews job={job} />
         <DetailSection heading="h4" title="暖機與版本 Versions">
           <FactList facts={listVersionFacts(spec)} />
         </DetailSection>

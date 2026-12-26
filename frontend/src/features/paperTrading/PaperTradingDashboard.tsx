@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { PageHeader } from "@/components/PageHeader";
 import { RefreshButton } from "@/components/RefreshButton";
+import { SectionNav } from "@/components/SectionNav";
 import { useMarketSymbols } from "@/hooks/useMarketData";
 import { useModels } from "@/hooks/useModels";
 import {
@@ -17,7 +18,7 @@ import {
 import { toResourceView } from "@/lib/resourceView";
 import type { ModelQuery } from "@/types/training";
 
-import { PaperAccount } from "./PaperAccount";
+import { PAPER_SECTIONS, PaperAccount } from "./PaperAccount";
 import { SimulationNotice } from "./PaperNotices";
 import { describePaperSessions, resolveSelectedId } from "./paperSessions";
 import { PaperSessionsPanel } from "./PaperSessionsPanel";
@@ -86,14 +87,19 @@ export function PaperTradingDashboard() {
       <SimulationNotice liveTradingEnabled={page.liveTradingEnabled} />
       {/* 與其他頁面相同的 12 欄格線：帳戶清單 8 欄、表單 4 欄。 */}
       <div className="grid grid-cols-1 items-start gap-gutter xl:grid-cols-12">
-        <PaperSessionsPanel
-          className="xl:col-span-8"
-          isPolling={page.isPolling}
-          onRetry={page.retrySessions}
-          onSelect={page.select}
-          selectedId={page.selectedId}
-          view={page.sessions}
-        />
+        <div className="flex min-w-0 flex-col gap-gutter xl:col-span-8">
+          <PaperSessionsPanel
+            isPolling={page.isPolling}
+            onRetry={page.retrySessions}
+            onSelect={page.select}
+            selectedId={page.selectedId}
+            view={page.sessions}
+          />
+          {/* 帳戶的內容排在很長的表單下面，從這裡可以直接跳過去。 */}
+          {page.selectedId !== null && (
+            <SectionNav label="檢視中的帳戶" sections={PAPER_SECTIONS} />
+          )}
+        </div>
         <PaperStartForm
           className="xl:col-span-4"
           modelsView={page.models}

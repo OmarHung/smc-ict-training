@@ -41,3 +41,26 @@ export function compactErrors<Field extends string>(
 export function hasErrors(errors: Readonly<Record<string, string | undefined>>): boolean {
   return Object.keys(errors).length > 0;
 }
+
+/** 整數欄位的檢查結果：`value` 是讀到的數值；不合規則時 `error` 說明允許的範圍。 */
+export type CountInput = { value: number; error?: undefined } | { value: null; error: string };
+
+/** 讀一個有上下限的整數；可以用千分位的逗號（`3,000,000`）。 */
+export function parseCountInput(text: string, min: number, max: number): CountInput {
+  const value = parseDecimalInput(text.replaceAll(",", ""));
+  if (value === null || !Number.isInteger(value) || value < min || value > max) {
+    const range = `${min.toLocaleString("en-US")} 到 ${max.toLocaleString("en-US")}`;
+    return { value: null, error: `請填 ${range} 的整數。` };
+  }
+  return { value };
+}
+
+/** 工作名稱的規則，與後端的 `BACKTEST_NAME_PATTERN` 相同。 */
+const JOB_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/** 名稱不合規則時的說明；合規則時是 undefined。 */
+export function validateJobName(name: string): string | undefined {
+  return JOB_NAME_PATTERN.test(name.trim())
+    ? undefined
+    : "請用英文、數字、底線、點或連字號，以英文或數字開頭，最多 64 個字。";
+}

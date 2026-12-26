@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { Card } from "@/components/Card";
 import { ErrorState } from "@/components/ErrorState";
+import { Section, type SectionLink } from "@/components/SectionNav";
 import { useInvalidateWhenSettled } from "@/hooks/useInvalidateWhenSettled";
 import {
   isPaperActive,
@@ -28,6 +29,19 @@ import { TransactionsPanel } from "./TransactionsPanel";
 
 const STATUS_TITLE = "帳戶狀態 Status";
 
+/** 帳戶的各個區塊，依畫面上的順序；`id` 與下面 `AccountSections` 的相同。 */
+export const PAPER_SECTIONS: readonly SectionLink[] = [
+  { id: "paper-status", label: "狀態" },
+  { id: "paper-strategy", label: "策略" },
+  { id: "paper-positions", label: "部位" },
+  { id: "paper-orders", label: "進場單" },
+  { id: "paper-trades", label: "交易" },
+  { id: "paper-signals", label: "訊號" },
+  { id: "paper-transactions", label: "明細" },
+  { id: "paper-equity", label: "權益曲線" },
+  { id: "paper-report", label: "績效" },
+];
+
 type AccountSectionsProps = {
   sessionId: string;
   detail: PaperSessionDetail;
@@ -47,18 +61,37 @@ function AccountSections({
   fetchedAt,
   refreshError,
 }: AccountSectionsProps) {
+  const ledger = { pollInterval, sessionId };
   return (
     <>
-      <SessionStatusCard detail={detail} fetchedAt={fetchedAt} refreshError={refreshError} />
-      <AccountOverview detail={detail} />
-      <StrategyCard detail={detail} />
-      <PositionsPanel pollInterval={pollInterval} sessionId={sessionId} />
-      <OrdersPanel pollInterval={pollInterval} sessionId={sessionId} />
-      <PaperTradesPanel pollInterval={pollInterval} sessionId={sessionId} />
-      <SignalsPanel pollInterval={pollInterval} sessionId={sessionId} />
-      <TransactionsPanel pollInterval={pollInterval} sessionId={sessionId} />
-      <PaperEquityPanel name={detail.name} pollInterval={pollInterval} sessionId={sessionId} />
-      <PaperPerformanceReport pollInterval={pollInterval} sessionId={sessionId} />
+      <Section id="paper-status">
+        <SessionStatusCard detail={detail} fetchedAt={fetchedAt} refreshError={refreshError} />
+        <AccountOverview detail={detail} />
+      </Section>
+      <Section id="paper-strategy">
+        <StrategyCard detail={detail} />
+      </Section>
+      <Section id="paper-positions">
+        <PositionsPanel {...ledger} />
+      </Section>
+      <Section id="paper-orders">
+        <OrdersPanel {...ledger} />
+      </Section>
+      <Section id="paper-trades">
+        <PaperTradesPanel {...ledger} />
+      </Section>
+      <Section id="paper-signals">
+        <SignalsPanel {...ledger} />
+      </Section>
+      <Section id="paper-transactions">
+        <TransactionsPanel {...ledger} />
+      </Section>
+      <Section id="paper-equity">
+        <PaperEquityPanel {...ledger} name={detail.name} />
+      </Section>
+      <Section id="paper-report">
+        <PaperPerformanceReport {...ledger} />
+      </Section>
     </>
   );
 }

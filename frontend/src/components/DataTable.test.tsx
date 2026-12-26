@@ -125,7 +125,7 @@ describe("DataTable", () => {
     renderTable(FRUITS, true);
 
     const detail = screen.getByText("缺貨");
-    expect(detail.getAttribute("colspan")).toBe("2");
+    expect(detail.closest("td")?.getAttribute("colspan")).toBe("2");
     expect(screen.getAllByRole("row")).toHaveLength(4);
   });
 });

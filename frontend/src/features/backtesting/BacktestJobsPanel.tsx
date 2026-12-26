@@ -28,7 +28,7 @@ const SKELETON_ROW_COUNT = 4;
 const LINK =
   "whitespace-nowrap text-ink underline decoration-control underline-offset-4 hover:decoration-ink";
 
-/** 狀態與目前的階段。階段只有執行中與失敗的回測才有（失敗的停在出錯的那一步）。 */
+/** 狀態、目前的階段，以及執行過幾次（只有重新執行過才值得說）。階段只有執行中與失敗的回測才有。 */
 function renderStatus(job: BacktestJob): ReactNode {
   return (
     <span className="flex flex-col items-start gap-1">
@@ -36,6 +36,11 @@ function renderStatus(job: BacktestJob): ReactNode {
       {job.stage !== null && (
         <span className="text-small whitespace-nowrap text-muted">
           階段：{describeBacktestStage(job.stage)}
+        </span>
+      )}
+      {job.attempts > 1 && (
+        <span className="text-small whitespace-nowrap text-muted">
+          第 <span className="figure">{formatCount(job.attempts)}</span> 次執行
         </span>
       )}
     </span>
@@ -58,21 +63,17 @@ function renderSymbols(job: BacktestJob): ReactNode {
 /** 操作以外的欄位，內容只跟回測本身有關。 */
 const JOB_COLUMNS: readonly DataTableColumn<BacktestJob>[] = [
   {
-    id: "created_at",
-    header: "建立時間",
-    render: (job) => (
-      <span className="figure whitespace-nowrap text-secondary">
-        {formatUtcDateTime(job.created_at)}
-      </span>
-    ),
-  },
-  {
     id: "name",
-    header: "名稱",
+    header: "名稱與建立時間",
     render: (job) => (
-      <Link className={`figure ${LINK}`} href={backtestHref(job.id)}>
-        {job.name}
-      </Link>
+      <>
+        <Link className={`figure ${LINK}`} href={backtestHref(job.id)}>
+          {job.name}
+        </Link>
+        <span className="figure block text-small whitespace-nowrap text-muted">
+          {formatUtcDateTime(job.created_at)}
+        </span>
+      </>
     ),
   },
   {
@@ -81,13 +82,7 @@ const JOB_COLUMNS: readonly DataTableColumn<BacktestJob>[] = [
     render: (job) => <TimeRange end={job.range_end} start={job.range_start} />,
   },
   { id: "symbols", header: "標的", render: renderSymbols },
-  { id: "status", header: "狀態與階段", render: renderStatus },
-  {
-    id: "attempts",
-    header: "嘗試次數",
-    align: "right",
-    render: (job) => <span className="figure text-ink">{formatCount(job.attempts)}</span>,
-  },
+  { id: "status", header: "狀態", render: renderStatus },
 ];
 
 /** 「重新執行」目前的狀態：哪一個回測的請求正在路上、哪一個被後端拒絕。 */
@@ -225,7 +220,7 @@ export function BacktestJobsPanel({ view, isPolling, onRetry, className }: Backt
             emptyMessage="還沒有任何回測。用「建立回測」表單開始第一個。"
             getRowKey={(job) => job.id}
             label="回測"
-            minWidthClass="min-w-220"
+            minWidthClass="min-w-160"
             renderDetail={(job) => renderJobExtras(job, retryErrorOf(job))}
             rows={jobs === null ? null : limitRows(jobs, VISIBLE_JOB_LIMIT, isShowingAll)}
             skeletonRowCount={SKELETON_ROW_COUNT}

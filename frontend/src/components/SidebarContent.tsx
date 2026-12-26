@@ -28,11 +28,16 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
         <SidebarNav onNavigate={onNavigate} />
       </Suspense>
 
-      <section aria-labelledby={modulesHeadingId} className="flex flex-col gap-2">
-        <h2 className="px-5 text-small text-muted" id={modulesHeadingId}>
-          模組 Modules
-        </h2>
-        <SidebarModules onNavigate={onNavigate} />
+      {/* 頁面都已經列在上面；模組的進度是補充資訊，收起來才不會讓側邊欄太長。 */}
+      <section aria-labelledby={modulesHeadingId}>
+        <details>
+          <summary className="cursor-pointer px-5 pb-2 text-small text-muted hover:text-ink">
+            <h2 className="inline" id={modulesHeadingId}>
+              模組 Modules
+            </h2>
+          </summary>
+          <SidebarModules onNavigate={onNavigate} />
+        </details>
       </section>
     </div>
   );

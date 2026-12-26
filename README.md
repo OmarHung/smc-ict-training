@@ -22,7 +22,7 @@
 | 6 | Backtesting | ✅ 已完成並驗證（事件驅動回測、決策引擎、風險引擎、績效報告、純規則與 AI 過濾的比較、回測頁）；真實資料上純規則策略扣除成本後是虧損的，沒有模型被證明能改善它 |
 | 7 | Paper Trading | ✅ 已完成並驗證（行情更新、在最新行情上執行規則 / 模型 / 決策 / 風險、模擬下單與成交、部位與損益、每一筆的追溯紀錄、排程、模擬交易頁）；**只有模擬，沒有實盤**；成交在已收盤的 K 線上決定，不是逐筆即時撮合 |
 | 8 | Continuous Learning & Monitoring | ⬜ 尚未開始（併入 V2 第 16 階段） |
-| V2 | LLM 推理、多 Agent 審查、Hybrid 決策 | 🟡 進行中：回測可用，**還沒有用真正的 LLM 驗證過**；沒有前端頁面。狀態見 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) |
+| V2 | LLM 推理、多 Agent 審查、Hybrid 決策 | 🟡 進行中：審查、知識庫、交易記憶、評估與旁觀都有 API 和前端頁面；**還沒有證據顯示 LLM 能改善交易結果**。狀態見 [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) |
 
 **目前可以做的事**：
 

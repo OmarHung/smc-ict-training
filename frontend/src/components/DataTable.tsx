@@ -1,4 +1,8 @@
+"use client";
+
 import type { ReactNode } from "react";
+
+import { useHasMoreRight } from "@/hooks/useHasMoreRight";
 
 import { Skeleton } from "./Skeleton";
 
@@ -42,8 +46,12 @@ function alignment(align: DataTableColumn<unknown>["align"]): string {
   return align === "right" ? "text-right" : "text-left";
 }
 
-/** 固定在右邊的欄位：底色與卡片相同，蓋住捲到它下面的欄位；左邊留間距，內容不會貼在一起。 */
-const PINNED_CELL = "sticky right-0 bg-surface pl-4";
+/**
+ * 固定在右邊的欄位：底色與卡片相同，蓋住捲到它下面的欄位；左邊留間距，內容不會貼在一起。
+ * 底下還有欄位時左緣漸淡，看得出內容是延伸到後面，而不是被切掉。
+ */
+const PINNED_CELL =
+  "sticky right-0 bg-surface pl-4 before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:hidden before:w-8 before:bg-linear-to-l before:from-surface before:to-transparent group-data-more/table:before:block";
 
 function pinning(isPinned: DataTableColumn<unknown>["isPinned"]): string {
   return isPinned === true ? PINNED_CELL : "";
@@ -111,7 +119,8 @@ function DataRow<Row>({ row, columns, renderDetail }: DataRowProps<Row>) {
       {detail !== null && (
         <tr>
           <td className="px-card pb-3" colSpan={columns.length}>
-            {detail}
+            {/* 補充內容可能是另一個更寬的表格；不讓它把主表格撐寬，由它自己捲動。 */}
+            <div className="contain-inline-size">{detail}</div>
           </td>
         </tr>
       )}
@@ -133,32 +142,47 @@ export function DataTable<Row>({
   minWidthClass,
   renderDetail,
 }: DataTableProps<Row>) {
+  const { ref, hasMore } = useHasMoreRight();
   if (rows !== null && rows.length === 0) {
     return <p className="px-card pb-card text-muted">{emptyMessage}</p>;
   }
 
   return (
-    // 可以水平捲動的區域要能用鍵盤聚焦，才捲得到右邊的欄位。
-    <div aria-label={label} className="overflow-x-auto pb-2" role="group" tabIndex={0}>
-      <table className={`w-full border-collapse ${minWidthClass}`}>
-        <thead>
-          <HeaderRow columns={columns} />
-        </thead>
-        <tbody>
-          {rows === null ? (
-            <SkeletonRows columns={columns} rowCount={skeletonRowCount} />
-          ) : (
-            rows.map((row) => (
-              <DataRow
-                columns={columns}
-                key={getRowKey(row)}
-                renderDetail={renderDetail}
-                row={row}
-              />
-            ))
-          )}
-        </tbody>
-      </table>
-    </div>
+    <>
+      {/* 可以水平捲動的區域要能用鍵盤聚焦，才捲得到右邊的欄位。 */}
+      <div
+        aria-label={label}
+        className="group/table overflow-x-auto pb-2"
+        data-more={hasMore ? "" : undefined}
+        ref={ref}
+        role="group"
+        tabIndex={0}
+      >
+        <table className={`w-full border-collapse ${minWidthClass}`}>
+          <thead>
+            <HeaderRow columns={columns} />
+          </thead>
+          <tbody>
+            {rows === null ? (
+              <SkeletonRows columns={columns} rowCount={skeletonRowCount} />
+            ) : (
+              rows.map((row) => (
+                <DataRow
+                  columns={columns}
+                  key={getRowKey(row)}
+                  renderDetail={renderDetail}
+                  row={row}
+                />
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {hasMore && (
+        <p aria-hidden="true" className="px-card pb-3 text-right text-small text-muted">
+          往右捲動還有更多欄位 →
+        </p>
+      )}
+    </>
   );
 }

@@ -25,6 +25,13 @@
   （狀態與處理到哪一刻、餘額 / 權益 / 損益 / 保證金 / 曝險 / 風險狀態、使用中的策略與模型、還持有的部位、
   進場單、已出場的交易與每一次成交、每一個 Setup 的決定與依據、餘額的每一筆變動、權益曲線、績效報告）；
   進行中的帳戶可以停止。成交全部是模擬的，頁面最上面一律有這段聲明。
+- 「LLM 輔助 LLM Agents」一組五頁，各有清單、建立的表單與明細頁：
+  - 「旁觀」（`/agents/observations`）：讓 LLM 對進行中的模擬交易逐一判斷新的 Setup；可以停止與恢復，不影響帳戶。
+  - 「審查」（`/agents/reviews`）：以一個回測的設定讓 LLM 逐一判斷 Setup；可以並排比較、接著做完、重播成回測。
+  - 「評估」（`/agents/evaluations`）：LLM 的行為題庫與成績。
+  - 「知識庫」（`/knowledge`）：匯入、核准、撤回知識來源，以及檢索。
+  - 「交易記憶」（`/memory`）：過去的案例、LLM 寫的反思與人工審核，以及檢索。
+  - 每一次判斷的完整紀錄在 `/agents/runs/{id}`：結論、各角色的報告、可見的對話、查過的工具。
 
 畫面上的每個值都來自後端 API；後端連不上時各區塊顯示錯誤狀態，不會填入預設數字。
 
@@ -114,14 +121,18 @@ src/
 ├── features/paperTrading/ 模擬交易頁：帳戶清單、開始表單、停止的確認流程、帳戶狀態與總覽、策略與模型、部位、
 │                         進場單、已出場的交易、訊號與決策的依據、餘額變動、權益曲線、績效報告；
 │                         後端沿用回測用語的文字在 paperWording 換成模擬交易的說法
+├── features/agents/      LLM 頁面共用：代碼的名稱、費用推估、表單欄位、判斷紀錄頁
+├── features/observations/、reviews/、evaluations/、knowledge/、memory/
+│                         LLM 輔助的五頁：清單、表單（`*FormValues.ts` 是檢查規則）、明細
 ├── hooks/                useHealth（每 10 秒輪詢）、useSystemInfo、useMarketData、useSyncJobs、useRequestSync、
 │                         useAnalysisRuns、useAnalysisSnapshot、useRequestAnalysis、useRetryAnalysis、
 │                         useDatasets、useRequestDatasetBuild、useRetryDatasetBuild、useDatasetExport、
 │                         useTraining、useModels、useRequestTraining、useRetryTraining、useModelActivation、
 │                         useBacktests、useRequestBacktest、useRetryBacktest、
-│                         usePaperTrading、useStartPaperTrading、useStopPaperTrading
+│                         usePaperTrading、useStartPaperTrading、useStopPaperTrading、
+│                         useAgents、useKnowledge、useMemory
 ├── services/             apiClient（envelope 解析、檔案下載）、systemApi、marketApi、analysisApi、datasetApi、
-│                         trainingApi、backtestApi、paperTradingApi、proxy/（伺服器端）
+│                         trainingApi、backtestApi、paperTradingApi、agentsApi、knowledgeApi、memoryApi、proxy/（伺服器端）
 ├── lib/                  格式化、狀態對應、查詢狀態轉換、Setup 的文字說明、把檔案交給瀏覽器儲存等函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具
@@ -344,6 +355,17 @@ scripts/                  build 之後複製靜態檔、本機啟動 standalone 
 - 頁面不是即時的：成交在撮合 K 線收盤之後才決定，加上輪詢的間隔，畫面比實際的時間晚。
 - 沒有端對端（E2E）自動化測試；瀏覽器操作是手動驗證的（開始、停止、已出場的交易與明細展開）。
   `failed` 的帳戶、409 / 429 的錯誤只有元件測試，沒有在真實瀏覽器看過。
+
+### LLM 輔助的頁面
+
+- **會花錢的操作一律要再確認一次**（`ConfirmAction`）：先列出用哪一個模型，再依過去同一個模型的紀錄推估費用；
+  焦點預設在「取消」。沒有紀錄可以參考時會直說。推估只是參考，實際費用以供應商的帳單為準。
+- 沒有啟用 LLM 時不顯示表單；使用離線 provider 時標明「不是 LLM」。
+- 每一份審查、評估、旁觀與反思都有 token 上限，用完就停。
+- 知識要核准之後 Agent 才檢索得到；匯入時被移除的內容會列出來。反思也要人工核准才會被檢索到。
+- 這些清單的後端不回報總筆數，所以分頁只有上一頁與下一頁（`OpenPagination`）。
+- 目前的限制：沒有刪除的操作（後端沒有這個 API）；審查只能以已完成的回測設定建立；
+  沒有從頁面呼叫過真正的 LLM，瀏覽器操作是用離線 provider 手動驗證的。
 
 ## 視覺規範
 

@@ -256,6 +256,8 @@ export const backtestSpecSchema = z.object({
   versions: lenient(z.record(z.string(), z.string())),
   definitions: lenient(z.array(specDefinitionSchema)),
   ai_filters: lenient(z.array(z.object({ model_id: optionalText, threshold: optionalNumber }))),
+  /** 重播哪幾份 LLM 審查；沒有重播時沒有這一段。 */
+  llm_reviews: lenient(z.array(z.object({ review_set_id: z.string() }))),
   execution: lenient(
     z.object({
       timeframe: optionalText,

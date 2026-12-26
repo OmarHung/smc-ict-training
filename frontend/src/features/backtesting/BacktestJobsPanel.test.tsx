@@ -82,17 +82,22 @@ afterEach(() => {
 });
 
 describe("BacktestJobsPanel", () => {
-  test("lists each backtest with its time, name, range, symbols, status and attempts", () => {
+  test("lists each backtest with its name, time, range, symbols and status", () => {
     renderPanel({ view: ready([RULE_JOB]) });
 
-    expect(cellsOf(RULE_JOB.name).slice(0, 6)).toEqual([
-      "2026-12-26 04:22:41 UTC",
-      "rule-2026-all-setups",
+    expect(cellsOf(RULE_JOB.name).slice(0, 4)).toEqual([
+      "rule-2026-all-setups2026-12-26 04:22:41 UTC",
       "2026-01-15 00:00 UTC→ 2026-12-25 00:00 UTC",
       "BTC-USDT-SWAPETH-USDT-SWAP",
       "完成",
-      "1",
     ]);
+  });
+
+  test("says how many times a backtest ran only when it ran more than once", () => {
+    renderPanel({ view: ready([RULE_JOB, { ...PENDING_JOB, attempts: 3 }]) });
+
+    expect(cellsOf(RULE_JOB.name)[3]).toBe("完成");
+    expect(cellsOf(PENDING_JOB.name)[3]).toBe("等待中第 3 次執行");
   });
 
   test("links the name and the view action of a backtest to its detail page", () => {
@@ -109,20 +114,20 @@ describe("BacktestJobsPanel", () => {
   test("shows the stage a running backtest has reached", () => {
     renderPanel({ view: ready([RUNNING_JOB]) });
 
-    expect(cellsOf(RUNNING_JOB.name)[4]).toBe("執行中階段：撮合交易 Simulating");
+    expect(cellsOf(RUNNING_JOB.name)[3]).toBe("執行中階段：撮合交易 Simulating");
   });
 
   test("shows no stage for a backtest that has none", () => {
     renderPanel({ view: ready([PENDING_JOB]) });
 
-    expect(cellsOf(PENDING_JOB.name)[4]).toBe("等待中");
+    expect(cellsOf(PENDING_JOB.name)[3]).toBe("等待中");
     expect(screen.queryByText(/階段：/)).toBeNull();
   });
 
   test("shows where a failed backtest stopped and the error the backend recorded", () => {
     renderPanel({ view: ready([FAILED_JOB]) });
 
-    expect(cellsOf(FAILED_JOB.name)[4]).toBe("失敗階段：偵測 Setup Detecting");
+    expect(cellsOf(FAILED_JOB.name)[3]).toBe("失敗階段：偵測 Setup Detecting");
     expect(screen.getByText("BTC-USDT-SWAP 的 5m K 線在回測範圍內沒有資料")).toBeTruthy();
   });
 

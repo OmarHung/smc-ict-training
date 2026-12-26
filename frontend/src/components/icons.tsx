@@ -120,6 +120,60 @@ export function PaperTradingIcon({ className }: IconProps) {
   );
 }
 
+/** 旁觀：一隻眼睛。 */
+export function ObservationIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+      <circle cx="8" cy="8" r="2" />
+    </IconFrame>
+  );
+}
+
+/** 審查：放大鏡裡的勾。 */
+export function ReviewIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="m10.5 10.5 3.5 3.5" />
+      <path d="m5.2 7 1.3 1.3 2.3-2.6" />
+    </IconFrame>
+  );
+}
+
+/** 題庫評估：勾選的清單。 */
+export function EvaluationIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="m2 4 1 1 2-2" />
+      <path d="M7.5 4H14" />
+      <path d="m2 11 1 1 2-2" />
+      <path d="M7.5 11H14" />
+    </IconFrame>
+  );
+}
+
+/** 知識庫：打開的書。 */
+export function KnowledgeIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M8 4C6.5 3 4.5 2.5 2 2.5v10c2.5 0 4.5.5 6 1.5 1.5-1 3.5-1.5 6-1.5v-10C11.5 2.5 9.5 3 8 4Z" />
+      <path d="M8 4v10" />
+    </IconFrame>
+  );
+}
+
+/** 交易記憶：往回走的時鐘。 */
+export function MemoryIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M2.5 8A5.5 5.5 0 1 0 4 4.2L2.5 5.5" />
+      <path d="M2.5 2.5v3h3" />
+      <path d="M8 5v3l2 1.5" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

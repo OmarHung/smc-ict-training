@@ -105,6 +105,19 @@ describe("navigation config", () => {
     ]);
   });
 
+  test("lists the LLM pages under their own section", () => {
+    const llm = NAV_SECTIONS.find((section) => section.title === "LLM 輔助 LLM Agents");
+
+    expect(llm?.items.map(({ href }) => href)).toEqual([
+      "/agents/observations",
+      "/agents/reviews",
+      "/agents/evaluations",
+      "/knowledge",
+      "/memory",
+    ]);
+    expect(llm?.items.map(({ href }) => href)).toContain(MODULE_ROUTES.llm_agents);
+  });
+
   test("lists every page exactly once", () => {
     const hrefs = NAV_ITEMS.map((item) => item.href);
 
@@ -117,6 +130,11 @@ describe("navigation config", () => {
       "/training",
       "/backtests",
       "/paper-trading",
+      "/agents/observations",
+      "/agents/reviews",
+      "/agents/evaluations",
+      "/knowledge",
+      "/memory",
     ]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });

@@ -1,6 +1,10 @@
+import Link from "next/link";
+
 import { Card } from "@/components/Card";
 import { DetailSection } from "@/components/DetailList";
 import { FactList } from "@/components/FactList";
+import { LINK_CLASSES } from "@/components/linkClasses";
+import { OBSERVATIONS_HREF } from "@/features/agents/routes";
 import {
   listAccountFacts,
   listExecutionFacts,
@@ -57,6 +61,15 @@ export function StrategyCard({ detail }: DetailProps) {
           <FactList facts={listStrategyFacts(detail.strategy)} />
         </DetailSection>
         <ModelSection detail={detail} />
+        <DetailSection title="LLM 旁觀 Observations">
+          <p className="text-secondary">
+            可以請 LLM 在旁邊判斷這個帳戶的每個 Setup，不影響下單。到{" "}
+            <Link className={LINK_CLASSES} href={OBSERVATIONS_HREF}>
+              旁觀
+            </Link>{" "}
+            查看或開始。
+          </p>
+        </DetailSection>
         <DetailSection title="撮合與交易成本 Execution & Costs">
           <FactList facts={rewordLabels(listExecutionFacts(detail.spec))} />
         </DetailSection>

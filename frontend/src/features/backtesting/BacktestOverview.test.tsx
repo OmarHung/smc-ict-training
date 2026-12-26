@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   EXPECTED_R_MODEL_ID,
@@ -14,6 +14,8 @@ import {
 import type { BacktestDetail } from "@/types/backtest";
 
 import { BacktestOverview } from "./BacktestOverview";
+
+vi.mock("next/link", () => import("@/test/LinkStub"));
 
 const DATA_WARNINGS = "資料的提醒";
 const NO_AI_FILTERS = "沒有設定 AI 過濾：這個回測只有純規則策略。";
@@ -145,5 +147,16 @@ describe("BacktestOverview", () => {
     renderOverview(FAILED_DETAIL);
 
     expect(factOf("狀態與階段")).toBe("失敗（階段：偵測 Setup Detecting）");
+  });
+
+  test("links the replayed LLM reviews instead of calling it a rules-only backtest", () => {
+    renderOverview({
+      ...RULE_DETAIL,
+      spec: { ...RULE_DETAIL.spec, llm_reviews: [{ review_set_id: "review-1" }] },
+    });
+
+    const link = screen.getByRole("link", { name: "審查 review-1" });
+    expect(link.getAttribute("href")).toBe("/agents/reviews/review-1");
+    expect(screen.queryByText(NO_AI_FILTERS)).toBeNull();
   });
 });

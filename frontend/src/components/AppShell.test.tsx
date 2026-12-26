@@ -116,6 +116,11 @@ describe("AppShell", () => {
       "訓練與模型 Models",
       "回測與績效 Backtests",
       "模擬交易帳戶 Paper Trading",
+      "旁觀 Observations",
+      "審查 Reviews",
+      "題庫評估 Evaluations",
+      "知識庫 Knowledge",
+      "交易記憶 Memory",
     ]);
   });
 

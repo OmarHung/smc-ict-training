@@ -34,7 +34,7 @@ type CheckListProps = {
 };
 
 /** 每一項檢查通過了沒有，以及後端記錄的說明。 */
-function CheckList({ label, checks, emptyNote }: CheckListProps) {
+export function CheckList({ label, checks, emptyNote }: CheckListProps) {
   const rows = listCheckRows(checks);
   if (rows.length === 0) {
     return <p className="text-muted">{emptyNote}</p>;

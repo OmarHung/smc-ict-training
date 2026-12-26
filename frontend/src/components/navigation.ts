@@ -3,9 +3,14 @@ import {
   CandlesIcon,
   DatabaseIcon,
   DatasetIcon,
+  EvaluationIcon,
+  KnowledgeIcon,
+  MemoryIcon,
   ModelIcon,
+  ObservationIcon,
   OverviewIcon,
   PaperTradingIcon,
+  ReviewIcon,
   StructureIcon,
 } from "./icons";
 
@@ -56,6 +61,16 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     title: "模擬交易 Paper Trading",
     items: [{ href: "/paper-trading", label: "模擬交易帳戶 Paper Trading", Icon: PaperTradingIcon }],
   },
+  {
+    title: "LLM 輔助 LLM Agents",
+    items: [
+      { href: "/agents/observations", label: "旁觀 Observations", Icon: ObservationIcon },
+      { href: "/agents/reviews", label: "審查 Reviews", Icon: ReviewIcon },
+      { href: "/agents/evaluations", label: "題庫評估 Evaluations", Icon: EvaluationIcon },
+      { href: "/knowledge", label: "知識庫 Knowledge", Icon: KnowledgeIcon },
+      { href: "/memory", label: "交易記憶 Memory", Icon: MemoryIcon },
+    ],
+  },
 ];
 
 /** 所有導覽項目，不分區段。 */
@@ -72,6 +87,7 @@ export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   ml_training: "/training",
   backtesting: "/backtests",
   paper_trading: "/paper-trading",
+  llm_agents: "/agents/observations",
 };
 
 const ROOT_PATH = "/";

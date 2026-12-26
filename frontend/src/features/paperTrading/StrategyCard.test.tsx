@@ -86,6 +86,7 @@ describe("StrategyCard", () => {
     expect(headings()).toEqual([
       "使用中的策略 Active Strategy",
       "使用中的模型 Active Model",
+      "LLM 旁觀 Observations",
       "撮合與交易成本 Execution & Costs",
       "帳戶設定 Account",
       "風險限制 Risk Limits",

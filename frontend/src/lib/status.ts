@@ -1,7 +1,10 @@
+import type { ReviewSet } from "@/types/agents";
 import type { AnalysisRunStatus } from "@/types/analysis";
 import type { BacktestJobStatus } from "@/types/backtest";
 import type { DatasetStatus } from "@/types/dataset";
 import type { QualityStatus, SyncJobStatus } from "@/types/market";
+import type { KnowledgeStatus } from "@/types/knowledge";
+import type { ReflectionReviewStatus } from "@/types/memory";
 import type { PaperStatus } from "@/types/paperTrading";
 import type {
   ComponentStatus,
@@ -86,6 +89,28 @@ export const PAPER_STATUS_PRESENTATION: Record<PaperStatus, StatusPresentation> 
   stopping: { label: "停止中", tone: "warning" },
   stopped: { label: "已停止", tone: "neutral" },
   failed: { label: "失敗", tone: "negative" },
+};
+
+/** LLM 的審查、評估與反思是背景工作；旁觀另外有「旁觀中」與「已停止」。 */
+export const AGENT_STATUS_PRESENTATION: Record<ReviewSet["status"], StatusPresentation> = {
+  ...SYNC_JOB_STATUS_PRESENTATION,
+  observing: { label: "旁觀中", tone: "warning" },
+  stopped: { label: "已停止", tone: "neutral" },
+};
+
+/** 知識來源：核准只代表可以被檢索，不代表內容正確，所以不用綠色。 */
+export const KNOWLEDGE_STATUS_PRESENTATION: Record<KnowledgeStatus, StatusPresentation> = {
+  pending: { label: "等待審核", tone: "warning" },
+  approved: { label: "已核准", tone: "neutral" },
+  revoked: { label: "已撤回", tone: "muted" },
+};
+
+/** 反思草稿的人工審核。 */
+export const REFLECTION_REVIEW_PRESENTATION: Record<ReflectionReviewStatus, StatusPresentation> = {
+  draft: { label: "等待審核", tone: "warning" },
+  approved: { label: "已核准", tone: "neutral" },
+  rejected: { label: "已退回", tone: "muted" },
+  revoked: { label: "已撤回", tone: "muted" },
 };
 
 /** 連不上後端時一律視為離線，不沿用上一次成功的結果。 */

@@ -38,6 +38,11 @@ describe("SidebarNavView", () => {
       [TRAINING, "/training"],
       [BACKTESTS, "/backtests"],
       [PAPER_TRADING, "/paper-trading"],
+      ["旁觀 Observations", "/agents/observations"],
+      ["審查 Reviews", "/agents/reviews"],
+      ["題庫評估 Evaluations", "/agents/evaluations"],
+      ["知識庫 Knowledge", "/knowledge"],
+      ["交易記憶 Memory", "/memory"],
     ]);
   });
 
