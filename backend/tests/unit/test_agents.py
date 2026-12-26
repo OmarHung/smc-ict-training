@@ -9,7 +9,7 @@ import pytest
 from app.adapters.llm.offline import OfflineProvider
 from app.modules.agents.orchestrator import SINGLE_AGENT_BUDGET, ReviewRecord, review_setup
 from app.modules.agents.prompts import load_prompts, opening_message
-from app.modules.agents.reports import REPORTS
+from app.modules.agents.reports import REPORTS, REVIEW_REPORTS
 from app.modules.agents.runner import RunLimits, StepStatus
 from app.modules.agents.types import Outcome, Pipeline, RunState
 from app.modules.llm.provider import LLMError
@@ -277,8 +277,9 @@ def test_forbidden_tool_calls_are_logged_and_harmless() -> None:
 
 # ---- Prompt ----
 def test_prompts_cover_every_role_and_contain_no_run_data() -> None:
-    prompts = load_prompts()
+    prompts = load_prompts(tuple(REPORTS))
     assert set(prompts.systems) == set(REPORTS)
+    assert set(load_prompts().systems) == set(REVIEW_REPORTS)
     context = make_context()
     for system in prompts.systems.values():
         assert "untrusted data" in system

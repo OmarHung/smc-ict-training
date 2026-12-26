@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     # 一次執行最多幾秒；超過時停下來並標記為失敗，已經完成的審查會保留，重試時接著做
     review_time_limit_seconds: int = Field(default=14_400, ge=60)
     review_max_active_jobs: int = Field(default=2, ge=1)
+    # 一次反思最多可以要求多少 token、同時最多幾個
+    reflection_max_total_tokens: int = Field(default=300_000, ge=1)
+    reflection_max_active_jobs: int = Field(default=2, ge=1)
 
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False

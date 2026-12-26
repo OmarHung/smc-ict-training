@@ -20,6 +20,7 @@ from app.adapters.exchanges.registry import get_provider
 from app.core.config import Settings, get_settings
 from app.database.session import get_session_factory
 from app.repositories.trading import active_account_ids_stmt
+from app.services.memory import record_paper_episodes
 from app.services.paper_sessions import (
     TICK_ALL_TASK,
     TICK_TASK,
@@ -79,6 +80,19 @@ def tick_task(account_id: str) -> dict[str, Any]:
         session.close()
 
 
+def _remember(session: Session) -> None:
+    """把新出場的部位記進交易記憶。失敗不影響模擬交易：下一輪會再補上。"""
+    try:
+        added = record_paper_episodes(session)
+        session.commit()
+    except Exception:
+        logger.exception("寫入交易記憶失敗")
+        session.rollback()
+        return
+    if added:
+        logger.info("交易記憶新增 %d 個模擬交易的案例", added)
+
+
 @celery_app.task(name=TICK_ALL_TASK, **_LIMITS)
 def tick_all_task() -> dict[str, Any]:
     """依序處理每一個進行中的模擬帳戶。
@@ -104,6 +118,7 @@ def tick_all_task() -> dict[str, Any]:
                 logger.exception("處理模擬交易 %s 時發生非預期的錯誤", account_id)
                 session.rollback()
                 outcomes[CRASHED] += 1
+        _remember(session)
         deferred = len(account_ids) - processed
         if deferred:
             logger.warning("這一輪的時間用完，還有 %d 個模擬交易留給下一輪", deferred)

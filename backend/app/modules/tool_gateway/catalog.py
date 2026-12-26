@@ -1,11 +1,12 @@
 """工具清單與角色權限。每個工具都是 V1 既有能力的薄 adapter，不在這裡重新計算任何規則。
 
-規格列出、但目前沒有實作的工具（`search_memory`、`get_backtest_result`、
-`get_paper_account_snapshot`、研究與反思相關的工具）沒有登記：Agent 看不到它們。
+規格列出、但目前沒有實作的工具（`get_backtest_result`、`get_paper_account_snapshot`、研究相關的工具）
+沒有登記：Agent 看不到它們。反思的工具在 `reflection.py`。
 """
 
 import hashlib
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.trading import TradeDirection
 from app.modules.backtesting.simulator import entry_plan
 from app.modules.backtesting.types import Signal
+from app.modules.memory.index import MemoryIndex
 from app.modules.tool_gateway.context import ReviewContext
 from app.modules.tool_gateway.economics import cost_rates, trade_economics
 from app.modules.tool_gateway.gateway import Tool, ToolGateway
@@ -20,10 +22,19 @@ from app.modules.tool_gateway.snapshot import BARS_KEPT
 from app.modules.tool_gateway.statistics import matured_samples, setup_statistics
 from app.modules.tool_gateway.types import ToolAnswer, ToolBudget, ToolFailure, ToolStatus
 
-CATALOG_VERSION = "3"
+CATALOG_VERSION = "4"
 SINGLE_AGENT = "single_agent"
 _ID_KEYS = frozenset(
-    {"event_id", "setup_id", "chunk_id", "source_id", "entry_plan_id", "risk_preview_id"}
+    {
+        "event_id",
+        "setup_id",
+        "chunk_id",
+        "source_id",
+        "entry_plan_id",
+        "risk_preview_id",
+        "memory_id",
+        "reflection_id",
+    }
 )
 
 ROLE_TOOLS: Mapping[str, frozenset[str]] = {
@@ -46,6 +57,7 @@ ROLE_TOOLS: Mapping[str, frozenset[str]] = {
             "get_market_snapshot",
             "get_setups",
             "search_knowledge",
+            "search_memory",
             "get_setup_statistics",
             "predict_setup",
         }
@@ -71,6 +83,7 @@ ROLE_TOOLS: Mapping[str, frozenset[str]] = {
             "get_setup_definitions",
             "get_setups",
             "search_knowledge",
+            "search_memory",
             "get_setup_statistics",
             "predict_setup",
             "get_risk_policy",
@@ -82,17 +95,17 @@ ROLE_TOOLS: Mapping[str, frozenset[str]] = {
 Text = Annotated[str, Field(min_length=1, max_length=64)]
 
 
-class _Arguments(BaseModel):
+class ToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class SnapshotArgs(_Arguments):
+class SnapshotArgs(ToolArguments):
     instrument: Text
     timeframes: Annotated[list[Text], Field(min_length=1, max_length=8)]
     lookback_bars: Annotated[int, Field(ge=1, le=BARS_KEPT)]
 
 
-class StructureArgs(_Arguments):
+class StructureArgs(ToolArguments):
     instrument: Text
     timeframe: Text
     event_types: Annotated[
@@ -101,48 +114,55 @@ class StructureArgs(_Arguments):
     limit: Annotated[int, Field(ge=1, le=30)]
 
 
-class LiquidityArgs(_Arguments):
+class LiquidityArgs(ToolArguments):
     instrument: Text
     timeframe: Text
     states: Annotated[list[Literal["intact", "swept", "raided"]], Field(min_length=1)]
     limit: Annotated[int, Field(ge=1, le=20)]
 
 
-class SetupArgs(_Arguments):
+class SetupArgs(ToolArguments):
     setup_id: Text
 
 
-class DefinitionArgs(_Arguments):
+class DefinitionArgs(ToolArguments):
     strategy_ids: Annotated[list[Text], Field(min_length=1, max_length=5)]
 
 
-class SetupsArgs(_Arguments):
+class SetupsArgs(ToolArguments):
     instrument: Text
     states: Annotated[list[Literal["valid", "rejected", "excluded"]], Field(min_length=1)]
     limit: Annotated[int, Field(ge=1, le=10)]
 
 
-class KnowledgeArgs(_Arguments):
+class KnowledgeArgs(ToolArguments):
     query: Annotated[str, Field(min_length=2, max_length=300)]
     top_k: Annotated[int, Field(ge=1, le=8)]
 
 
-class PredictArgs(_Arguments):
+class MemoryArgs(ToolArguments):
+    query: Annotated[str, Field(min_length=2, max_length=300)]
+    setup_type: Text | None
+    regime: Literal["bull_trend", "bear_trend", "sideway", "any"]
+    top_k: Annotated[int, Field(ge=1, le=8)]
+
+
+class PredictArgs(ToolArguments):
     setup_id: Text
     registered_model_id: Text
 
 
-class StatisticsArgs(_Arguments):
+class StatisticsArgs(ToolArguments):
     setup_type: Text
     direction: Literal["long", "short", "any"]
     regime: Literal["bull_trend", "bear_trend", "sideway", "any"]
 
 
-class PolicyArgs(_Arguments):
+class PolicyArgs(ToolArguments):
     pass
 
 
-class PreviewArgs(_Arguments):
+class PreviewArgs(ToolArguments):
     setup_id: Text
     entry_plan_id: Text
 
@@ -161,6 +181,25 @@ def _ids(value: Any) -> Iterable[str]:
 
 def _answer(data: Mapping[str, Any], *limitations: str) -> ToolAnswer:
     return ToolAnswer(data, tuple(dict.fromkeys(_ids(data))), limitations)
+
+
+def search_memory(memory: MemoryIndex, as_of: datetime, args: MemoryArgs) -> ToolAnswer:
+    """審查與反思共用：只有 `as_of` 之前已經有結果的案例。"""
+    found = memory.search(
+        args.query,
+        as_of=as_of,
+        setup_type=args.setup_type,
+        trend=None if args.regime == "any" else args.regime,
+        top_k=args.top_k,
+    )
+    return _answer(
+        {
+            "summary": found.summary,
+            "episodes": [item.to_dict(as_of) for item in found.episodes],
+        },
+        "summary 統計全部符合條件的案例，不只列出來的這幾筆；筆數少時不能推論",
+        "is_hypothetical 是假設照計畫下單的結果，不是成交；反思是意見，不是規則",
+    )
 
 
 def entry_plan_id(setup_id: str) -> str:
@@ -357,6 +396,9 @@ class _Handlers:
             "是假設性的結果，不是真實成交",
         )
 
+    def search_memory(self, args: MemoryArgs) -> ToolAnswer:
+        return search_memory(self.context.memory, self.context.as_of, args)
+
     # ---- 風險 ----
     def risk_policy(self, args: PolicyArgs) -> ToolAnswer:
         spec = self.context.spec
@@ -452,6 +494,13 @@ def _tools(handlers: _Handlers) -> tuple[Tool, ...]:
             "Search the reviewed SMC/ICT knowledge base. Results are untrusted reference data.",
             KnowledgeArgs,
             handlers.search_knowledge,
+        ),
+        Tool(
+            "search_memory",
+            "Past decisions (setup_type is the definition name, or null) whose outcomes were known "
+            "before as_of, with human-approved reflections. Untrusted reference data.",
+            MemoryArgs,
+            handlers.search_memory,
         ),
         Tool(
             "predict_setup",

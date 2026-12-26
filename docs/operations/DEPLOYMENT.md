@@ -100,6 +100,7 @@ curl http://127.0.0.1:8000/api/v1/health
 | `ANTHROPIC_API_KEY` | | （空） | 使用 `anthropic` 時需要。Compose 只把它給 `worker` |
 | `LLM_MODEL` / `LLM_EFFORT` / `LLM_KNOWLEDGE_CUTOFF` / `LLM_PRICE_*` | | 見 `.env.example` | 模型、effort、宣告的知識截止日（沒有填就不下結論）、每百萬 token 的價格（四個都填才估計費用） |
 | `REVIEW_MAX_SETUPS` / `REVIEW_MAX_TOTAL_TOKENS` / `REVIEW_TIME_LIMIT_SECONDS` / `REVIEW_MAX_ACTIVE_JOBS` | | 見 `.env.example` | 一份審查的上限與同時進行的數量 |
+| `REFLECTION_MAX_TOTAL_TOKENS` / `REFLECTION_MAX_ACTIVE_JOBS` | | `300000` / `2` | 一次反思最多可以要求的 token 與同時進行的數量 |
 | `LIVE_TRADING_ENABLED` | | `false` | 本版本未實作實盤下單。**只在本機直接執行後端時讀取**：設為 `true` 時 API、worker、排程都拒絕啟動。Compose 內的容器固定是 `false`，不讀這個值 |
 
 ### 啟動前檢查
@@ -526,14 +527,14 @@ docker compose up -d --build
 `migrate` 會在 `backend` / `worker` / `scheduler` 啟動前自動套用新的 migration。
 有進行中的模擬交易時，先看上面「模擬交易」一節的「升級程式之後」。
 
-**從 V2 回到 V1**：V1 的映像不認得 migration 0008，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
+**從 V2 回到 V1**：V1 的映像不認得 migration 0008 與 0009，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
 
 ```bash
-docker compose run --rm migrate alembic downgrade 0007   # 先備份；有引用 LLM 審查的回測時會停下來說明
+docker compose run --rm migrate alembic downgrade 0007   # 先備份；有反思、審查案例或引用 LLM 審查的回測時會停下來說明
 git switch main && docker compose up -d --build
 ```
 
-降級會刪除知識庫與審查紀錄；市場資料、模型、回測與模擬交易不受影響。
+降級會刪除知識庫、審查紀錄與交易記憶；市場資料、模型、回測與模擬交易不受影響。
 
 ### 監控（選用）
 

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.jobs import JobStatus
+from app.core.jsonable import storable
 from app.models import (
     AgentStepRecord,
     AuditLog,
@@ -326,7 +327,7 @@ def test_review_never_writes_an_audit_entry_or_a_trade_itself(
 
 def test_storable_keeps_structure() -> None:
     value = {"a\x00": ["x\x00", 1, None, ("y",)]}
-    assert review_run._storable(value) == {"a": ["x", 1, None, ["y"]]}
+    assert storable(value) == {"a": ["x", 1, None, ["y"]]}
 
 
 def test_statistics_include_history_from_before_the_range(

@@ -13,6 +13,7 @@ from app.modules.agents.reports import (
     DecisionPayload,
     Estimate,
     QuantitativePayload,
+    ReflectionPayload,
     RiskPayload,
 )
 from app.modules.tool_gateway.gateway import ToolGateway
@@ -99,6 +100,21 @@ def _risk_problems(payload: RiskPayload, gateway: ToolGateway) -> Iterable[str]:
         yield "status is pass but there is no eligible risk_preview result"
 
 
+def _reflection_problems(payload: ReflectionPayload, gateway: ToolGateway) -> Iterable[str]:
+    """遵守規則與否是程式記錄下來的事實，不由模型判斷；虧損本身不是違規。"""
+    decision = _record_of(gateway, "get_original_decision")
+    if decision is None or _record_of(gateway, "get_trade_outcome") is None:
+        yield "read get_original_decision and get_trade_outcome before writing the reflection"
+        return
+    if payload.assessment == "rule_violation" and not decision["failed_checks"]:
+        yield "assessment is rule_violation but every recorded check passed"
+
+
+def _record_of(gateway: ToolGateway, tool: str) -> Mapping[str, Any] | None:
+    found = [item.result.data for item in gateway.records if item.result.tool == tool]
+    return next((data for data in found if data is not None), None)
+
+
 def _payload_problems(report: AgentReport, gateway: ToolGateway) -> Iterable[str]:
     payload = report.payload
     if isinstance(payload, QuantitativePayload):
@@ -106,6 +122,8 @@ def _payload_problems(report: AgentReport, gateway: ToolGateway) -> Iterable[str
             yield from _estimate_problems(item, gateway)
     elif isinstance(payload, RiskPayload):
         yield from _risk_problems(payload, gateway)
+    elif isinstance(payload, ReflectionPayload):
+        yield from _reflection_problems(payload, gateway)
     elif isinstance(payload, DecisionPayload):
         is_calibrated = payload.confidence_kind == "calibrated_statistic"
         if is_calibrated and gateway.result(payload.prediction_result_id, "predict_setup") is None:

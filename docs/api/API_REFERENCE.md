@@ -60,6 +60,8 @@
 | 409 | `REVIEW_ALREADY_SUCCEEDED` | 要接著做的 LLM 審查已經完成 |
 | 409 | `KNOWLEDGE_REJECTED` | 知識來源不能這樣操作（同一版本已匯入、已撤回、不是等待審核…），`message` 說明原因 |
 | 422 | `REVIEW_SET_NOT_FOUND` / `REVIEW_SET_NOT_USABLE` | 回測引用的審查不存在 / 還沒完成，或是針對另一份設定做的 |
+| 409 | `REFLECTION_CONFLICT` | 這個案例已經有進行中的反思，或反思目前的狀態不能做這個動作 |
+| 429 | `TOO_MANY_ACTIVE_REFLECTIONS` | 等待中與執行中的反思達到上限（`REFLECTION_MAX_ACTIVE_JOBS`） |
 | 429 | `TOO_MANY_ACTIVE_REVIEWS` | 等待中與執行中的審查達到上限（`REVIEW_MAX_ACTIVE_JOBS`） |
 | 409 | `MARKET_DATA_NOT_READY` | 開始模擬交易時，商品沒有合約規格，或某個要用到的時間框架完全沒有已收盤的 K 線（請先同步市場資料） |
 | 409 | `PAPER_SESSION_ALREADY_RUNNING` | 同名的模擬交易還在進行中 |
@@ -96,7 +98,9 @@
 `POST /api/v1/backtests/{job_id}/retry`、`POST /api/v1/paper-trading/start`、
 `POST /api/v1/paper-trading/stop`、`POST /api/v1/agents/review-sets`、
 `POST /api/v1/agents/review-sets/{id}/retry`、`POST /api/v1/knowledge/sources`、
-`POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
+`POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`、
+`POST /api/v1/memory/episodes/{id}/reflections`、
+`POST /api/v1/memory/reflections/{id}/retry`、`…/approve`、`…/reject`、`…/revoke`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
 因為啟用檢查沒有通過而被拒絕的模型啟用（409 `MODEL_GATES_FAILED`）也會留下紀錄。
 其他被拒絕的請求（401、404、422，以及 409 `MODEL_ALREADY_ACTIVE`、`MODEL_NOT_ACTIVE`、
 `TRAINING_ALREADY_SUCCEEDED`）沒有改變任何狀態，不寫稽核紀錄。
@@ -1925,7 +1929,28 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 
 ---
 
-## 10. 尚未實作的 endpoint
+## 10. Memory（V2：交易記憶與反思）
+
+案例由系統自動產生，不能由 API 新增或修改：LLM 審查過而且結果已知的 Setup（`origin=review`，假設照計畫下單的結果），
+以及模擬交易已出場的部位（`origin=paper`，排程每一輪補上）。反思只是文字，不會改變規則、模型或策略。
+
+| Endpoint | 說明 |
+|---|---|
+| `GET /api/v1/memory/episodes` | 案例清單，決策時間最新的在前（`origin`、`definition`、`limit`、`offset`） |
+| `GET /api/v1/memory/episodes/{id}` | 當時的決定（`original`，不含事後才知道的事）、後來的結果（`result`）、版本與反思 |
+| `GET /api/v1/memory/search?q=` | 與 Agent 的 `search_memory` 相同（`as_of`、`setup_type`、`trend`、`top_k`）。`summary` 是全部符合案例的統計。離線 provider 的決定預設不列入，`include_simulated=true` 才會 |
+| `POST /api/v1/memory/episodes/{id}/reflections` 🔒 | 請 Reflection Agent 檢討一個案例（202）。內容是 `{"max_total_tokens": 100000}`，可省略欄位。**使用真的 LLM 時要花錢** |
+| `POST /api/v1/memory/reflections/{id}/retry` 🔒 | 重試失敗的反思；只能用剩下的 token |
+| `POST /api/v1/memory/reflections/{id}/approve` 🔒 | 核准草稿，可附 `{"note": "…"}`（會一起被檢索到）。核准之後才檢索得到 |
+| `POST /api/v1/memory/reflections/{id}/reject` 🔒 | 退回草稿，可附 `note`；紀錄保留 |
+| `POST /api/v1/memory/reflections/{id}/revoke` 🔒 | 撤回已核准的反思；紀錄保留 |
+| `GET /api/v1/memory/reflections`、`/{id}` | 清單（`episode_id`、`review_status`、`limit`）；單一反思的報告、對話與工具呼叫 |
+
+`approve`、`reject` 沒有補充時也要送出 `{}`。
+
+---
+
+## 11. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 

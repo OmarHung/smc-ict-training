@@ -9,6 +9,7 @@ from app.api.v1 import (
     datasets,
     knowledge,
     market,
+    memory,
     models,
     paper_trading,
     system,
@@ -26,3 +27,4 @@ api_router.include_router(backtests.router)
 api_router.include_router(paper_trading.router)
 api_router.include_router(knowledge.router)
 api_router.include_router(agents.router)
+api_router.include_router(memory.router)

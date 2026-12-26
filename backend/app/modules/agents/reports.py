@@ -249,6 +249,31 @@ class DecisionPayload(Payload):
         )
 
 
+# ---- 反思 ----
+class Explanation(_Strict):
+    text: Text
+    evidence_ids: Refs
+    uncertainty: Text
+
+
+class ReflectionPayload(Payload):
+    trade_id: Ref
+    original_decision_id: Ref
+    outcome_id: Ref
+    assessment: Literal["compliant", "rule_violation", "execution_issue", "data_issue", "ambiguous"]
+    original_hypothesis_status: Literal["supported", "contradicted", "inconclusive"]
+    observed_outcome_refs: Refs
+    possible_explanations: Annotated[list[Explanation], Field(max_length=10)]
+    research_proposals: Texts
+    reflection_draft_id: Ref | None
+
+    def references(self) -> Iterable[str | None]:
+        yield from (self.trade_id, self.original_decision_id, self.outcome_id)
+        yield self.reflection_draft_id
+        yield from self.observed_outcome_refs
+        yield from _all(*(item.evidence_ids for item in self.possible_explanations))
+
+
 # ---- 信封 ----
 class Claim(_Strict):
     claim: Text
@@ -319,7 +344,12 @@ class SingleAgentReport(AgentReport):
     payload: DecisionPayload
 
 
-REPORTS: dict[str, type[AgentReport]] = {
+class ReflectionReport(AgentReport):
+    role: Literal["reflection"]
+    payload: ReflectionPayload
+
+
+REVIEW_REPORTS: dict[str, type[AgentReport]] = {
     "market_structure": MarketStructureReport,
     "liquidity": LiquidityReport,
     "ict_strategy": IctStrategyReport,
@@ -330,3 +360,7 @@ REPORTS: dict[str, type[AgentReport]] = {
     "decision": DecisionReport,
     "single_agent": SingleAgentReport,
 }
+"""審查一個 Setup 時會用到的角色。"""
+
+REFLECTION = "reflection"
+REPORTS: dict[str, type[AgentReport]] = {**REVIEW_REPORTS, REFLECTION: ReflectionReport}

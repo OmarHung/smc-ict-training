@@ -31,6 +31,8 @@ Data = Mapping[str, Mapping[str, Any]]
 
 
 def _plan(role: str, context: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    if role == "reflection":
+        return _reflection_plan(context)
     instrument, frames = context["instrument"], context["timeframes"]
     setup, definition = context["candidate_setup_id"], context["candidate_definition"]
     snapshot = (
@@ -78,6 +80,24 @@ def _plan(role: str, context: Mapping[str, Any]) -> list[tuple[str, dict[str, An
         "single_agent": [snapshot, setups, statistics, preview],
     }
     return plans[role]
+
+
+def _reflection_plan(context: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    trade = {"trade_id": context["trade_id"]}
+    return [
+        ("get_trade_record", trade),
+        ("get_original_decision", {"decision_id": context["original_decision_id"]}),
+        ("get_trade_outcome", trade),
+        (
+            "search_memory",
+            {
+                "query": context["setup_type"],
+                "setup_type": context["setup_type"],
+                "regime": "any",
+                "top_k": 3,
+            },
+        ),
+    ]
 
 
 def _candidate(data: Data) -> Mapping[str, Any]:
@@ -282,6 +302,27 @@ def _decision(context: Mapping[str, Any], data: Data) -> dict[str, Any]:
     }
 
 
+def _reflection(context: Mapping[str, Any], data: Data) -> dict[str, Any]:
+    decision, outcome = data["get_original_decision"]["data"], data["get_trade_outcome"]["data"]
+    return {
+        "trade_id": context["trade_id"],
+        "original_decision_id": decision["decision_id"],
+        "outcome_id": outcome["outcome_id"],
+        "assessment": "rule_violation" if decision["failed_checks"] else "compliant",
+        "original_hypothesis_status": "inconclusive",
+        "observed_outcome_refs": [outcome["outcome_id"]],
+        "possible_explanations": [
+            {
+                "text": "單一案例無法區分運氣與判斷",
+                "evidence_ids": [outcome["outcome_id"]],
+                "uncertainty": NOTICE,
+            }
+        ],
+        "research_proposals": [],
+        "reflection_draft_id": None,
+    }
+
+
 _PAYLOADS: Mapping[str, Callable[[Mapping[str, Any], Data], dict[str, Any]]] = {
     "market_structure": _structure,
     "liquidity": _liquidity,
@@ -292,6 +333,7 @@ _PAYLOADS: Mapping[str, Callable[[Mapping[str, Any], Data], dict[str, Any]]] = {
     "risk": _risk,
     "decision": _decision,
     "single_agent": _decision,
+    "reflection": _reflection,
 }
 
 

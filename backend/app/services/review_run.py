@@ -16,12 +16,11 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.jsonable import json_safe
+from app.core.jsonable import json_safe, storable
 from app.core.timeframes import Timeframe
 from app.models import AgentRun, AgentStepRecord, ReviewSet, ToolCallRow
 from app.modules.agents.orchestrator import ReviewRecord, review_setup
@@ -36,6 +35,7 @@ from app.modules.datasets.builder import LabelSettings, build_symbol
 from app.modules.knowledge.index import KnowledgeIndex
 from app.modules.llm.provider import LLMError, LLMProvider
 from app.modules.llm.types import TokenPrices, Usage
+from app.modules.memory.index import MemoryIndex
 from app.modules.setups.types import SetupStatus
 from app.modules.tool_gateway.catalog import CATALOG_VERSION
 from app.modules.tool_gateway.context import ReviewContext, SetupPredictor
@@ -52,7 +52,8 @@ from app.services.backtest_source import (
 )
 from app.services.job_runner import run_job
 from app.services.knowledge import load_index
-from app.services.review_jobs import REVIEW_JOB, ReviewJobError
+from app.services.memory import load_memory, review_episode
+from app.services.review_jobs import REVIEW_JOB, ReviewJobError, provider_problem
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,7 @@ class _Reviewer:
     provider: LLMProvider
     prompts: PromptBundle
     knowledge: KnowledgeIndex
+    memory: MemoryIndex
     predictors: Mapping[str, SetupPredictor]
     limits: RunLimits
 
@@ -145,17 +147,9 @@ def _restore_spec(record: ReviewSet) -> BacktestSpec:
 
 
 def _require_same_provider(record: ReviewSet, provider: LLMProvider) -> None:
-    if (provider.name, provider.model) != (record.provider, record.model):
-        raise ReviewJobError(
-            f"這份審查使用 {record.provider} 的 {record.model}，但 worker 目前的設定是 "
-            f"{provider.name} 的 {provider.model}；請改回原本的設定，或建立新的審查"
-        )
-    effort = getattr(provider, "effort", None)
-    if effort != record.effort:
-        raise ReviewJobError(
-            f"這份審查的 effort 是 {record.effort}，但 worker 目前是 {effort}；"
-            "請改回原本的設定，或建立新的審查"
-        )
+    problem = provider_problem(record, provider, noun="審查")
+    if problem:
+        raise ReviewJobError(problem)
 
 
 def _pin_versions(record: ReviewSet, versions: Mapping[str, str]) -> None:
@@ -256,6 +250,7 @@ def _contexts(
             samples=built.samples,
             history_start=history_start,
             knowledge=reviewer.knowledge,
+            memory=reviewer.memory,
             predictors=reviewer.predictors,
         )
 
@@ -263,39 +258,30 @@ def _contexts(
 
 
 # ---- 儲存 ----
-def _storable(value: Any) -> Any:
-    """LLM 寫的文字可能帶有 PostgreSQL 不接受的字元（NUL、不成對的代理字元）。"""
-    if isinstance(value, str):
-        return value.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
-    if isinstance(value, Mapping):
-        return {_storable(str(key)): _storable(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [_storable(item) for item in value]
-    return value
-
-
 def _store(
     session: Session, record: ReviewSet, context: ReviewContext, review: ReviewRecord
 ) -> None:
     setup = context.signal.setup
-    session.add(
-        AgentRun(
-            id=uuid.UUID(review.run_id),
-            review_set_id=record.id,
-            setup_id=setup.setup_id,
-            symbol=setup.symbol,
-            as_of=context.as_of,
-            snapshot_id=context.snapshot.snapshot_id,
-            snapshot=context.snapshot.to_dict(),
-            run_context=json_safe(dict(review.run_context)),
-            outcome=review.verdict.outcome.value,
-            reason=review.verdict.reason[:MAX_REASON_CHARS],
-            detail=_storable(review.verdict.detail),
-            states=[state.value for state in review.states],
-            total_tokens=review.usage.total_tokens,
-        )
+    run = AgentRun(
+        id=uuid.UUID(review.run_id),
+        review_set_id=record.id,
+        setup_id=setup.setup_id,
+        symbol=setup.symbol,
+        as_of=context.as_of,
+        snapshot_id=context.snapshot.snapshot_id,
+        snapshot=context.snapshot.to_dict(),
+        run_context=json_safe(dict(review.run_context)),
+        outcome=review.verdict.outcome.value,
+        reason=review.verdict.reason[:MAX_REASON_CHARS],
+        detail=storable(review.verdict.detail),
+        states=[state.value for state in review.states],
+        total_tokens=review.usage.total_tokens,
     )
+    session.add(run)
     session.flush()
+    episode = None if review.is_skipped else review_episode(record, run, context)
+    if episode is not None:
+        session.add(episode)
     session.add_all(
         AgentStepRecord(
             run_id=uuid.UUID(review.run_id),
@@ -305,10 +291,10 @@ def _store(
             attempts=step.attempts,
             model=step.model,
             prompt_digest=step.prompt_digest,
-            report=_storable(step.report.to_dict()) if step.report else None,
+            report=storable(step.report.to_dict()) if step.report else None,
             error_code=step.error_code,
-            error_detail=_storable(step.error_detail),
-            transcript=_storable(step.transcript),
+            error_detail=storable(step.error_detail),
+            transcript=storable(step.transcript),
             usage=asdict(step.usage),
             duration_ms=step.duration_ms,
         )
@@ -319,10 +305,10 @@ def _store(
             run_id=uuid.UUID(review.run_id),
             sequence=call.sequence,
             role=call.role,
-            tool=_storable(call.tool),
+            tool=storable(call.tool),
             status=call.result.status.value,
-            arguments=_storable(call.arguments),
-            result=_storable(call.result.to_dict()),
+            arguments=storable(call.arguments),
+            result=storable(call.result.to_dict()),
             latency_ms=call.latency_ms,
         )
         for call in review.tool_calls
@@ -415,6 +401,10 @@ def _execute(
         provider=provider,
         prompts=load_prompts(),
         knowledge=load_index(session),
+        # 以審查建立的時刻為準：重試時看到的記憶與第一次相同
+        memory=load_memory(
+            session, cutoff=record.created_at, include_simulated=record.is_simulated
+        ),
         predictors={str(model.model_id): RegisteredPredictor(model) for model in models},
         limits=options.limits,
     )

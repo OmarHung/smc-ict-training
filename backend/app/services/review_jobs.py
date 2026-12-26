@@ -3,6 +3,7 @@
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy.orm import Session
 
@@ -11,6 +12,7 @@ from app.core.jobs import JobStatus
 from app.models import ReviewSet
 from app.modules.agents.types import Pipeline
 from app.modules.backtesting.config import BacktestSpec
+from app.modules.llm.provider import LLMProvider
 from app.services.backtest_jobs import cost_problem
 from app.services.job_runner import JobKind, fail_interrupted_jobs
 
@@ -69,6 +71,22 @@ def provider_identity(settings: Settings) -> ProviderIdentity:
         False,
         settings.llm_knowledge_cutoff,
     )
+
+
+def provider_problem(record: Any, provider: LLMProvider, *, noun: str) -> str | None:
+    """執行時的 LLM 與建立這個工作時記下的不同時，回傳原因。"""
+    if (provider.name, provider.model) != (record.provider, record.model):
+        return (
+            f"這份{noun}使用 {record.provider} 的 {record.model}，但 worker 目前的設定是 "
+            f"{provider.name} 的 {provider.model}；請改回原本的設定，或建立新的{noun}"
+        )
+    effort = getattr(provider, "effort", None)
+    if effort != record.effort:
+        return (
+            f"這份{noun}的 effort 是 {record.effort}，但 worker 目前是 {effort}；"
+            f"請改回原本的設定，或建立新的{noun}"
+        )
+    return None
 
 
 def create_review_set(

@@ -11,6 +11,7 @@ from app.modules.backtesting.types import Invalidation, Signal
 from app.modules.datasets.builder import Sample
 from app.modules.decision.engine import Decision
 from app.modules.knowledge.index import KnowledgeIndex
+from app.modules.memory.index import MemoryIndex
 from app.modules.risk_management.contract import ContractSpec
 from app.modules.tool_gateway.economics import CostRates, cost_rates
 from app.modules.tool_gateway.snapshot import MarketSnapshot
@@ -44,6 +45,7 @@ class ReviewContext:
     history_start: datetime | None = None
     """`samples` 從哪一刻開始收集；可以早於回測的 `start`。"""
     knowledge: KnowledgeIndex = field(default_factory=lambda: KnowledgeIndex(()))
+    memory: MemoryIndex = field(default_factory=MemoryIndex)
     predictors: Mapping[str, SetupPredictor] = field(default_factory=dict)
 
     def __post_init__(self) -> None:

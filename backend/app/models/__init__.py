@@ -40,6 +40,7 @@ from app.models.market import (
     OpenInterestRecord,
     OrderBookSnapshotRecord,
 )
+from app.models.memory import MemoryEpisode, MemoryReflection
 from app.models.reference import Exchange, TradingSymbol
 from app.models.review import AgentRun, AgentStepRecord, ReviewSet, ToolCallRow
 from app.models.system import AuditLog, SystemEvent
@@ -89,6 +90,8 @@ __all__ = [
     "LiquidityZoneRecord",
     "MarketCandle",
     "MarketStructureRecord",
+    "MemoryEpisode",
+    "MemoryReflection",
     "ModelArtifact",
     "ModelEvaluation",
     "ModelRecord",

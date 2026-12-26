@@ -1446,6 +1446,17 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 
 降級到 0007 時，只要有任何回測結果引用審查就會停下來，不會默默刪除。
 
+### 3.40 V2：交易記憶與反思（migration 0009）
+
+欄位的完整說明在 `app/models/memory.py`。
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `memory_episodes` | 一個決策案例：當時的決定（`original`）、結果（`result`、`outcome`、`net_r`）、結果成為已知的時刻（`available_at`）、版本 | 來源是 `agent_run_id` 或 `account_id` 其中一個（FK **RESTRICT**），同一個來源只記一次；`available_at >= decision_at` |
+| `memory_reflections` | 對一個案例的反思（背景工作）：供應商 / 模型、報告、可見的對話、工具呼叫、用量、人工審核 | 成功完成的才有 `review_status`；不是草稿就一定有審核人；案例不可以刪除（RESTRICT） |
+
+被記住的審查與模擬帳戶因此不能再直接刪除。降級到 0008 時，有反思或審查案例就會停下來（模擬交易的案例可以重新產生）。
+
 ---
 
 ## 4. 資料保留政策

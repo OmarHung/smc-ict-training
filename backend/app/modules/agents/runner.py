@@ -105,6 +105,7 @@ class AgentRunner:
         run_id: str,
         as_of: datetime,
         run_context: Mapping[str, Any],
+        subject: str = "candidate_setup_id",
     ) -> None:
         self._provider = provider
         self._prompts = prompts
@@ -113,10 +114,11 @@ class AgentRunner:
         self._run_id = run_id
         self._as_of = as_of
         self._run_context = run_context
+        self._subject = subject
 
     def run(self, role: str, prior_reports: Sequence[AgentReport] = ()) -> AgentStep:
         """`LLMError.is_fatal`（例如金鑰無效）會往上拋；其餘的失敗都記在回傳的紀錄裡。"""
-        opening = opening_message({**self._run_context, "role": role}, prior_reports)
+        opening = opening_message({**self._run_context, "role": role}, prior_reports, self._subject)
         session = _Session(role, opening, self._meter.now())
         try:
             report = self._converse(session)
