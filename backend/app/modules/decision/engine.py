@@ -7,12 +7,14 @@
 3. `risk_reward`：依預計的進場價，風險報酬比達到下限。
 4. `stop_loss`：停損在正確的一側、距離不會太近或太遠，而且在預估的強平價之前。
 5. `model_filter`：有設定模型時，每個模型的分數都達到門檻（沒有分數就當作沒過）。
+   `llm_review`：有設定 LLM 審查時，這個 Setup 必須已經審查通過（沒有紀錄就當作沒過）。
+   沒有設定時不會有這一項檢查。
 6. `position_size`：依風險與合約規格算得出可以下的張數。
 7. `risk_limits`：通過獨立的風險引擎（每日虧損、回撤、持倉數、曝險、槓桿、連敗、相關部位）。
 
 任何一步沒過就停下來，後面的不再檢查。前六步沒過是 REJECT（這筆交易本身不該做）；
 只有風險引擎因為**帳戶目前的狀態**擋下來時是 WAIT（交易本身沒問題，現在不能做）。
-模型的分數再高，也不會跳過前面或後面的任何一步。
+模型的分數再高、LLM 再有把握，也不會跳過前面或後面的任何一步。
 
 引擎沒有狀態，也不讀取任何未來的資料：輸入全部是決策當下已經知道的事。
 """
@@ -131,6 +133,14 @@ class ModelScore:
 
 
 @dataclass(frozen=True, slots=True)
+class SetupReview:
+    """Agent 對一個 Setup 的審查結果。只能否決：通過也不會跳過其他檢查。"""
+
+    is_approved: bool
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
 class AccountView:
     """決策當下的帳戶狀態。"""
 
@@ -189,7 +199,9 @@ class DecisionEngine:
         *,
         scores: Sequence[ModelScore] = (),
         costs: CostEstimate = CostEstimate(),
+        review: SetupReview | None = None,
     ) -> Decision:
+        """`review`：有設定 LLM 審查時才給；沒有給就完全沒有這一項檢查。"""
         checks: list[DecisionCheck] = []
         for check in (
             lambda: self._setup_rules(idea),
@@ -202,6 +214,10 @@ class DecisionEngine:
             checks.append(result)
             if not result.passed:
                 return Decision(Action.REJECT, result.name, tuple(checks))
+        if review is not None:
+            checks.append(DecisionCheck("llm_review", review.is_approved, review.detail))
+            if not review.is_approved:
+                return Decision(Action.REJECT, "llm_review", tuple(checks))
         return self._size_and_limits(idea, account, spec, costs, checks)
 
     # ---- 規則與模型 ----

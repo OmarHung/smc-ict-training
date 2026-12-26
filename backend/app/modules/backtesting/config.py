@@ -21,6 +21,7 @@ from app.core.timeframes import Timeframe
 from app.modules.datasets.recipe import DEFAULT_WARMUP_DAYS, DatasetRecipe
 from app.modules.datasets.regime import RegimeConfig
 from app.modules.decision.engine import DecisionRules
+from app.modules.decision.modes import DecisionMode
 from app.modules.features.extractor import FEATURE_VERSION
 from app.modules.labels.types import FillRule
 from app.modules.risk_management.limits import RiskLimits
@@ -37,6 +38,7 @@ MAX_HOLDING_BARS = 10_000
 MAX_R_MULTIPLE = 100.0
 MAX_PARTIAL_TARGETS = 4
 MAX_AI_FILTERS = 4
+MAX_LLM_REVIEWS = 4
 MAX_INITIAL_EQUITY = 1e12
 MAX_LEVERAGE = 125.0
 FINGERPRINT_LENGTH = 16
@@ -268,10 +270,7 @@ class AiFilter:
     """分類模型：校準後的停利機率下限（0 到 1）；迴歸模型：預測的淨損益（R）下限。"""
 
     def __post_init__(self) -> None:
-        try:
-            parsed = uuid.UUID(self.model_id) if isinstance(self.model_id, str) else None
-        except ValueError:
-            parsed = None
+        parsed = _uuid(self.model_id)
         _require(parsed is not None, "ai_filters 的 model_id 必須是模型的 UUID")
         _require(
             isinstance(self.threshold, int | float)
@@ -283,6 +282,30 @@ class AiFilter:
 
     def to_dict(self) -> dict[str, Any]:
         return {"model_id": self.model_id, "threshold": self.threshold}
+
+
+def _uuid(value: Any) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class LlmReview:
+    """用一份預先錄好的 Agent 審查過濾 Setup：沒有審查通過的不交易。
+
+    每一份都與「不過濾」的同一個策略比較。"""
+
+    review_set_id: str
+
+    def __post_init__(self) -> None:
+        parsed = _uuid(self.review_set_id)
+        _require(parsed is not None, "llm_reviews 的 review_set_id 必須是審查的 UUID")
+        object.__setattr__(self, "review_set_id", str(parsed))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"review_set_id": self.review_set_id}
 
 
 def current_versions() -> dict[str, str]:
@@ -313,6 +336,7 @@ class BacktestSpec:
     risk: RiskLimits = field(default_factory=RiskLimits)
     decision: DecisionRules = field(default_factory=DecisionRules)
     ai_filters: tuple[AiFilter, ...] = ()
+    llm_reviews: tuple[LlmReview, ...] = ()
 
     def __post_init__(self) -> None:
         # 商品、範圍、定義、規則設定與時段篩選的檢查與正規化，沿用資料集配方的那一套
@@ -345,6 +369,19 @@ class BacktestSpec:
         models = [item.model_id for item in filters]
         _require(len(models) == len(set(models)), "ai_filters 的 model_id 不可重複")
         object.__setattr__(self, "ai_filters", filters)
+        reviews = tuple(self.llm_reviews)
+        _require(len(reviews) <= MAX_LLM_REVIEWS, f"llm_reviews 最多 {MAX_LLM_REVIEWS} 個")
+        _require(len(reviews) == len(set(reviews)), "llm_reviews 的 review_set_id 不可重複")
+        object.__setattr__(self, "llm_reviews", reviews)
+
+    @property
+    def compared_modes(self) -> tuple[DecisionMode, ...]:
+        """除了純規則的基準之外，這份設定還會比較哪些決策模式。"""
+        found = (
+            (DecisionMode.ML_ASSISTED, self.ai_filters),
+            (DecisionMode.LLM_HYBRID, self.llm_reviews),
+        )
+        return tuple(mode for mode, items in found if items)
 
     @property
     def trigger_timeframes(self) -> tuple[Timeframe, ...]:
@@ -369,7 +406,12 @@ class BacktestSpec:
         return self.start - timedelta(days=self.warmup_days)
 
     def to_dict(self) -> dict[str, Any]:
-        """可以存成 JSON 的完整設定；`spec_from_dict` 可以把它還原成同一份設定。"""
+        """可以存成 JSON 的完整設定；`spec_from_dict` 可以把它還原成同一份設定。
+
+        `llm_reviews` 只有用到時才輸出：沒有用到 LLM 的設定，內容與識別碼必須與加入這個功能
+        之前完全相同，既有的回測與模擬帳戶才能繼續使用。
+        """
+        reviews = [item.to_dict() for item in self.llm_reviews]
         return {
             "versions": current_versions(),
             "exchange": self.exchange,
@@ -388,6 +430,7 @@ class BacktestSpec:
             "risk": self.risk.to_dict(),
             "decision": self.decision.to_dict(),
             "ai_filters": [item.to_dict() for item in self.ai_filters],
+            **({"llm_reviews": reviews} if reviews else {}),
         }
 
     def fingerprint(self) -> str:

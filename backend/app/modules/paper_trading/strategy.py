@@ -33,6 +33,11 @@ def parse_strategy(data: Mapping[str, Any]) -> BacktestSpec:
     if any(key in data for key in RANGE_KEYS):
         raise ValueError("模擬交易的策略設定不包含 start 與 end：開始時間是啟動當下由系統決定的")
     spec = session_spec(data, start=_PLACEHOLDER_START, end=_PLACEHOLDER_END)
+    if spec.llm_reviews:
+        raise ValueError(
+            "模擬交易還不支援 llm_reviews：預先錄好的審查只涵蓋歷史期間，"
+            "沒有之後才成立的 Setup。LLM_HYBRID 目前只能用在回測"
+        )
     if len(spec.ai_filters) > MAX_PAPER_AI_FILTERS:
         raise ValueError(
             f"模擬交易一次只能使用一個模型（ai_filters 最多 {MAX_PAPER_AI_FILTERS} 個）；"

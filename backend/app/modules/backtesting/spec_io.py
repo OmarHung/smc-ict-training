@@ -11,10 +11,12 @@ from typing import Any
 
 from app.modules.backtesting.config import (
     MAX_AI_FILTERS,
+    MAX_LLM_REVIEWS,
     AccountConfig,
     AiFilter,
     BacktestSpec,
     ExecutionConfig,
+    LlmReview,
     ManagementConfig,
     current_versions,
 )
@@ -27,6 +29,7 @@ from app.modules.datasets.recipe_io import (
 )
 from app.modules.datasets.regime import RegimeConfig
 from app.modules.decision.engine import DecisionRules
+from app.modules.decision.modes import DecisionMode
 from app.modules.risk_management.limits import RiskLimits
 from app.modules.smc.config_io import reject_malformed
 
@@ -39,7 +42,16 @@ _SECTIONS: dict[str, type] = {
     "decision": DecisionRules,
 }
 _REQUIRED = ("exchange", "symbols", "start", "end", "definitions")
-_KNOWN = {*_REQUIRED, "warmup_days", "smc_configs", "versions", "ai_filters", *_SECTIONS}
+_KNOWN = {
+    *_REQUIRED,
+    "warmup_days",
+    "smc_configs",
+    "versions",
+    "ai_filters",
+    "llm_reviews",
+    "decision_mode",
+    *_SECTIONS,
+}
 _LIST_LIMITS = {"symbols": MAX_SYMBOLS, "definitions": MAX_DEFINITIONS}
 
 
@@ -76,14 +88,31 @@ def _check_versions(stored: Any) -> None:
         )
 
 
-def _ai_filters(value: Any) -> tuple[AiFilter, ...]:
+def _items[ItemT](schema: type[ItemT], name: str, value: Any, limit: int) -> tuple[ItemT, ...]:
     if not isinstance(value, list | tuple):
-        raise ValueError("ai_filters 必須是清單")
-    if len(value) > MAX_AI_FILTERS:
-        raise ValueError(f"ai_filters 最多 {MAX_AI_FILTERS} 個（收到 {len(value)} 個）")
+        raise ValueError(f"{name} 必須是清單")
+    if len(value) > limit:
+        raise ValueError(f"{name} 最多 {limit} 個（收到 {len(value)} 個）")
     return tuple(
-        parse_section(AiFilter, f"ai_filters[{index}]", item) for index, item in enumerate(value)
+        parse_section(schema, f"{name}[{index}]", item) for index, item in enumerate(value)
     )
+
+
+def _check_mode(stated: Any, spec: BacktestSpec) -> None:
+    """`decision_mode` 是選填的宣告：模式由設定的內容決定，寫的與內容不符就拒絕。"""
+    if stated is None:
+        return
+    modes = [mode.value for mode in DecisionMode]
+    if stated not in modes:
+        raise ValueError(f"decision_mode 必須是 {'、'.join(modes)} 其中之一")
+    actual = spec.compared_modes or (DecisionMode.RULE_BASED,)
+    if [stated] != [mode.value for mode in actual]:
+        found = "、".join(mode.value for mode in actual)
+        raise ValueError(
+            f"decision_mode 是 {stated}，但設定的內容是 {found}："
+            "ML_ASSISTED 只用 ai_filters，LLM_HYBRID 只用 llm_reviews，RULE_BASED 兩個都不用；"
+            "要同時比較多種模式時請省略 decision_mode"
+        )
 
 
 def spec_from_dict(data: Mapping[str, Any]) -> BacktestSpec:
@@ -105,7 +134,7 @@ def spec_from_dict(data: Mapping[str, Any]) -> BacktestSpec:
         for name, schema in _SECTIONS.items()
         if name in data
     }
-    return BacktestSpec(
+    spec = BacktestSpec(
         exchange=data["exchange"],
         symbols=tuple(data["symbols"]),
         start=parse_moment(data, "start"),
@@ -113,6 +142,9 @@ def spec_from_dict(data: Mapping[str, Any]) -> BacktestSpec:
         definitions=definitions,
         smc_configs=parse_rule_configs(data.get("smc_configs", {})),
         warmup_days=data.get("warmup_days", DEFAULT_WARMUP_DAYS),
-        ai_filters=_ai_filters(data.get("ai_filters", [])),
+        ai_filters=_items(AiFilter, "ai_filters", data.get("ai_filters", []), MAX_AI_FILTERS),
+        llm_reviews=_items(LlmReview, "llm_reviews", data.get("llm_reviews", []), MAX_LLM_REVIEWS),
         **sections,
     )
+    _check_mode(data.get("decision_mode"), spec)
+    return spec

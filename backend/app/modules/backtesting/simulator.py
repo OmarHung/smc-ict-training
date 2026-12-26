@@ -46,6 +46,7 @@ from app.modules.decision.engine import (
     Decision,
     DecisionEngine,
     ModelScore,
+    SetupReview,
     TradeIdea,
 )
 from app.modules.features.extractor import FundingRates
@@ -90,6 +91,22 @@ class ModelFilter:
     def approves(self, setup_id: str) -> bool:
         """這個 Setup 有沒有通過模型的門檻——與決策引擎用的是同一個判斷。"""
         return self.score(setup_id).passes
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewGate:
+    """預先錄下的 LLM 審查。回測只重播紀錄，不呼叫 LLM；沒有紀錄的 Setup 視為沒有通過。"""
+
+    name: str
+    reviews: Mapping[str, SetupReview]
+    """Setup 識別碼 → 審查結果。"""
+
+    def review(self, setup_id: str) -> SetupReview:
+        found = self.reviews.get(setup_id)
+        return found or SetupReview(False, f"{self.name} 沒有這個 Setup 的紀錄，視為沒有通過")
+
+    def approves(self, setup_id: str) -> bool:
+        return self.review(setup_id).is_approved
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +260,48 @@ def entry_plan(
     return contract.round_price(trigger), stop, target
 
 
+def _is_marketable(setup: DetectedSetup, entry: float, execution: ExecutionConfig) -> bool:
+    """下單當下價格已經在限價的另一邊：這張限價單會以吃單成交。"""
+    sign = float(setup.direction.sign)
+    is_limit = execution.entry_order is EntryOrderType.LIMIT
+    return is_limit and sign * setup.reference_price <= sign * entry
+
+
+def _cost_estimate(execution: ExecutionConfig, *, is_marketable: bool) -> CostEstimate:
+    """預估的成本，只用來決定部位大小：停損出場一定是吃單。"""
+    taker = execution.taker_fee_pct + execution.taker_slip * PERCENT
+    if execution.entry_order is not EntryOrderType.LIMIT:
+        return CostEstimate(entry_pct=taker, stop_exit_pct=taker)
+    fee = execution.taker_fee_pct if is_marketable else execution.maker_fee_pct
+    return CostEstimate(entry_pct=fee, stop_exit_pct=taker)
+
+
+def preview_decision(spec: BacktestSpec, contract: ContractSpec, signal: Signal) -> Decision:
+    """用一個全新的帳戶評估一個 Setup：與回測同一個決策引擎、進場計畫與成本估計。
+
+    只看規則與風險，不含模型門檻與 LLM 審查。結果不代表回測當下的帳戶也會通過
+    （那時可能已經有持倉、虧損或回撤）。
+    """
+    setup, equity = signal.setup, spec.account.initial_equity
+    entry, stop, target = entry_plan(setup, contract, spec.execution)
+    account = AccountView(
+        now=setup.detected_at,
+        equity=equity,
+        available_margin=equity,
+        leverage=spec.account.leverage,
+        risk_state=RiskState.start(setup.detected_at, equity),
+        exposures=(),
+    )
+    engine = DecisionEngine(spec.decision, spec.account.sizing, RiskEngine(spec.risk))
+    is_marketable = _is_marketable(setup, entry, spec.execution)
+    return engine.decide(
+        TradeIdea(setup, signal.sessions, signal.regime, entry, stop, target),
+        account,
+        contract,
+        costs=_cost_estimate(spec.execution, is_marketable=is_marketable),
+    )
+
+
 class _Run:
     """一次回測的狀態：撮合、風險狀態，以及一路累積的交易、權益與決策。"""
 
@@ -251,10 +310,12 @@ class _Run:
         spec: BacktestSpec,
         markets: Mapping[str, SymbolMarket],
         model_filter: ModelFilter | None,
+        review_gate: ReviewGate | None = None,
     ) -> None:
         self.spec = spec
         self.markets = markets
         self.model_filter = model_filter
+        self.review_gate = review_gate
         self.broker = Broker(
             execution=spec.execution,
             management=spec.management,
@@ -373,8 +434,7 @@ class _Run:
         entry, stop, target = entry_plan(setup, contract, execution)
         sign = float(setup.direction.sign)
         is_limit = execution.entry_order is EntryOrderType.LIMIT
-        # 下單當下價格已經在限價的另一邊：這張限價單會以吃單成交
-        is_marketable = is_limit and sign * setup.reference_price <= sign * entry
+        is_marketable = _is_marketable(setup, entry, execution)
         equity = self.broker.equity()
         account = AccountView(
             now=moment,
@@ -390,7 +450,8 @@ class _Run:
             account,
             contract,
             scores=scores,
-            costs=self._costs(is_limit=is_limit, is_marketable=is_marketable),
+            costs=_cost_estimate(execution, is_marketable=is_marketable),
+            review=None if self.review_gate is None else self.review_gate.review(setup.setup_id),
         )
         self.signals += 1
         self.decisions[_decision_key(decision)] += 1
@@ -420,15 +481,6 @@ class _Run:
             )
         )
 
-    def _costs(self, *, is_limit: bool, is_marketable: bool) -> CostEstimate:
-        """預估的成本，只用來決定部位大小：停損出場一定是吃單。"""
-        execution = self.spec.execution
-        taker = execution.taker_fee_pct + execution.taker_slip * PERCENT
-        if not is_limit:
-            return CostEstimate(entry_pct=taker, stop_exit_pct=taker)
-        fee = execution.taker_fee_pct if is_marketable else execution.maker_fee_pct
-        return CostEstimate(entry_pct=fee, stop_exit_pct=taker)
-
 
 def _decision_key(decision: Decision) -> str:
     if decision.reason is None:
@@ -443,6 +495,7 @@ def simulate(
     invalidations: Sequence[Invalidation] = (),
     *,
     model_filter: ModelFilter | None = None,
+    review_gate: ReviewGate | None = None,
     tick: Callable[[], None] | None = None,
 ) -> SimulationResult:
     """執行一次回測。
@@ -451,9 +504,10 @@ def simulate(
     收盤時間不晚於 `spec.end` 的 K 線。
     `signals` / `invalidations`：規則引擎的輸出（見 `signals.py`），在各自的時刻才會被處理。
     `model_filter`：有給的話，每個 Setup 還要通過這個模型的門檻；沒有給就是純規則的策略。
+    `review_gate`：有給的話，每個 Setup 還要有「審查通過」的紀錄。
     `tick`：每處理一批時刻呼叫一次；丟出例外可以中止回測。
     """
-    run = _Run(spec, markets, model_filter)
+    run = _Run(spec, markets, model_filter, review_gate)
     run.run(_events(spec, markets, signals, invalidations), tick)
     return _result(run)
 
