@@ -208,6 +208,15 @@ export function LockIcon({ className }: IconProps) {
   );
 }
 
+/** 策略研究：燒瓶。 */
+export function ResearchIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M6 2h4M6.75 2v4L3 13.25h10L9.25 6V2M5 10h6" />
+    </IconFrame>
+  );
+}
+
 /** 監控：一條脈搏線。 */
 export function MonitoringIcon({ className }: IconProps) {
   return (

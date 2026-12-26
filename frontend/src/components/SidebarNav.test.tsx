@@ -37,6 +37,7 @@ describe("SidebarNavView", () => {
       [ANALYSIS, "/analysis"],
       [DATASETS, "/datasets"],
       [TRAINING, "/training"],
+      ["策略研究 Research", "/research"],
       [BACKTESTS, "/backtests"],
       [PAPER_TRADING, "/paper-trading"],
       ["旁觀 Observations", "/agents/observations"],

@@ -108,7 +108,8 @@
 `POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`、
 `POST /api/v1/memory/episodes/{id}/reflections`、
 `POST /api/v1/memory/reflections/{id}/retry`、`…/approve`、`…/reject`、`…/revoke`、
-`POST /api/v1/monitoring/alerts/{id}/acknowledge`、`POST /api/v1/monitoring/test-notification`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
+`POST /api/v1/monitoring/alerts/{id}/acknowledge`、`POST /api/v1/monitoring/test-notification`、
+`POST /api/v1/research/…`（登記、重試、打開封存資料）。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
 因為啟用檢查沒有通過而被拒絕的模型啟用（409 `MODEL_GATES_FAILED`）也會留下紀錄。
 其他被拒絕的請求（401、404、422，以及 409 `MODEL_ALREADY_ACTIVE`、`MODEL_NOT_ACTIVE`、
 `TRAINING_ALREADY_SUCCEEDED`）沒有改變任何狀態，不寫稽核紀錄。
@@ -1978,7 +1979,26 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 
 ---
 
-## 12. 尚未實作的 endpoint
+## 12. Research（策略研究）
+
+流程、評分方式與限制見 [`RESEARCH_LAB.md`](../concepts/RESEARCH_LAB.md)。結果不會改變規則、策略或模擬交易。
+
+| Endpoint | 說明 |
+|---|---|
+| `GET /api/v1/research/catalog` | 可以用的型態、時間框架、特徵（含上下限）、檢驗標準、已經試過幾組（`used_trials`）、封存資料打開過沒有 |
+| `POST /api/v1/research/experiments` 🔒 | 登記並排入背景執行（202）。`name`、`hypothesis`（10～2000 字）、`pattern`、`timeframe`、`variants`（1～10 組，每組 0～3 個 `{feature, op, value}`；空的代表型態本身）。內容相同 409 `EXPERIMENT_ALREADY_REGISTERED`；超過上限 409 `TRIAL_BUDGET_EXCEEDED` |
+| `GET /api/v1/research/experiments` | 所有實驗，含沒有通過的；`limit` 預設 50、最多 200 |
+| `GET /api/v1/research/experiments/{id}` | 登記的內容與結果；`results` 與 `variants` 的順序相同 |
+| `POST /api/v1/research/experiments/{id}/retry` 🔒 | 重跑沒有完成的實驗；不算新的嘗試 |
+| `GET /api/v1/research/holdout` | 封存資料的驗收結果；還沒有打開時 `data` 是 null |
+| `POST /api/v1/research/holdout` 🔒 | **只能做一次。** `experiment_ids`（1～20 個，都要有通過的條件）與 `confirm: true`。已經打開過 409 `HOLDOUT_ALREADY_USED`；不符合條件 409 `RESEARCH_NOT_ALLOWED` |
+| `POST /api/v1/research/holdout/retry` 🔒 | 驗收沒有跑完時重跑；送驗的條件不能換 |
+
+沒有修改、刪除實驗的 API。
+
+---
+
+## 13. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 

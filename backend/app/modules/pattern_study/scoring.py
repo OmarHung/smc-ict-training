@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from app.core.timeframes import Timeframe
 from app.modules.pattern_study.hypotheses import PatternEvent
 from app.modules.pattern_study.path import PricePath, average_true_range
 from app.modules.smc.types import Bar
@@ -14,6 +15,12 @@ from app.modules.smc.types import Bar
 SECONDS_PER_DAY = 86400.0
 MIN_BLOCKS = 8
 ROUNDS = 2000
+STUDY_FRAMES = {
+    Timeframe.H1: (Timeframe.H4, 30.0, 7.0),
+    Timeframe.H4: (Timeframe.D1, 90.0, 28.0),
+    Timeframe.D1: (Timeframe.D1, 180.0, 56.0),
+}
+"""時間框架：（判斷趨勢用的大週期、對照的時間範圍、重抽的區塊），後兩者的單位是天。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +41,8 @@ class Score:
     block: int
     hit: float
     expected: float
+    index: int = -1
+    side: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +112,16 @@ class Market:
             known = [value for value in results if value is not None]
             if known:
                 block = int(moment // (self._settings.block_days * SECONDS_PER_DAY))
-                scores.append(Score(event.hypothesis, block, float(hit), float(np.mean(known))))
+                scores.append(
+                    Score(
+                        event.hypothesis,
+                        block,
+                        float(hit),
+                        float(np.mean(known)),
+                        event.index,
+                        event.side,
+                    )
+                )
         return scores
 
 

@@ -464,6 +464,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
 - 主動通知（選用）：在 `.env` 設定 `ALERT_WEBHOOK_URL`（Slack 或 Discord 的 incoming webhook），`docker compose up -d` 之後
   到「監控」頁按「送出測試通知」。網址是憑證，不會出現在 API、畫面與日誌裡。每個問題通知一次、恢復時再通知一次；送不出去下一輪再試。
 
+### 策略研究（選用）
+
+使用前要先下載研究資料（見 [`RESEARCH_LAB.md`](../concepts/RESEARCH_LAB.md)「準備資料」）；沒有檔案時實驗會失敗並說明，
+其他功能不受影響。一個實驗大約 10～30 秒，和模擬交易共用同一個 worker。
+
 ### LLM 審查（V2，選用）
 
 預設停用；不設定時其他功能完全不受影響。
@@ -548,7 +553,7 @@ docker compose up -d --build
 `migrate` 會在 `backend` / `worker` / `scheduler` 啟動前自動套用新的 migration。
 有進行中的模擬交易時，先看上面「模擬交易」一節的「升級程式之後」。
 
-**從 V2 回到 V1**：V1 的映像不認得 migration 0008 ～ 0012，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
+**從 V2 回到 V1**：V1 的映像不認得 migration 0008 ～ 0013，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
 
 ```bash
 docker compose run --rm migrate alembic downgrade 0007   # 先備份；有旁觀、評估、反思、審查案例或引用 LLM 審查的回測時會停下來說明

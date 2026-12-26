@@ -27,6 +27,7 @@
   進行中的帳戶可以停止。成交全部是模擬的，頁面最上面一律有這段聲明。
 - 「監控 Monitoring」（`/monitoring`）：進行中的警示、每一項檢查的結果、已恢復的警示、主動通知有沒有設定。
   每一頁的狀態列都有警示的數量；監控本身停了，或連不上後端時，不會顯示成「沒有警示」。
+- 「策略研究 Research」（`/research`）：登記型態條件的實驗、看每一組條件的成績，以及只能做一次的封存資料驗收。
 - 「LLM 輔助 LLM Agents」一組五頁，各有清單、建立的表單與明細頁：
   - 「旁觀」（`/agents/observations`）：讓 LLM 對進行中的模擬交易逐一判斷新的 Setup；可以停止與恢復，不影響帳戶。
   - 「審查」（`/agents/reviews`）：以一個回測的設定讓 LLM 逐一判斷 Setup；可以並排比較、接著做完、重播成回測。
@@ -123,6 +124,7 @@ src/
 ├── features/paperTrading/ 模擬交易頁：帳戶清單、開始表單、停止的確認流程、帳戶狀態與總覽、策略與模型、部位、
 │                         進場單、已出場的交易、訊號與決策的依據、餘額變動、權益曲線、績效報告；
 │                         後端沿用回測用語的文字在 paperWording 換成模擬交易的說法
+├── features/research/    策略研究的登記、結果與最後的驗收
 ├── features/monitoring/  監控頁與狀態列上的警示數量
 ├── features/agents/      LLM 頁面共用：代碼的名稱、費用推估、表單欄位、判斷紀錄頁
 ├── features/observations/、reviews/、evaluations/、knowledge/、memory/
@@ -133,9 +135,9 @@ src/
 │                         useTraining、useModels、useRequestTraining、useRetryTraining、useModelActivation、
 │                         useBacktests、useRequestBacktest、useRetryBacktest、
 │                         usePaperTrading、useStartPaperTrading、useStopPaperTrading、
-│                         useAgents、useKnowledge、useMemory、useMonitoring
+│                         useAgents、useKnowledge、useMemory、useMonitoring、useResearch
 ├── services/             apiClient（envelope 解析、檔案下載）、systemApi、marketApi、analysisApi、datasetApi、
-│                         trainingApi、backtestApi、paperTradingApi、agentsApi、knowledgeApi、memoryApi、monitoringApi、proxy/（伺服器端）
+│                         trainingApi、backtestApi、paperTradingApi、agentsApi、knowledgeApi、memoryApi、monitoringApi、researchApi、proxy/（伺服器端）
 ├── lib/                  格式化、狀態對應、查詢狀態轉換、Setup 的文字說明、把檔案交給瀏覽器儲存等函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具

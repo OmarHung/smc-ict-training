@@ -15,6 +15,7 @@ from app.api.v1 import (
     monitoring,
     observations,
     paper_trading,
+    research,
     system,
     training,
 )
@@ -34,3 +35,4 @@ api_router.include_router(evaluations.router)
 api_router.include_router(observations.router)
 api_router.include_router(memory.router)
 api_router.include_router(monitoring.router)
+api_router.include_router(research.router)

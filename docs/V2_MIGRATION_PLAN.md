@@ -116,6 +116,10 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 
 `monitoring_checks`、`monitoring_alerts`：兩張新的表，不碰既有的資料，沒有外鍵。`downgrade` 直接刪除。
 
+### `0013`（階段 15）
+
+`research_experiments`、`research_holdout_runs`：兩張新的表，不碰既有的資料，沒有外鍵。`downgrade` 遇到研究紀錄會停下說明。
+
 ## 6. 回復
 
 | 情況 | 做法 |

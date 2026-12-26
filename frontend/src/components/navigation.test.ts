@@ -129,6 +129,7 @@ describe("navigation config", () => {
       "/analysis",
       "/datasets",
       "/training",
+      "/research",
       "/backtests",
       "/paper-trading",
       "/agents/observations",

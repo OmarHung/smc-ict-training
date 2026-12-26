@@ -115,6 +115,7 @@ describe("AppShell", () => {
       "SMC / ICT 分析 Analysis",
       "資料集 Datasets",
       "訓練與模型 Models",
+      "策略研究 Research",
       "回測與績效 Backtests",
       "模擬交易帳戶 Paper Trading",
       "旁觀 Observations",

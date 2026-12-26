@@ -11,6 +11,7 @@ import {
   ObservationIcon,
   OverviewIcon,
   PaperTradingIcon,
+  ResearchIcon,
   ReviewIcon,
   StructureIcon,
 } from "./icons";
@@ -58,6 +59,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     items: [{ href: "/training", label: "訓練與模型 Models", Icon: ModelIcon }],
   },
   {
+    title: "研究 Research Lab",
+    items: [{ href: "/research", label: "策略研究 Research", Icon: ResearchIcon }],
+  },
+  {
     title: "回測 Backtesting",
     items: [{ href: "/backtests", label: "回測與績效 Backtests", Icon: BacktestIcon }],
   },
@@ -93,6 +98,7 @@ export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   paper_trading: "/paper-trading",
   continuous_learning: "/monitoring",
   llm_agents: "/agents/observations",
+  research_lab: "/research",
 };
 
 const ROOT_PATH = "/";

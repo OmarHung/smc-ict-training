@@ -827,7 +827,7 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 
 模擬交易的八張表已在 Phase 7 建立：`trading_strategies`、`strategy_versions`、`trading_accounts`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`，以及比原本的規劃多的一張 `trading_equity_points`（每個時刻的餘額與權益）。
 
-V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立；0011 讓審查可以跟著一個模擬帳戶（旁觀）；監控的 `monitoring_checks`、`monitoring_alerts` 由 0012 建立。
+V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立；0011 讓審查可以跟著一個模擬帳戶（旁觀）；監控的 `monitoring_checks`、`monitoring_alerts` 由 0012 建立；策略研究的 `research_experiments`、`research_holdout_runs` 由 0013 建立。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|

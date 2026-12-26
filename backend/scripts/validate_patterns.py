@@ -17,6 +17,7 @@ from app.adapters.exchanges.okx import OkxProvider
 from app.core.timeframes import Timeframe
 from app.modules.pattern_study.hypotheses import HYPOTHESES, PatternEvent, find_events, trend_reader
 from app.modules.pattern_study.path import PricePath, resample
+from app.modules.pattern_study.scoring import STUDY_FRAMES as TIMEFRAMES
 from app.modules.pattern_study.scoring import Market, Score, StudySettings, holm, summarize
 from app.modules.smc.types import Bar
 
@@ -29,12 +30,6 @@ LAST = datetime(2026, 12, 26, tzinfo=UTC)
 PERIODS = {
     "主要 2020-03～2025-01": (datetime(2020, 3, 1, tzinfo=UTC), datetime(2025, 2, 1, tzinfo=UTC)),
     "對照 2025-02～2026-12": (datetime(2025, 2, 1, tzinfo=UTC), LAST),
-}
-# 時間框架：（判斷趨勢用的大週期、對照的時間範圍、重抽的區塊），單位是天
-TIMEFRAMES = {
-    Timeframe.H1: (Timeframe.H4, 30.0, 7.0),
-    Timeframe.H4: (Timeframe.D1, 90.0, 28.0),
-    Timeframe.D1: (Timeframe.D1, 180.0, 56.0),
 }
 NULL_SETS, NULL_SIZE = 100, 200
 SIGNIFICANCE = 0.05
