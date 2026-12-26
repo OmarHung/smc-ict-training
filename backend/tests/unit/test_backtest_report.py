@@ -176,12 +176,17 @@ def compare(
     filtered: SimulationResult,
     *,
     out_of_sample_from: datetime | None,
+    in_sample_from: datetime | None = None,
     approved: set[str] | None = None,
 ) -> dict[str, Any]:
     """比較兩個策略。沒有另外指定時，模型核准的就是「過濾之後有交易到」的那些 Setup。"""
     wanted = {trade.setup_id for trade in filtered.trades} if approved is None else approved
     return compare_with_baseline(
-        baseline, filtered, approves=wanted.__contains__, out_of_sample_from=out_of_sample_from
+        baseline,
+        filtered,
+        approves=wanted.__contains__,
+        out_of_sample_from=out_of_sample_from,
+        in_sample_from=in_sample_from,
     )
 
 
@@ -409,6 +414,151 @@ class TestComparison:
         assert "12 筆" in note and "6 筆" in note
         assert str(MIN_TRADES_FOR_STATISTICS) in note and str(MIN_GROUP_FOR_VERDICT) in note
 
+    def test_setups_detected_before_the_seen_period_are_out_of_sample(self) -> None:
+        # 整段回測都在模型的訓練資料之前：模型沒有看過這些交易的結果
+        nets = [200.0, -100.0] * 30
+        baseline = trades_with(nets)
+        filtered = keep(baseline, [net > 0 for net in nets])
+        seen_from, seen_until = at(1_000.0), at(2_000.0)
+
+        report = compare(
+            result_of(baseline),
+            result_of(filtered),
+            out_of_sample_from=seen_until,
+            in_sample_from=seen_from,
+        )
+
+        assert report["in_sample_from"] == seen_from
+        assert report["out_of_sample_from"] == seen_until
+        assert report["out_of_sample"]["baseline"]["trades"] == 60
+        assert (report["in_sample_baseline_trades"], report["in_sample_filtered_trades"]) == (0, 0)
+        assert report["evidence"] == "out_of_sample"
+        assert report["verdict"] == report["all"]["verdict"] == Verdict.IMPROVED.value
+        assert (report["earlier_baseline_trades"], report["earlier_filtered_trades"]) == (60, 30)
+
+    def test_evidence_from_before_the_training_data_is_reported_as_a_backward_test(self) -> None:
+        nets = [200.0, -100.0] * 30
+        baseline = trades_with(nets)
+        seen_from = at(1_000.0)
+
+        report = compare(
+            result_of(baseline),
+            result_of(baseline[::2]),
+            out_of_sample_from=at(2_000.0),
+            in_sample_from=seen_from,
+        )
+
+        (note,) = report["warnings"]
+        assert "60 筆交易有 60 筆" in note and "30 筆交易有 30 筆" in note
+        assert seen_from.isoformat() in note
+        assert "往回測" in note and "不是「當時照著做會怎樣」" in note
+
+    def test_which_side_a_setup_falls_on_does_not_depend_on_how_its_trade_ended(self) -> None:
+        # 同一刻成立的兩個 Setup，一筆很快停損、一筆抱到看過的期間開始之後才出場：
+        # 分類只看成立的時刻（成立當下就知道的事），不然「出場得快的」會被挑進證據裡
+        quick_loss = make_trade(-100.0, hours=9.0, lasts=0.5, setup_id="quick")
+        slow_win = make_trade(200.0, hours=9.0, lasts=48.0, setup_id="slow")
+        seen = make_trade(200.0, hours=12.0, setup_id="seen")
+
+        report = compare(
+            result_of([quick_loss, slow_win, seen]),
+            result_of([quick_loss, slow_win, seen]),
+            out_of_sample_from=at(1_000.0),
+            in_sample_from=at(10.0),
+        )
+
+        assert report["out_of_sample"]["baseline"]["trades"] == 2
+        assert (report["in_sample_baseline_trades"], report["in_sample_filtered_trades"]) == (1, 1)
+        assert report["all"]["verdict"] is None
+
+    def test_setup_detected_exactly_when_the_seen_period_starts_is_seen(self) -> None:
+        on_the_line = make_trade(200.0, hours=10.25)  # Setup 在進場前 15 分鐘成立
+        just_before = make_trade(200.0, hours=10.0, setup_id="before")
+
+        report = compare(
+            result_of([just_before, on_the_line]),
+            result_of([just_before, on_the_line]),
+            out_of_sample_from=at(1_000.0),
+            in_sample_from=at(10.0),
+        )
+
+        assert report["in_sample_baseline_trades"] == 1
+        assert report["out_of_sample"]["baseline"]["trades"] == 1
+
+    def test_backward_test_is_reported_even_if_only_the_filtered_strategy_traded_it(self) -> None:
+        # 純規則策略在訓練資料之前沒有交易（例如部位被別的單占住），過濾之後的策略有
+        later = trades_with([200.0, -100.0] * 20, start_hour=200.0)
+        earlier = trades_with([200.0] * 3, start_hour=1.0)
+
+        report = compare(
+            result_of(later),
+            result_of([*earlier, *later[::2]]),
+            out_of_sample_from=at(199.0),
+            in_sample_from=at(99.0),
+        )
+
+        assert (report["earlier_baseline_trades"], report["earlier_filtered_trades"]) == (0, 3)
+        backward = next(note for note in report["warnings"] if "往回測" in note)
+        assert "40 筆交易有 0 筆" in backward and "23 筆交易有 3 筆" in backward
+
+    def test_evidence_pools_the_periods_before_and_after_what_the_model_saw(self) -> None:
+        before = trades_with([200.0, -100.0] * 20, start_hour=1.0)
+        seen = trades_with([200.0] * 25, start_hour=100.0)
+        after = trades_with([200.0, -100.0] * 15, start_hour=200.0)
+        seen_from, seen_until = at(99.0), at(199.0)
+        everything = [*before, *seen, *after]
+        filtered = keep(everything, [trade.net_pnl > 0 for trade in everything])
+
+        report = compare(
+            result_of(everything),
+            result_of(filtered),
+            out_of_sample_from=seen_until,
+            in_sample_from=seen_from,
+        )
+
+        assert report["out_of_sample"]["baseline"]["trades"] == 70
+        assert report["out_of_sample"]["kept"] == 35
+        assert (report["in_sample_baseline_trades"], report["in_sample_filtered_trades"]) == (
+            25,
+            25,
+        )
+        assert report["all"]["verdict"] is None
+        assert report["verdict"] == Verdict.IMPROVED.value
+        assert (report["earlier_baseline_trades"], report["earlier_filtered_trades"]) == (40, 20)
+        backward = next(note for note in report["warnings"] if "往回測" in note)
+        assert "70 筆交易有 40 筆" in backward and "35 筆交易有 20 筆" in backward
+        seen_note = next(note for note in report["warnings"] if "高估" in note)
+        assert seen_from.isoformat() in seen_note and seen_until.isoformat() in seen_note
+
+    def test_period_before_the_training_data_counts_as_seen_when_its_start_is_unknown(
+        self,
+    ) -> None:
+        baseline = trades_with([200.0, -100.0] * 30)
+
+        report = compare(
+            result_of(baseline), result_of(baseline[::2]), out_of_sample_from=at(10_000.0)
+        )
+
+        assert report["in_sample_from"] is None
+        assert report["in_sample_baseline_trades"] == 60
+        assert (report["earlier_baseline_trades"], report["earlier_filtered_trades"]) == (0, 0)
+        assert report["evidence"] is None
+
+    def test_backtest_inside_the_seen_period_says_where_the_unseen_periods_are(self) -> None:
+        seen = trades_with([200.0, -100.0] * 30, start_hour=100.0)
+        seen_from, seen_until = at(50.0), at(10_000.0)
+
+        report = compare(
+            result_of(seen),
+            result_of(seen[::2]),
+            out_of_sample_from=seen_until,
+            in_sample_from=seen_from,
+        )
+
+        assert report["evidence"] is None
+        note = next(text for text in report["warnings"] if "兩個策略都沒有任何交易" in text)
+        assert seen_from.isoformat() in note and seen_until.isoformat() in note
+
     def test_unknown_training_period_means_no_out_of_sample_comparison(self) -> None:
         baseline = trades_with([200.0, -100.0] * 30)
 
@@ -418,8 +568,11 @@ class TestComparison:
         assert report["evidence"] is None
         assert report["verdict"] == Verdict.INSUFFICIENT_DATA.value
         assert report["all"]["verdict"] is None
+        assert report["in_sample_from"] is None
         assert report["in_sample_baseline_trades"] is None
         assert report["in_sample_filtered_trades"] is None
+        assert report["earlier_baseline_trades"] is None
+        assert report["earlier_filtered_trades"] is None
         assert any("不知道這個模型的訓練資料" in note for note in report["warnings"])
 
     def test_trades_only_the_filtered_strategy_took_are_counted_as_added(self) -> None:

@@ -14,7 +14,7 @@ API 與 worker 都會用到這個模組（API 在建立回測時就先檢查）�
 """
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.models import DatasetVersion, ModelRecord
@@ -24,6 +24,7 @@ from app.modules.backtesting.config import (
     EntryOrderType,
     current_versions,
 )
+from app.modules.datasets.recipe import MAX_EMBARGO_HOURS
 from app.modules.training.spec import TrainingTask
 
 CHECKED_VERSIONS = ("rule", "setup", "feature")
@@ -117,6 +118,54 @@ def out_of_sample_from(version: DatasetVersion) -> datetime | None:
     return moment if moment.tzinfo is not None else None
 
 
+def _embargo(recipe: Mapping[str, Any]) -> timedelta | None:
+    """資料集切開各段時留的間隔；配方裡讀不出來（或不是配方會接受的值）時是 None。"""
+    split = recipe.get("split")
+    hours = split.get("embargo_hours") if isinstance(split, dict) else None
+    is_number = isinstance(hours, int | float) and not isinstance(hours, bool)
+    if not is_number or not 0 <= hours <= MAX_EMBARGO_HOURS:  # NaN 兩個比較都不成立
+        return None
+    return timedelta(hours=hours)
+
+
+def longest_trade(spec: BacktestSpec) -> timedelta:
+    """一個 Setup 從成立到出場最久要多久——成立當下就知道的上限，與之後的價格無關。
+
+    進場單最晚在成立之後 `max_age_bars` 根失效（`modules/setups/plan.py` 的 `_expiry`），成交之後
+    最多再持有 `max_holding_bars` 根（`modules/backtesting/broker.py` 的 `holding_deadline`）；
+    成交與出場都可能落在那一根的中間，所以各多算一根。取所有定義裡最長的。
+    """
+    holding = spec.execution.max_holding_bars
+    return max(
+        definition.timeframe.delta * (definition.max_age_bars + holding + 2)
+        for definition in spec.definitions
+    )
+
+
+def in_sample_from(version: DatasetVersion, spec: BacktestSpec) -> datetime | None:
+    """模型看過的期間從什麼時候開始：在這個時刻之前**成立**的 Setup，模型沒有看過。
+
+    資料集只收成立在 `range_start` 之後的 Setup，所以更早的交易不在訓練資料裡；但它的結果
+    不可以與最早的訓練樣本重疊。這裡用的是資料集切開訓練、驗證、測試時同一條規則
+    （`modules/datasets/splits.py`）：較早那一段的結果，要在下一段開始前至少一個 embargo 就
+    已經知道，也就是 `range_start` 減掉 embargo 之前。
+
+    - 回測在那之前就結束：`end` 時部位會強制平倉，每一筆交易都符合，界線就是那個時刻。
+    - 回測跑進訓練資料的期間：界線再往前留 `longest_trade`。**不看交易實際在什麼時候出場**
+      ——那是成立當下還不知道的事，照它分類會把「出場得快的」挑進證據裡。
+
+    不知道要留多少間隔、資料集沒有可用的時間切分，或這個時刻沒有比測試段的起點早（紀錄互相
+    矛盾）時是 None：訓練資料之前的期間一律當作看過。
+    """
+    cutoff = out_of_sample_from(version)
+    embargo = _embargo(version.recipe or {})
+    if cutoff is None or embargo is None:
+        return None
+    known_by = version.range_start - embargo
+    start = known_by if spec.end <= known_by else known_by - longest_trade(spec)
+    return start if start < cutoff else None
+
+
 def _label_differences(spec: BacktestSpec, recipe: Mapping[str, Any]) -> list[str]:
     """這次回測的進出場方式，與資料集產生標籤時的做法有哪些不同。
 
@@ -143,10 +192,43 @@ def _label_differences(spec: BacktestSpec, recipe: Mapping[str, Any]) -> list[st
     return differences
 
 
+def _period_note(
+    name: str,
+    spec: BacktestSpec,
+    version: DatasetVersion,
+    cutoff: datetime | None,
+    since: datetime | None,
+) -> str | None:
+    """回測範圍與模型看過的期間（`since` ～ `cutoff`）的關係，需要提醒的事。"""
+    if cutoff is None:
+        return None
+    starts_earlier = since is not None and spec.start < since
+    if spec.end <= cutoff and not starts_earlier:
+        return (
+            f"整個回測範圍都在 {name} 的訓練與校準期間之內（測試段從 {cutoff.isoformat()} "
+            "開始）：這次回測沒有樣本外的期間。"
+        )
+    if spec.end > cutoff and spec.start < version.range_end:
+        earlier = f"{since.isoformat()} 之前與 " if since is not None and starts_earlier else ""
+        return (
+            f"{name} 的測試段（{cutoff.isoformat()} ～ {version.range_end.isoformat()}）"
+            "已經被用來評估模型、決定它有沒有通過門檻；"
+            f"完全沒有被用過的資料是 {earlier}{version.range_end.isoformat()} 之後的期間。"
+        )
+    return None
+
+
 def model_warnings(
-    spec: BacktestSpec, model: ModelRecord, version: DatasetVersion, cutoff: datetime | None
+    spec: BacktestSpec,
+    model: ModelRecord,
+    version: DatasetVersion,
+    cutoff: datetime | None,
+    since: datetime | None,
 ) -> tuple[str, ...]:
-    """模型可以用，但解讀結果時要知道的事。"""
+    """模型可以用，但解讀結果時要知道的事。
+
+    `cutoff`、`since`：模型看過的期間的結尾與開頭（`out_of_sample_from`、`in_sample_from`）。
+    """
     name = model_name(model)
     notes: list[str] = []
     differences = _label_differences(spec, version.recipe or {})
@@ -164,15 +246,7 @@ def model_warnings(
     untrained = [symbol for symbol in spec.symbols if symbol not in (version.symbols or [])]
     if untrained:
         notes.append(f"{name} 的訓練資料不包含 {'、'.join(untrained)}：在這些商品上是外推。")
-    if cutoff is not None and spec.end <= cutoff:
-        notes.append(
-            f"整個回測範圍都在 {name} 的訓練與校準期間之內（測試段從 {cutoff.isoformat()} "
-            "開始）：這次回測沒有樣本外的期間。"
-        )
-    elif cutoff is not None and spec.start < version.range_end:
-        notes.append(
-            f"{name} 的測試段（{cutoff.isoformat()} ～ {version.range_end.isoformat()}）"
-            "已經被用來評估模型、決定它有沒有通過門檻；"
-            f"完全沒有被用過的資料是 {version.range_end.isoformat()} 之後的期間。"
-        )
+    period = _period_note(name, spec, version, cutoff, since)
+    if period is not None:
+        notes.append(period)
     return tuple(notes)

@@ -30,6 +30,7 @@ from app.modules.training.samples import PRIMARY_TARGET
 from app.modules.training.spec import TrainingTask
 from app.services.backtest_model_rules import (
     ModelFilterError,
+    in_sample_from,
     model_name,
     model_problem,
     model_warnings,
@@ -56,6 +57,9 @@ class LoadedModel:
     out_of_sample_from: datetime | None
     """這個時刻之後成立的 Setup，模型在訓練與校準時都沒有看過（資料集測試段的起點）。
     不知道界線時是 None。"""
+    in_sample_from: datetime | None
+    """在這個時刻之前成立的 Setup，模型也沒有看過（訓練資料開始之前，留了間隔）。
+    不知道時是 None：`out_of_sample_from` 之前的一律當作看過。"""
     warnings: tuple[str, ...]
 
     @property
@@ -97,7 +101,7 @@ def _load_model(session: Session, spec: BacktestSpec, item: AiFilter) -> LoadedM
     problem = model_problem(spec, item, model, version)
     if problem or version is None:
         raise ModelFilterError(problem or "找不到模型訓練用的資料集版本")
-    cutoff = out_of_sample_from(version)
+    cutoff, since = out_of_sample_from(version), in_sample_from(version, spec)
     return LoadedModel(
         filter=item,
         model_id=model.id,
@@ -106,7 +110,8 @@ def _load_model(session: Session, spec: BacktestSpec, item: AiFilter) -> LoadedM
         feature_names=tuple(model.feature_names),
         predictor=_load_predictor(session, model),
         out_of_sample_from=cutoff,
-        warnings=model_warnings(spec, model, version, cutoff),
+        in_sample_from=since,
+        warnings=model_warnings(spec, model, version, cutoff, since),
     )
 
 

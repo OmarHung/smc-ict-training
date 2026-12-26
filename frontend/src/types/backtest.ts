@@ -58,7 +58,7 @@ export const backtestResultSummarySchema = z.object({
   /** 與基準比較的結論（只看樣本外）；基準本身沒有。後端之後新增的值照常顯示代碼。 */
   verdict: z.string().nullable(),
   out_of_sample_from: z.string().nullable(),
-  /** Setup 成立在樣本外起點之前的交易筆數；大於 0 代表整體績效包含模型看過答案的期間。 */
+  /** Setup 成立在模型看過的期間的交易筆數；大於 0 代表整體績效包含模型看過答案的期間。 */
   in_sample_trades: z.number().int().nullable(),
   checksum: z.string(),
 });
@@ -222,6 +222,11 @@ const comparisonSegmentSchema = z.object({
 /** AI 過濾與基準的比較（backend/app/modules/backtesting/report.py 的 `compare_with_baseline`）。 */
 export const backtestComparisonSchema = z.object({
   out_of_sample_from: optionalText,
+  /**
+   * 模型看過的期間從什麼時候開始：在這個時刻之前成立的 Setup 也算樣本外（往回測）。
+   * null 代表後端不知道（或這份結果是這個欄位出現之前存下來的）：`out_of_sample_from` 之前的一律算看過。
+   */
+  in_sample_from: optionalText,
   /** 唯一的結論，只根據樣本外。 */
   verdict: optionalText,
   /** 結論的依據；`out_of_sample` 或 null（沒有可以當作證據的比較）。 */

@@ -6,6 +6,7 @@
 
 import dataclasses
 import uuid
+from datetime import timedelta
 from statistics import median
 from typing import Any
 
@@ -28,6 +29,7 @@ from app.models import (
     TradingSymbol,
 )
 from app.modules.backtesting.config import (
+    MIN_TRADES_FOR_STATISTICS,
     BacktestSpec,
     BreakEven,
     EntryOrderType,
@@ -37,11 +39,12 @@ from app.modules.backtesting.config import (
     TrailingStop,
 )
 from app.modules.backtesting.signals import generate_signals
+from app.modules.backtesting.spec_io import spec_from_dict
 from app.repositories.backtests import TradeFilter, trades_stmt
 from app.repositories.market_data import find_symbol
 from app.services import backtest_models
 from app.services.backtest_jobs import BASELINE_VARIANT, BacktestJobError
-from app.services.backtest_model_rules import ModelFilterError, model_name
+from app.services.backtest_model_rules import ModelFilterError, longest_trade, model_name
 from app.services.backtest_models import load_models, score_signals
 from app.services.backtest_source import load_market_source
 from app.services.bootstrap import ensure_reference_data
@@ -54,8 +57,8 @@ from tests.fixtures.backtest_db import (
     store_funding,
     with_filters,
 )
-from tests.fixtures.dataset_db import BTC, ETH, store_series
-from tests.fixtures.model_db import CLASSIFIER, REGRESSOR, build_market_dataset, train
+from tests.fixtures.dataset_db import BTC, ETH, RANGE_START, store_series
+from tests.fixtures.model_db import CLASSIFIER, REGRESSOR, SPLIT, build_market_dataset, train
 from tests.fixtures.setups import make_definition
 
 pytestmark = pytest.mark.integration
@@ -382,6 +385,63 @@ class TestEvidence:
         assert filtered.comparison["evidence"] is None  # type: ignore[index]
         assert filtered.comparison["out_of_sample"]["baseline"]["trades"] == 0  # type: ignore[index]
         assert any("沒有樣本外的期間" in warning for warning in filtered.metrics["warnings"])
+
+    def test_setups_detected_before_the_training_data_count_as_out_of_sample(
+        self, db_session: Session, market: list[TradingSymbol]
+    ) -> None:
+        # 資料集比回測晚兩天開始：那兩天成立的 Setup 模型沒有看過（往回測）。回測跑進了訓練資料的
+        # 期間，所以界線除了 embargo 還往前留了一筆交易最久的時間
+        late_start = RANGE_START + timedelta(days=2)
+        dataset = build_market_dataset(db_session, MARKET, "late-set", start=late_start)
+        model = train(db_session, dataset, CLASSIFIER, "late-filter")
+        test_start = dataset.statistics["splits"]["test"]["start"]  # type: ignore[index]
+
+        job, baseline, filtered = run_with(db_session, model, 0.2)
+
+        spec = spec_from_dict(job.spec)
+        known_by = late_start - timedelta(hours=SPLIT.embargo_hours)
+        seen_from = known_by - longest_trade(spec)
+        comparison = filtered.comparison
+        assert comparison is not None
+        assert comparison["in_sample_from"] == seen_from.isoformat()
+        assert comparison["out_of_sample_from"] == test_start
+        trades = trades_of(db_session, baseline)
+        earlier = [t for t in trades if t.detected_at < seen_from]
+        later = [t for t in trades if t.detected_at.isoformat() >= test_start]
+        assert earlier and len(earlier) + len(later) < len(trades)
+        # 算作「訓練資料之前」的交易，結果都在資料集開始前至少一個 embargo 就知道了
+        assert all(t.exit_time <= known_by for t in earlier)
+        assert comparison["out_of_sample"]["baseline"]["trades"] == len(earlier) + len(later)
+        assert comparison["earlier_baseline_trades"] == len(earlier)
+        assert comparison["in_sample_baseline_trades"] == len(trades) - len(earlier) - len(later)
+        taken = trades_of(db_session, filtered)
+        seen = [
+            t
+            for t in taken
+            if seen_from <= t.detected_at and t.detected_at.isoformat() < test_start
+        ]
+        assert filtered.in_sample_trades == len(seen)
+        assert any(
+            f"筆交易有 {len(earlier)} 筆、" in note and "往回測" in note
+            for note in filtered.metrics["warnings"]
+        )
+        assert not any("沒有樣本外的期間" in note for note in filtered.metrics["warnings"])
+        # 回測也用到了測試段：提醒要把訓練資料之前的那一段算進「沒有被用過的資料」
+        assert any(
+            f"{seen_from.isoformat()} 之前與 " in note for note in filtered.metrics["warnings"]
+        )
+
+    def test_no_trade_outlasts_the_longest_trade_the_boundary_allows_for(
+        self, db_session: Session, classifier: ModelRecord
+    ) -> None:
+        # `longest_trade` 是「成立之後最久多久出場」的上限；它不成立的話，算作訓練資料之前的
+        # 交易就可能與訓練樣本重疊
+        job, baseline, filtered = run_with(db_session, classifier, 0.2)
+
+        limit = longest_trade(spec_from_dict(job.spec))
+        trades = [*trades_of(db_session, baseline), *trades_of(db_session, filtered)]
+        assert len(trades) > MIN_TRADES_FOR_STATISTICS
+        assert all(t.exit_time - t.detected_at <= limit for t in trades)
 
     def test_dataset_without_a_time_split_gives_no_out_of_sample_comparison(
         self, db_session: Session, classifier: ModelRecord, dataset: DatasetVersion

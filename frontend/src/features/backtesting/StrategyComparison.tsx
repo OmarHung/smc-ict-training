@@ -6,7 +6,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { EMPTY_VALUE } from "@/lib/format";
 import type { BacktestResult } from "@/types/backtest";
 
-import { buildComparisonRows, type ComparisonRow } from "./comparisonRows";
+import { buildComparisonRows, type ComparisonRow, hasKnownSeenStart } from "./comparisonRows";
 import { CostNotice, InSampleMark, StrategyVerdict, WarningList } from "./HonestyNotices";
 import { STRATEGY_COLUMNS } from "./strategyColumns";
 
@@ -20,6 +20,9 @@ const SELECTION_NOTE =
 
 const VERDICT_NOTE =
   "結論只根據樣本外的期間；樣本內是模型在訓練、校準或挑選門檻時看過答案的期間，那裡的表現不代表任何事。在同一段資料上反覆嘗試到好看為止，不是證據。";
+
+const PERIODS_NOTE =
+  "樣本外有兩段：模型的測試段開始之後成立的 Setup，以及模型看過的期間開始之前成立的 Setup。後者是往回測：模型是用它之後的資料訓練的，實際使用時不會有這種模型；它回答的是模型學到的規律換一段期間還成不成立，不是當時照著做會怎樣。";
 
 function figure(text: string): ReactNode {
   return <span className="figure whitespace-nowrap text-ink">{text}</span>;
@@ -74,9 +77,9 @@ const COMPARISON_COLUMNS: readonly DataTableColumn<ComparisonRow>[] = [
     render: (row) => figure(row.inSampleShare),
   },
   {
-    id: "out_of_sample_from",
-    header: "樣本外起點",
-    render: (row) => figure(row.outOfSampleFrom),
+    id: "seen_period",
+    header: "模型看過的期間",
+    render: (row) => figure(row.seenPeriod),
   },
 ];
 
@@ -103,6 +106,9 @@ function AiComparison({ results }: ResultsProps) {
         <p className="text-small text-muted">{LIFT_NOTE}</p>
         <p className="text-small text-muted">{SELECTION_NOTE}</p>
         <p className="text-small text-muted">{VERDICT_NOTE}</p>
+        {hasKnownSeenStart(results) ? (
+          <p className="text-small text-muted">{PERIODS_NOTE}</p>
+        ) : null}
       </div>
       <DataTable
         columns={COMPARISON_COLUMNS}

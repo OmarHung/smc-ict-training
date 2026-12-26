@@ -9,6 +9,9 @@
 - 筆數不夠時不下結論（`insufficient_data`）。
 - 模型在訓練時看過的期間（樣本內）另外標示；**結論只根據樣本外的期間**。整段回測只要包含
   樣本內的交易就不下結論——模型在看過答案的資料上表現好，不代表它有用。
+- 樣本外有兩段：模型的測試段開始之後成立的 Setup，以及模型看過的期間開始之前成立的 Setup。
+  後者是往回測（模型是用它之後的資料訓練的），算作證據，但報告會另外說明。兩邊都只看 Setup
+  成立的時刻，不看交易後來怎麼結束。
 """
 
 import hashlib
@@ -163,12 +166,15 @@ def _stopped(baseline: SimulationResult) -> str:
     return ""
 
 
-def _unseen_note(cutoff: datetime, baseline: SimulationResult, scope: dict[str, Any]) -> str | None:
+def _unseen_note(
+    cutoff: datetime, since: datetime | None, baseline: SimulationResult, scope: dict[str, Any]
+) -> str | None:
     """樣本外的比較為什麼不能下結論；可以下結論時是 None。"""
     compared, traded = scope["baseline"]["trades"], scope["filtered"]["trades"]
     if not compared and not traded:
+        earlier = "" if since is None else f"{since.isoformat()} 之前、"
         return (
-            f"樣本外的期間（{cutoff.isoformat()} 之後）兩個策略都沒有任何交易："
+            f"樣本外的期間（{earlier}{cutoff.isoformat()} 之後）兩個策略都沒有任何交易："
             "這次回測不能當作模型有效或無效的證據。"
         )
     if not compared:
@@ -186,13 +192,36 @@ def _unseen_note(cutoff: datetime, baseline: SimulationResult, scope: dict[str, 
     )
 
 
-def _seen_note(cutoff: datetime, compared: int, traded: int, total: int) -> str | None:
+def _seen_note(
+    cutoff: datetime, since: datetime | None, compared: int, traded: int, total: int
+) -> str | None:
     if not compared and not traded:
         return None
+    where = (
+        f"的 Setup 成立在 {cutoff.isoformat()} 之前"
+        if since is None
+        else f"的 Setup 成立在模型看過的期間（{since.isoformat()} ～ {cutoff.isoformat()}）"
+    )
     return (
         f"加上模型門檻的策略有 {traded} 筆交易（共 {total} 筆）、純規則策略有 {compared} 筆交易"
-        f"的 Setup 成立在 {cutoff.isoformat()} 之前。模型在訓練、校準或挑選門檻時看過那段期間的"
+        f"{where}。模型在訓練、校準或挑選門檻時看過那段期間的"
         "結果：整段回測的績效與比較高估了模型的效果，不能當作績效的預期，請只看樣本外的比較。"
+    )
+
+
+def _earlier_note(
+    since: datetime | None, compared: Sequence[Trade], traded: Sequence[Trade]
+) -> str | None:
+    """樣本外的比較裡有訓練資料之前的交易時，說明那一部分是往回測。"""
+    earlier, earlier_traded = _count_earlier(compared, since), _count_earlier(traded, since)
+    if since is None or not (earlier or earlier_traded):
+        return None
+    return (
+        f"樣本外的比較裡，純規則策略的 {len(compared)} 筆交易有 {earlier} 筆、加上模型門檻的策略的 "
+        f"{len(traded)} 筆交易有 {earlier_traded} 筆在模型的訓練資料之前（Setup 成立在 "
+        f"{since.isoformat()} 之前）。模型沒有看過這些交易的結果，但這是往回測："
+        "實際使用時不會有用未來的資料訓練出來的模型，這部分回答的是「模型學到的規律換一段期間"
+        "還成不成立」，不是「當時照著做會怎樣」。"
     )
 
 
@@ -202,8 +231,17 @@ UNKNOWN_PERIOD_NOTE = (
 )
 
 
-def _unseen(trades: Sequence[Trade], cutoff: datetime) -> list[Trade]:
-    return [trade for trade in trades if trade.detected_at >= cutoff]
+def _is_earlier(trade: Trade, since: datetime | None) -> bool:
+    """這筆交易的 Setup 成立在模型看過的期間開始之前（不知道從什麼時候開始時一律不是）。"""
+    return since is not None and trade.detected_at < since
+
+
+def _count_earlier(trades: Sequence[Trade], since: datetime | None) -> int:
+    return sum(1 for trade in trades if _is_earlier(trade, since))
+
+
+def _unseen(trades: Sequence[Trade], since: datetime | None, cutoff: datetime) -> list[Trade]:
+    return [trade for trade in trades if trade.detected_at >= cutoff or _is_earlier(trade, since)]
 
 
 def compare_with_baseline(
@@ -212,14 +250,22 @@ def compare_with_baseline(
     *,
     approves: Callable[[str], bool],
     out_of_sample_from: datetime | None,
+    in_sample_from: datetime | None = None,
 ) -> dict[str, Any]:
     """加上模型門檻之後，與純規則策略相比的結果。
 
     `approves`：Setup 的識別碼 → 模型有沒有核准它（分數達到門檻）。
     `out_of_sample_from`：這個時刻之後成立的 Setup，模型在訓練、校準與挑選門檻時都沒有看過。
     None 代表不知道界線在哪裡——那樣就沒有樣本外的比較。
+    `in_sample_from`：模型看過的期間從什麼時候開始。在這個時刻之前成立的 Setup，模型也沒有
+    看過；呼叫的人要保證那些交易的結果不會與訓練樣本重疊（見
+    `services/backtest_model_rules.in_sample_from`）。None 代表不知道——那樣
+    `out_of_sample_from` 之前的一律當作看過。
 
-    回傳 `all`（整段回測）與 `out_of_sample`（只看樣本外成立的 Setup）兩份比較。
+    `earlier_baseline_trades` / `earlier_filtered_trades`：樣本外的交易裡，有幾筆是訓練資料
+    之前的（往回測）。
+
+    回傳 `all`（整段回測）與 `out_of_sample`（只看樣本外的交易）兩份比較。
 
     **`verdict` 是唯一的結論，只根據樣本外的期間。** 整段回測只要包含模型看過的 Setup
     （或不知道界線在哪裡），`all` 的 `verdict` 就是 None：模型在看過答案的資料上表現好
@@ -230,32 +276,41 @@ def compare_with_baseline(
     if out_of_sample_from is None:
         return {
             "out_of_sample_from": None,
+            "in_sample_from": None,
             "verdict": Verdict.INSUFFICIENT_DATA.value,
             "evidence": None,
             "all": {**whole, "verdict": None},
             "out_of_sample": None,
             "in_sample_baseline_trades": None,
             "in_sample_filtered_trades": None,
+            "earlier_baseline_trades": None,
+            "earlier_filtered_trades": None,
             "warnings": [UNKNOWN_PERIOD_NOTE],
         }
-    compared = _unseen(baseline.trades, out_of_sample_from)
-    traded = _unseen(filtered.trades, out_of_sample_from)
+    compared = _unseen(baseline.trades, in_sample_from, out_of_sample_from)
+    traded = _unseen(filtered.trades, in_sample_from, out_of_sample_from)
     later = _compare(compared, traded, approves)
     seen_compared = len(baseline.trades) - len(compared)
     seen_traded = len(filtered.trades) - len(traded)
     is_clean = not seen_compared and not seen_traded
     notes = (
-        _seen_note(out_of_sample_from, seen_compared, seen_traded, len(filtered.trades)),
-        _unseen_note(out_of_sample_from, baseline, later),
+        _seen_note(
+            out_of_sample_from, in_sample_from, seen_compared, seen_traded, len(filtered.trades)
+        ),
+        _earlier_note(in_sample_from, compared, traded),
+        _unseen_note(out_of_sample_from, in_sample_from, baseline, later),
     )
     return {
         "out_of_sample_from": out_of_sample_from,
+        "in_sample_from": in_sample_from,
         "verdict": later["verdict"],
         "evidence": "out_of_sample" if compared else None,
         "all": whole if is_clean else {**whole, "verdict": None},
         "out_of_sample": later,
         "in_sample_baseline_trades": seen_compared,
         "in_sample_filtered_trades": seen_traded,
+        "earlier_baseline_trades": _count_earlier(compared, in_sample_from),
+        "earlier_filtered_trades": _count_earlier(traded, in_sample_from),
         "warnings": [note for note in notes if note is not None],
     }
 

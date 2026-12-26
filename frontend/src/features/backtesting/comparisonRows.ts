@@ -36,7 +36,7 @@ export function describeSelectionCounts(segment: ComparisonSegment | null): stri
 /** 後端分不出樣本外的期間時，界線與樣本內的筆數都寫「不知道」，不留一個像是「沒有」的破折號。 */
 export const UNKNOWN_BOUNDARY = "不知道";
 
-/** 這個策略有幾筆交易的 Setup 成立在樣本外起點之前；後端數不出來時是「不知道」。 */
+/** 這個策略有幾筆交易的 Setup 成立在模型看過的期間；後端數不出來時是「不知道」。 */
 export function describeInSampleShare(
   result: Pick<BacktestResult, "in_sample_trades" | "trade_count">,
 ): string {
@@ -44,6 +44,31 @@ export function describeInSampleShare(
     return UNKNOWN_BOUNDARY;
   }
   return `${formatCount(result.in_sample_trades)} / ${formatCount(result.trade_count)}`;
+}
+
+/**
+ * 模型看過的期間：有開頭時是「開頭 ～ 結尾」，後端不知道開頭時是「結尾 之前」（之前的一律算看過），
+ * 連結尾都不知道時是「不知道」。
+ */
+export function describeSeenPeriod(
+  result: Pick<BacktestResult, "out_of_sample_from" | "comparison">,
+): string {
+  if (result.out_of_sample_from === null) {
+    return UNKNOWN_BOUNDARY;
+  }
+  const until = formatUtcMinute(result.out_of_sample_from);
+  const since = result.comparison === null ? null : result.comparison.in_sample_from;
+  return since === null ? `${until} 之前` : `${formatUtcMinute(since)} ～ ${until}`;
+}
+
+/**
+ * 有沒有任何一個策略的比較知道模型看過的期間從哪裡開始——有的話，那之前成立的 Setup 被算成樣本外，
+ * 表格上方要說明那一段是往回測；沒有的話那一段是算成樣本內的，不能這樣說。
+ */
+export function hasKnownSeenStart(results: readonly Pick<BacktestResult, "comparison">[]): boolean {
+  return results.some(
+    (result) => result.comparison !== null && result.comparison.in_sample_from !== null,
+  );
 }
 
 /** 一個 AI 策略與基準的比較，值都已經整理成文字。 */
@@ -57,7 +82,7 @@ export interface ComparisonRow {
   /** 整段回測的結論；後端沒有附上比較時是 null。 */
   overallVerdict: StatusPresentation | null;
   inSampleShare: string;
-  outOfSampleFrom: string;
+  seenPeriod: string;
 }
 
 function buildRow(result: BacktestResult): ComparisonRow {
@@ -77,10 +102,7 @@ function buildRow(result: BacktestResult): ComparisonRow {
             isBoundaryKnown: result.out_of_sample_from !== null,
           }),
     inSampleShare: describeInSampleShare(result),
-    outOfSampleFrom:
-      result.out_of_sample_from === null
-        ? UNKNOWN_BOUNDARY
-        : formatUtcMinute(result.out_of_sample_from),
+    seenPeriod: describeSeenPeriod(result),
   };
 }
 

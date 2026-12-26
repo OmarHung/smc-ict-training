@@ -132,9 +132,10 @@ class BacktestResult(Base):
     # 與純規則基準相比的結論，只根據樣本外的期間：improved / worse / inconclusive /
     # insufficient_data
     verdict: Mapped[str | None] = mapped_column(String(VERDICT_LENGTH))
-    # 這個時刻之前成立的 Setup，模型在訓練、校準或挑選門檻時看過；不知道界線時是 NULL
+    # 模型看過的期間的結尾：這個時刻之後成立的 Setup，模型在訓練、校準或挑選門檻時都沒有
+    # 看過；不知道界線時是 NULL。看過的期間的開頭（`in_sample_from`）記在 comparison 裡
     out_of_sample_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # 這個策略的交易裡，Setup 成立在那個時刻之前的筆數：這些交易的績效高估了模型的效果
+    # 這個策略的交易裡，Setup 成立在模型看過的期間的筆數：這些交易的績效高估了模型的效果
     in_sample_trades: Mapped[int | None] = mapped_column(Integer)
 
     # 完整的績效報告（見 modules/backtesting/metrics.py）

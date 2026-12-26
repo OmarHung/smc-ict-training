@@ -186,7 +186,7 @@ describe("StrategyComparison", () => {
       "整段：模型的挑選",
       "整段的結論",
       "樣本內 / 全部筆數",
-      "樣本外起點",
+      "模型看過的期間",
     ]);
     expect(cellsOf(COMPARISON, EXPECTED_R)).toEqual([
       `${EXPECTED_R}${IN_SAMPLE_MARK}`,
@@ -196,7 +196,7 @@ describe("StrategyComparison", () => {
       "留下 10 / 濾掉 45 / 新增 173",
       "包含樣本內，不下結論",
       "135 / 183",
-      "2026-10-28 14:50 UTC",
+      "2026-10-28 14:50 UTC 之前",
     ]);
     // 整段（含樣本內）的挑選提升 +2.15 R 不可以出現在畫面上。
     expect(screen.queryByText(/2\.15 R/)).toBeNull();
@@ -224,7 +224,7 @@ describe("StrategyComparison", () => {
       "留下 24 / 濾掉 82 / 新增 19",
       "看不出差別",
       "0 / 43",
-      "2026-10-28 14:50 UTC",
+      "2026-10-28 14:50 UTC 之前",
     ]);
     expect(cellsOf(PERFORMANCE, EXPECTED_R).at(-1)).toBe("看不出差別");
   });
@@ -246,6 +246,24 @@ describe("StrategyComparison", () => {
     expect(screen.getByText(/區間跨過 0 就看不出模型的挑選有沒有用。$/)).toBeTruthy();
     expect(screen.getByText(/^結論只根據樣本外的期間/)).toBeTruthy();
     expect(screen.getByText(/在同一段資料上反覆嘗試到好看為止，不是證據。$/)).toBeTruthy();
+  });
+
+  test("explains the backward test only when a comparison counts the earlier period as unseen", () => {
+    const comparison = OUT_OF_SAMPLE_RESULT.comparison;
+    const withStart = OUT_OF_SAMPLE_DETAIL.results.map((result) =>
+      result.variant === OUT_OF_SAMPLE_RESULT.variant && comparison !== null
+        ? { ...result, comparison: { ...comparison, in_sample_from: "2026-03-31T00:00:00+00:00" } }
+        : result,
+    );
+    const note = /^樣本外有兩段：模型的測試段開始之後成立的 Setup.*往回測/;
+
+    const { unmount } = renderComparison(withStart);
+    expect(screen.getByText(note)).toBeTruthy();
+    unmount();
+
+    // 沒有記錄開頭的結果，把訓練資料之前的交易算成樣本內：不能說那一段是樣本外
+    renderComparison(OUT_OF_SAMPLE_DETAIL.results);
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   test("explains what kept, removed and added count, and that they do not add up to the strategy's trades", () => {

@@ -15,6 +15,7 @@ import { NO_OVERALL_VERDICT } from "./backtestLabels";
 import {
   buildComparisonRows,
   describeInSampleShare,
+  describeSeenPeriod,
   describeSelectionCounts,
   listAiResults,
 } from "./comparisonRows";
@@ -113,8 +114,32 @@ describe("buildComparisonRows", () => {
       overallCounts: "留下 24 / 濾掉 82 / 新增 19",
       overallVerdict: { label: "看不出差別", tone: "warning" },
       inSampleShare: "0 / 43",
-      outOfSampleFrom: "2026-10-28 14:50 UTC",
+      seenPeriod: "2026-10-28 14:50 UTC 之前",
     });
+  });
+
+  test("shows where the period the model saw starts when the backend knows it", () => {
+    // 訓練資料之前成立的 Setup 也算樣本外：看過的期間有開頭也有結尾
+    const comparison = OUT_OF_SAMPLE_RESULT.comparison;
+    const result: BacktestResult = {
+      ...OUT_OF_SAMPLE_RESULT,
+      comparison:
+        comparison === null
+          ? null
+          : { ...comparison, in_sample_from: "2026-03-31T00:00:00+00:00" },
+    };
+
+    const [row] = buildComparisonRows([result]);
+
+    expect(row.seenPeriod).toBe("2026-03-31 00:00 UTC ～ 2026-10-28 14:50 UTC");
+  });
+
+  test("treats everything before the test segment as seen when the start is not recorded", () => {
+    // 這個功能之前存下來的回測沒有 in_sample_from
+    const row = rowOf(IN_SAMPLE_DETAIL.results, IN_SAMPLE_RESULT.variant);
+
+    expect(IN_SAMPLE_RESULT.comparison?.in_sample_from).toBeNull();
+    expect(row.seenPeriod).toBe("2026-10-28 14:50 UTC 之前");
   });
 
   test("does not show the in-sample lift of a strategy that has no out-of-sample comparison", () => {
@@ -149,7 +174,13 @@ describe("buildComparisonRows", () => {
 
     expect(row.overallVerdict?.label).toBe("不知道樣本外界線，不下結論");
     expect(row.inSampleShare).toBe("不知道");
-    expect(row.outOfSampleFrom).toBe("不知道");
+    expect(row.seenPeriod).toBe("不知道");
+  });
+
+  test("describes the seen period from the result alone when no comparison is attached", () => {
+    const result: BacktestResult = { ...IN_SAMPLE_RESULT, comparison: null };
+
+    expect(describeSeenPeriod(result)).toBe("2026-10-28 14:50 UTC 之前");
   });
 
   test("leaves every comparison figure blank when the backend attached no comparison", () => {
@@ -168,7 +199,7 @@ describe("buildComparisonRows", () => {
       overallCounts: "—",
       overallVerdict: null,
       inSampleShare: "135 / 183",
-      outOfSampleFrom: "不知道",
+      seenPeriod: "不知道",
     });
   });
 });

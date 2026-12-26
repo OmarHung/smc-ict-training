@@ -172,6 +172,7 @@ def _ai_variant(
             result,
             approves=model_filter.approves,
             out_of_sample_from=model.out_of_sample_from,
+            in_sample_from=model.in_sample_from,
         ),
         warnings=(*model.warnings, *notes),
     )

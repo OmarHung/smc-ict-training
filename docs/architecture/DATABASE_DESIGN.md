@@ -1167,8 +1167,8 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `net_profit` / `total_return_pct` / `max_drawdown_pct` | float | NOT NULL | 都已扣除成本 |
 | `win_rate` / `profit_factor` / `average_r` / `sharpe` | float | NULL | 算不出來時是 NULL |
 | `verdict` | varchar(32) | NULL | 與基準相比的結論（只根據樣本外）；基準是 NULL |
-| `out_of_sample_from` | timestamptz | NULL | 這個時刻之前成立的 Setup，模型在訓練時看過 |
-| `in_sample_trades` | int | NULL | 這個策略的交易裡，Setup 成立在那個時刻之前的筆數 |
+| `out_of_sample_from` | timestamptz | NULL | 模型看過的期間的結尾：這個時刻之後成立的 Setup，模型在訓練時沒有看過。開頭（`in_sample_from`）記在 `comparison` 裡 |
+| `in_sample_trades` | int | NULL | 這個策略的交易裡，Setup 成立在模型看過的期間的筆數 |
 | `metrics` | jsonb | NOT NULL | 完整的績效報告 |
 | `comparison` | jsonb | NULL | 與基準的比較；基準是 NULL |
 | `checksum` | varchar(64) | NOT NULL | 每一筆成交與每一個權益點的雜湊 |

@@ -1562,8 +1562,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/backtests \
 | `is_small_sample` | 交易不到 30 筆：勝率、平均 R、報酬率的不確定性很大，不能當作策略有效或無效的證據。前端會在策略名稱旁邊標出來，而且這種策略的正報酬不用獲利的顏色 |
 | `win_rate`、`profit_factor`、`average_r`、`sharpe` | 算不出來時是空值（不是 0） |
 | `verdict` | 與基準相比的結論：`improved` / `worse` / `inconclusive` / `insufficient_data`。**只根據樣本外的期間**；基準是空值 |
-| `out_of_sample_from` | 這個時刻之前成立的 Setup，模型在訓練時看過；基準或不知道界線時是空值 |
-| `in_sample_trades` | 這個策略的交易裡，Setup 成立在 `out_of_sample_from` 之前的筆數。**大於 0 代表上面的績效包含模型看過答案的期間，高估了模型的效果** |
+| `out_of_sample_from` | 模型看過的期間的結尾（資料集測試段的起點）：這個時刻之後成立的 Setup，模型在訓練時沒有看過。看過的期間從哪裡開始在明細的 `comparison.in_sample_from`；基準或不知道界線時是空值 |
+| `in_sample_trades` | 這個策略的交易裡，Setup 成立在模型看過的期間的筆數：`comparison.in_sample_from`（不知道時是最早）到 `out_of_sample_from` 之間。**大於 0 代表上面的績效包含模型看過答案的期間，高估了模型的效果** |
 | `checksum` | 結果的雜湊 |
 
 ### `GET /api/v1/backtests/{job_id}` — 單一回測
@@ -1577,7 +1577,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/backtests \
 | `source_data_version` | 市場資料的識別碼 |
 | `warnings` | 對市場資料的提醒：缺漏、涵蓋範圍（含暖機不足）、資金費率不完整 |
 | `results[].metrics` | 完整的績效報告（欄位見 BACKTESTING.md 第 8 節）。`metrics.warnings` 是解讀這個策略的績效時要知道的事。`metrics.orders` 是進場單最後的結果與次數：`filled`、`partially_filled`、`expired`、`invalidated`、`target_before_entry`、`stop_before_entry`、`price_moved`、`insufficient_margin`、`risk_limit`（帳戶層級的風險限制成立時取消）、`end_of_backtest`。`metrics.stop_moves` / `metrics.stop_moves_retraced` 是停損移動的次數與其中「那一根的價格也到過新停損價」的次數 |
-| `results[].comparison` | 與基準的比較：`verdict`、`evidence`、`out_of_sample_from`、`in_sample_baseline_trades`、`in_sample_filtered_trades`，以及 `all`（整段回測）與 `out_of_sample` 兩份比較（各有 `baseline`、`filtered`、`kept`、`removed`、`added`、`selection_lift`、`average_r_change`、`win_rate_change`、`net_profit_change`、`verdict`）。`kept` / `removed` 是基準的交易裡模型分數達到 / 沒達到門檻的筆數，所以 `kept + added` 不一定等於 `filtered` 的筆數。基準是空值 |
+| `results[].comparison` | 與基準的比較：`verdict`、`evidence`、`out_of_sample_from`、`in_sample_from`（模型看過的期間的開頭：在這個時刻之前成立的 Setup 也算樣本外，算法見 BACKTESTING.md 第 10.2 節。不知道時是空值，2026-12-26 之前存下來的結果沒有這個欄位）、`in_sample_baseline_trades`、`in_sample_filtered_trades`、`earlier_baseline_trades`、`earlier_filtered_trades`（樣本外的交易裡有幾筆在訓練資料之前，也就是往回測），以及 `all`（整段回測）與 `out_of_sample` 兩份比較（各有 `baseline`、`filtered`、`kept`、`removed`、`added`、`selection_lift`、`average_r_change`、`win_rate_change`、`net_profit_change`、`verdict`）。`kept` / `removed` 是基準的交易裡模型分數達到 / 沒達到門檻的筆數，所以 `kept + added` 不一定等於 `filtered` 的筆數。基準是空值 |
 
 錯誤：404 `NOT_FOUND`。
 

@@ -66,11 +66,13 @@ class BacktestResultSummaryOut(BaseModel):
         "insufficient_data。**只根據樣本外的期間**；基準自己是空值"
     )
     out_of_sample_from: datetime | None = Field(
-        description="這個時刻之前成立的 Setup，模型在訓練、校準或挑選門檻時看過。"
-        "基準沒有；不知道界線時也是空值"
+        description="模型看過的期間的結尾（資料集測試段的起點）：這個時刻之後成立的 Setup，"
+        "模型在訓練、校準或挑選門檻時都沒有看過。看過的期間從哪裡開始見 "
+        "comparison.in_sample_from。基準沒有；不知道界線時也是空值"
     )
     in_sample_trades: int | None = Field(
-        description="這個策略的交易裡，Setup 成立在 out_of_sample_from 之前的筆數。"
+        description="這個策略的交易裡，Setup 成立在模型看過的期間的筆數："
+        "comparison.in_sample_from（不知道時是最早）到 out_of_sample_from 之間。"
         "大於 0 代表上面的績效包含模型看過答案的期間，高估了模型的效果"
     )
     checksum: str = Field(description="結果的雜湊：同一份設定加上同一批資料必須相同")

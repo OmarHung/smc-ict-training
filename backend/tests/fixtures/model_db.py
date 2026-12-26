@@ -26,14 +26,17 @@ MAX_SAMPLES = 100_000
 
 
 def build_market_dataset(
-    session: Session, symbols: tuple[str, ...], name: str = "backtest-set"
+    session: Session, symbols: tuple[str, ...], name: str = "backtest-set", **changes: Any
 ) -> DatasetVersion:
-    """在已經寫進資料庫的 K 線上建好資料集（定義與規則設定和回測的預設相同）。"""
+    """在已經寫進資料庫的 K 線上建好資料集（定義與規則設定和回測的預設相同）。
+
+    `changes` 可以改掉配方的欄位（例如比較晚的 `start`）。
+    """
     version = create_dataset_version(
         session,
         name=name,
         description=None,
-        recipe=make_recipe(symbols, split=SPLIT),
+        recipe=make_recipe(symbols, split=SPLIT, **changes),
         requested_by="tester",
     )
     session.commit()
