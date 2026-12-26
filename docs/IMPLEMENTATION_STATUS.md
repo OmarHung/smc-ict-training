@@ -78,6 +78,14 @@ BTC-USDT-SWAP 在 2026-09-17～11-01 已有結果的 Setup，扣除成本後的�
 六個策略的平均都是負的，但除了 silver_bullet_5m 樣本都很少，且只有一個商品、一段 45 天的行情。在這種情況下 LLM
 幾乎一定否決，擴大審查只會得到「少做少賠」，分不出 LLM 有沒有判斷力。
 
+## 型態檢驗與 `displacement_bos_4h`（2026-12-26）
+
+- 用「型態出現後價格有沒有照原理走」檢驗各型態，只有帶 Displacement 的型態通過；方法與結果見
+  [`PATTERN_VALIDATION.md`](concepts/PATTERN_VALIDATION.md)。
+- 圖表：1H、4H 帶 Displacement 的外部 BOS 標 ★，每個突破與區域的明細多一列「檢驗結果」。規則引擎沒有改變。
+- 新策略 `displacement_bos_4h`：2020 年起 275 筆扣成本後平均 +0.144R，但 2025 年之後大致打平。
+  用模擬交易 `displacement-bos-4h-forward` 驗收，還沒有結果。
+
 ## 進入下一階段之前
 
 1. 使用真正的 LLM 做一次小範圍審查（例如 `max_setups=20`），確認報告通過驗證的比例、棄權率與實際費用。
