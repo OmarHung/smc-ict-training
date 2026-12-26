@@ -18,7 +18,7 @@
 | 2 | Market Data Engine | ✅ 已完成並驗證（後端、資料收集頁、K 線圖） |
 | 3 | SMC / ICT Rule Engine | ✅ 已完成並驗證（規則引擎、分析 API、分析頁、K 線圖疊加） |
 | 4 | Setup & Dataset Engine | ✅ 已完成並驗證（Setup 引擎與六個模型、特徵、標籤、資料集、資料集頁、K 線圖的 Setup 圖層） |
-| 5 | ML Training | ⬜ 尚未開始 |
+| 5 | ML Training | ✅ 已完成並驗證（訓練流程、評估與校準、SHAP、模型登錄與啟用檢查、MLflow、模型訓練頁）；真實資料上沒有模型通過啟用檢查 |
 | 6 | Backtesting | ⬜ 尚未開始 |
 | 7 | Paper Trading | ⬜ 尚未開始 |
 | 8 | Continuous Learning & Monitoring | ⬜ 尚未開始 |
@@ -40,11 +40,20 @@
   （含手續費與滑價；同一根 K 線先後不明時保守判定）→ 依時間切成訓練 / 驗證 / 測試（purge + embargo，不隨機洗牌）
   → 自動品質檢查 → 匯出 CSV / Parquet。每個版本記錄配方、輸入資料與內容的雜湊，同樣的輸入一定得到同樣的內容。
 - 在前端建立資料集、查看品質檢查、統計與樣本，並在 K 線圖上疊加 Setup 的進場區域、停損與停利。
+- 用資料集版本訓練模型：Setup 分類（停利 / 停損 / 逾時的機率，Logistic Regression、Random Forest、XGBoost、LightGBM）
+  與 Expected R（淨 R、MFE、MAE、持有時間）。機率經過校準；每個指標都與基準並列，
+  並以信賴區間判斷「有沒有明確比基準好」；SHAP 說明模型依據哪些特徵；每一次訓練另存一份到 MLflow。
+- 登錄模型版本、查看評估報告與每筆 Setup 的預測；模型要通過啟用檢查才能設為使用中（沒有略過的方法）。
+- 在前端建立訓練工作、看進度、比較各模型版本在測試集上的數字、查看評估報告（校準曲線、與基準的比較、
+  模型解釋、預測、來源），並啟用或停用模型；啟用被拒絕時列出每一項沒有通過的檢查與原因。
 
-**目前還不能做的事**：訓練、回測、Paper Trading（Phase 5–8）；即時的 Setup 偵測；
+**目前還不能做的事**：回測、Paper Trading（Phase 6–8）；即時的 Setup 偵測與即時預測
+（「使用中的模型」目前只是標記，還沒有流程使用它）；超參數搜尋、Deep Learning；
 SMT Divergence、Power of Three、Turtle Soup 等其餘的 ICT 模型。
 **資料集的統計是標籤的出現頻率，不是策略績效**：在目前的真實資料上，六個內建定義扣除成本後的平均結果都是負的
 （見 [LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md) 第 8 節）。它們是研究的起點，**沒有經過獲利能力的驗證**。
+**目前沒有任何模型通過啟用檢查**：在真實資料上訓練的七個模型，測試集上都沒有證據比基準好
+（見 [ML_TRAINING.md](docs/training/ML_TRAINING.md) 第 13 節）。模型的輸出是機率與預期值，不是交易建議。
 **永遠不會做的事**：實盤下單。系統沒有任何下單程式碼，也不需要交易所的 API Key。
 
 詳細任務、驗收標準與驗證紀錄見 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)。
@@ -72,6 +81,7 @@ curl http://127.0.0.1:8000/api/v1/health
 | 管理介面 | http://127.0.0.1:3000 |
 | API | http://127.0.0.1:8000 |
 | API 文件 | http://127.0.0.1:8000/docs |
+| MLflow（訓練紀錄的副本，沒有登入機制） | http://127.0.0.1:5001 |
 
 ### 下載歷史資料
 
@@ -123,6 +133,23 @@ curl -o train.csv "http://127.0.0.1:8000/api/v1/datasets/$VERSION_ID/export?form
 特徵見 [docs/training/FEATURE_ENGINEERING.md](docs/training/FEATURE_ENGINEERING.md)，
 標籤、切分與品質檢查見 [docs/training/LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md)。
 
+### 訓練模型
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"name":"setup-outcome-lgbm","dataset_version_id":"'"$VERSION_ID"'",
+       "spec":{"task":"classification","algorithm":"lightgbm"}}'
+
+curl "http://127.0.0.1:8000/api/v1/training/jobs/$JOB_ID"                      # 進度與訓練出來的模型
+curl "http://127.0.0.1:8000/api/v1/models?task=classification"                 # 各模型在測試集上與基準的比較
+curl "http://127.0.0.1:8000/api/v1/models/$MODEL_ID/metrics"                   # 評估報告
+curl -X POST -H "X-API-Key: $KEY" "http://127.0.0.1:8000/api/v1/models/$MODEL_ID/activate"   # 沒通過檢查會回 409 與原因
+```
+
+同樣的操作也可以在前端的「模型訓練」頁進行；每一次訓練的紀錄另存一份在 MLflow（http://127.0.0.1:5001）。
+指標的定義、啟用檢查與限制見 [docs/training/ML_TRAINING.md](docs/training/ML_TRAINING.md)。
+
 ### 沒有網路時
 
 可以改匯入 repo 內附的真實資料（[`data/raw/demo/`](data/raw/demo/README.md)）：
@@ -144,11 +171,12 @@ docker compose exec backend python -m scripts.import_candles \
 | Backend | Python 3.12、FastAPI、SQLAlchemy 2.x（API 為 async、worker 為 sync）、Alembic、Polars（檔案匯入 / 匯出） |
 | 背景工作 | Celery + Redis |
 | 資料庫 | PostgreSQL 16 |
+| 機器學習 | scikit-learn、XGBoost、LightGBM、SHAP；MLflow（實驗追蹤，模型的正本在 PostgreSQL） |
 | Frontend | Next.js（App Router）、TypeScript、Tailwind CSS、Lightweight Charts |
 | 監控 | Prometheus + Grafana（選用） |
 | 部署 | Docker Compose |
 
-機器學習相關的套件（scikit-learn、LightGBM、XGBoost、MLflow…）會在 Phase 5 加入，不預先安裝未使用的依賴。
+機器學習的套件只在 worker 內載入，API 行程不載入它們。Deep Learning 的套件沒有安裝（這一版沒有使用）。
 
 ---
 
@@ -166,7 +194,8 @@ backend/
     repositories/  資料存取
     adapters/      外部系統實作（交易所…）
     modules/       領域邏輯：market_data（資料驗證與同步策略）、smc（規則引擎）、setups（Setup 引擎與模型）、
-                   features（特徵）、labels（標籤）、datasets（資料集）；其餘各階段陸續加入
+                   features（特徵）、labels（標籤）、datasets（資料集）、training（訓練、校準、評估、解釋、啟用檢查）；
+                   其餘各階段陸續加入
     workers/       Celery 工作
   alembic/         資料庫 migration
   scripts/         維運腳本
@@ -175,7 +204,7 @@ frontend/          Next.js 管理介面
 docs/              文件
 infra/             監控設定
 data/              資料集與匯出檔（不納入版控）
-ml/                模型與實驗紀錄（不納入版控）
+ml/                保留給之後的階段（目前沒有程式寫入；模型存在 PostgreSQL，實驗紀錄的副本在 MLflow）
 ```
 
 ---
@@ -185,6 +214,7 @@ ml/                模型與實驗紀錄（不納入版控）
 ```bash
 make help            # 列出所有指令
 make infra           # 只啟動 PostgreSQL 與 Redis
+make mlflow          # （選用）只啟動 MLflow
 make migrate         # 套用 migration + 建立初始參考資料
 make backend-dev     # 本機啟動 API
 make worker-dev      # 本機啟動 Celery worker
@@ -208,6 +238,11 @@ make frontend-check  # 前端：lint + 測試 + 建置
 - Setup、特徵、標籤與資料集的測試：每個模型以手算的合成情境驗證（多、空各一）；`tests/leakage/` 驗證
   Setup 與特徵不受之後的 K 線影響、標籤不使用成立之前與結果決定之後的 K 線、切分沒有時間上的重疊、內容雜湊可重現；
   標籤另以隨機產生的逐筆價格當作真相，驗證 K 線判定的結果不會比真相樂觀。
+- 模型訓練的測試：以「特徵與結果的關係已知」的合成資料驗證模型學得到真的關係、在沒有訊號的資料上不會被報告成有效；
+  `tests/leakage/` 驗證測試集的答案不影響模型與校準器、標籤欄位進不了模型的輸入、有時間重疊的切分會被拒絕；
+  另驗證訓練是確定性的、失敗不留下半成品、沒通過檢查的模型不能啟用。
+- macOS 上請用 `make` 的指令執行後端測試：LightGBM 需要 libomp，`make` 會自動處理
+  （見 [ML_TRAINING.md](docs/training/ML_TRAINING.md) 第 12 節）。
 
 ---
 
@@ -223,7 +258,8 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [ICT_MODELS.md](docs/strategies/ICT_MODELS.md) | Setup 定義的格式、六個進場模型、內建定義、尚未實作的模型 |
 | [FEATURE_ENGINEERING.md](docs/training/FEATURE_ENGINEERING.md) | 特徵清單、計算原則、已知限制 |
 | [LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md) | Triple Barrier 標籤的判定規則、資料集的切分 / 權重 / 品質檢查、真實資料上的結果 |
+| [ML_TRAINING.md](docs/training/ML_TRAINING.md) | 模型、校準、評估指標與基準、SHAP、啟用檢查、MLflow、真實資料上的結果、限制 |
 | [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) | 安裝、設定、操作、備份 |
 
 以下文件會在對應功能實作時建立（**目前不存在**，不建立空白文件）：
-`ML_TRAINING.md`、`BACKTESTING.md`、`RISK_MANAGEMENT.md`、`PAPER_TRADING.md`。
+`BACKTESTING.md`、`RISK_MANAGEMENT.md`、`PAPER_TRADING.md`。

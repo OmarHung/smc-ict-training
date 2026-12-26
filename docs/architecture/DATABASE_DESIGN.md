@@ -3,7 +3,7 @@
 > 只描述**已經存在於 migration 中**的資料表。後續階段的資料表在實作時才會加入本文件。
 > 規劃中的資料表分組見 [ARCHITECTURE.md §5.2](ARCHITECTURE.md)。
 
-最後更新：2026-12-26（migration head：`0004`）
+最後更新：2026-12-26（migration head：`0005`）
 
 ---
 
@@ -51,6 +51,13 @@ erDiagram
     trading_symbols ||--o{ feature_records : "symbol_id"
     detected_setups ||--o| feature_records : "setup_ref"
     detected_setups ||--o| labels : "setup_ref"
+    dataset_versions ||--o{ training_jobs : "dataset_version_id"
+    dataset_versions ||--o{ model_registry : "dataset_version_id"
+    training_jobs ||--o| model_registry : "training_job_id"
+    model_registry ||--|| model_artifacts : "model_id"
+    model_registry ||--o{ model_evaluations : "model_id"
+    model_registry ||--o{ prediction_records : "model_id"
+    detected_setups ||--o{ prediction_records : "setup_ref"
     exchanges {
         int id PK
         varchar code UK
@@ -254,9 +261,58 @@ erDiagram
         varchar split
         float sample_weight
     }
+    training_jobs {
+        uuid id PK
+        uuid dataset_version_id FK
+        varchar status
+        varchar stage
+        varchar name
+        varchar task
+        varchar algorithm
+        jsonb spec
+        varchar spec_fingerprint
+    }
+    model_registry {
+        uuid id PK
+        uuid training_job_id FK
+        uuid dataset_version_id FK
+        varchar name
+        int version
+        varchar task
+        varchar algorithm
+        varchar dataset_checksum
+        varchar artifact_checksum
+        jsonb report
+        jsonb gates
+        bool beats_baseline
+        bool is_active
+        varchar mlflow_run_id
+    }
+    model_artifacts {
+        uuid model_id PK
+        bytea content
+    }
+    model_evaluations {
+        bigint id PK
+        uuid model_id FK
+        varchar split
+        int sample_count
+        jsonb metrics
+    }
+    prediction_records {
+        bigint id PK
+        uuid model_id FK
+        bigint setup_ref FK
+        varchar split
+        float setup_score
+        float probability_tp
+        float expected_r
+        jsonb contributions
+    }
 ```
 
-分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。資料集的五張表見 3.16–3.20。
+分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。資料集的五張表見 3.16–3.20，
+模型訓練的五張表見 3.21–3.25。
 
 ---
 
@@ -810,6 +866,109 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 
 各欄位的定義見 LABEL_GENERATION.md。
 
+### 3.21 `training_jobs`
+
+一次訓練的請求與執行狀態。用哪個資料集版本、哪一份設定都在建立時定下來，之後不再更動。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `status` | varchar(16) | NOT NULL, default `pending` | `pending` → `running` → `succeeded` / `failed`，與 `dataset_versions` 相同 |
+| `dataset_version_id` | uuid | NOT NULL, FK（RESTRICT） | 用來訓練的資料集版本。有訓練工作參照的版本不能刪除 |
+| `name` | varchar(64) | NOT NULL | 模型的名稱；同名的模型依登錄的先後編號 |
+| `task` / `algorithm` | varchar(16) / varchar(32) | NOT NULL | `classification` / `regression`；演算法名稱 |
+| `spec` | jsonb | NOT NULL | 完整的訓練設定（含補上的預設值）。執行時由這裡還原設定，並核對它的識別碼與 `spec_fingerprint` 相同 |
+| `spec_fingerprint` | varchar(64) | NOT NULL | 設定的雜湊（16 個十六進位字元） |
+| `training_version` | varchar(16) | NOT NULL | 建立當時訓練流程的版本 |
+| `stage` | varchar(16) | NULL | 執行到哪一步：`loading` / `training` / `explaining` / `saving`。失敗時是失敗當下的那一步 |
+| `attempts` | int | NOT NULL, default 0 | 執行次數 |
+| `error_message` | text | NULL | 失敗原因；規則與 `analysis_runs` 相同（非預期的例外只留類別名稱） |
+| `task_id` | varchar(64) | NULL | Celery task ID |
+| `requested_by` | varchar(64) | NOT NULL | |
+| `created_at` / `started_at` / `finished_at` | timestamptz | | |
+
+索引：`ix_training_jobs_status_created (status, created_at)`、`ix_training_jobs_dataset_version (dataset_version_id)`。
+
+**寫入方式**與 `dataset_versions` 相同（共用 `services/job_runner.py`）：每進入一個階段就 commit 階段名稱
+（那個時刻還沒有寫入任何結果）；模型、模型檔、各段指標、預測與「工作成功」在**同一個交易**內寫入。
+中途失敗時全部 rollback，只留下 `failed`、失敗當下的階段與原因。
+
+### 3.22 `model_registry`
+
+訓練成功後登錄的模型。**除了「是否使用中」與 MLflow 的紀錄之外，內容登錄之後不再更動。**
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `training_job_id` | uuid | NOT NULL, FK（RESTRICT）, UNIQUE | 產生它的訓練工作；一個工作最多一個模型 |
+| `dataset_version_id` | uuid | NOT NULL, FK（RESTRICT） | 訓練用的資料集版本。有模型參照的版本不能刪除 |
+| `name` / `version` | varchar(64) / int | NOT NULL | `(name, version)` 唯一；`version` 從 1 遞增（檢查約束 `version >= 1`），登錄時在交易內以 advisory lock 取號 |
+| `task` / `algorithm` | varchar | NOT NULL | |
+| `spec` / `spec_fingerprint` / `training_version` | jsonb / varchar | NOT NULL | 怎麼訓練的 |
+| `feature_version` | varchar(16) | NOT NULL | 特徵規則的版本 |
+| `dataset_versions` | jsonb | NOT NULL | 訓練當下資料集版本的各模組版本（`rule`、`setup`、`feature`、`label`、`dataset`） |
+| `dataset_checksum` | varchar(64) | NOT NULL | 訓練當下資料集版本的內容檢查碼（複製一份，之後可以核對資料集有沒有被動過） |
+| `feature_names` | jsonb | NOT NULL | 模型輸入的欄位，順序就是特徵矩陣的欄位順序 |
+| `library_versions` | jsonb | NOT NULL | 訓練時的 Python 與套件版本 |
+| `artifact_checksum` / `artifact_size` | varchar(64) / int | NOT NULL | 模型檔的 SHA-256 與位元組數（檢查約束 `artifact_size >= 0`） |
+| `report` | jsonb | NOT NULL | 評估報告裡不分切分的部分：樣本數、基準、校準、排序結果、警告、註記、結論。各段的指標在 `model_evaluations` |
+| `explanation` | jsonb | NOT NULL | 模型在測試集上依據哪些特徵（SHAP）；解釋失敗時是 `{"available": false, "reason": ...}` |
+| `gates` | jsonb | NOT NULL | **登錄當下**啟用檢查的結果；啟用時會重新檢查，不使用這一份 |
+| `beats_baseline` / `summary` | bool / text | NOT NULL | 測試集上是否明確比基準好，以及結論的文字 |
+| `is_active` | bool | NOT NULL, default false | 是否使用中。只能由管理員透過 API 改變 |
+| `activated_at` / `activated_by` / `deactivated_at` | timestamptz / varchar(64) | NULL | |
+| `mlflow_run_id` | varchar(64) | NULL | MLflow 上的 run；沒有設定 MLflow 或記錄失敗時是 NULL |
+| `tracking_error` | text | NULL | 記錄到 MLflow 失敗的原因（只有錯誤的類型；詳細內容在 worker 日誌） |
+| `created_by` / `created_at` | | NOT NULL | |
+
+索引：`ix_model_registry_task_created (task, created_at)`、`ix_model_registry_dataset_version (dataset_version_id)`、
+部分唯一索引 `uq_model_registry_active_task (task) WHERE is_active`——**每一種 task 同時最多一個使用中的模型**，
+由資料庫保證，不只靠應用程式檢查。
+
+### 3.23 `model_artifacts`
+
+模型檔本身（joblib）。另外放一張表，查詢模型清單時不會把檔案讀出來。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `model_id` | uuid | PK, FK → `model_registry.id`（CASCADE） | |
+| `content` | bytea | NOT NULL | 模型檔的內容，上限 64 MB（應用程式檢查） |
+
+只由訓練 worker 寫入。載入前要核對 `model_registry.artifact_checksum` 與 `library_versions`
+（信任邊界見 ML_TRAINING.md 第 11 節）。
+
+### 3.24 `model_evaluations`
+
+模型在一段資料上的指標，同時包含基準在同一段上的指標與兩者的比較。每個模型三筆（`train`、`validation`、`test`）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `model_id` | uuid | NOT NULL, FK（CASCADE） | `(model_id, split)` 唯一 |
+| `split` | varchar(16) | NOT NULL | `train` / `validation` / `test` |
+| `sample_count` | int | NOT NULL | 這一段有成交的樣本數（檢查約束 `>= 0`） |
+| `metrics` | jsonb | NOT NULL | 分類：`uncalibrated`、`calibrated`、`baseline`、`comparison`；迴歸：每個目標的 `model`、`baseline`、`comparison` |
+
+### 3.25 `prediction_records`
+
+模型對資料集裡每一筆**有成交**的 Setup 的預測，連回 `detected_setups`（再由它連到當時的特徵與標籤）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `model_id` | uuid | NOT NULL, FK（CASCADE） | `(model_id, setup_ref)` 唯一 |
+| `setup_ref` | bigint | NOT NULL, FK → `detected_setups.id`（CASCADE） | |
+| `split` | varchar(16) | NOT NULL | 這筆樣本在訓練時的角色。**訓練集的預測是模型看過答案之後的輸出**；只有 `test` 可以當作模型沒看過的資料上的表現 |
+| `setup_score` | float | NOT NULL | 排序用的分數：分類是校準後的停利機率，Expected R 是預測的淨 R |
+| `probability_tp` / `probability_sl` / `probability_timeout` | float | NULL | 校準後的機率（分類才有） |
+| `risk_score` / `confidence` | float | NULL | 停損的機率、1 − 正規化的熵（分類才有） |
+| `expected_r` / `expected_mfe_r` / `expected_mae_r` / `expected_bars_held` | float | NULL | 預測的淨 R、MFE、MAE、持有 K 線數（Expected R 才有） |
+| `contributions` | jsonb | NULL | 這筆預測貢獻最大的 5 個特徵（只有測試集裡被解釋到的樣本才有） |
+
+索引：`ix_prediction_records_model_split_score (model_id, split, setup_score)`。
+
+預測只用 Setup 成立當下的特徵；實際的結果在 `labels`，查詢時才併在一起對照，不存在這張表裡。
+
 ---
 
 ## 4. 資料保留政策
@@ -823,7 +982,8 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `order_book_snapshots` | 目前資料量很小（手動觸發）；Phase 7 開始連續收集時再訂定保留期限 |
 | `data_sync_jobs`、`data_quality_reports` | 永久保留（資料來源的追溯紀錄）；**目前尚未有自動清除** |
 | `analysis_runs` 與十張結果資料表 | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由 K 線與設定重新算出來，所以它們不是不可取代的資料。資料集不參照分析（建置時以同一份規則引擎重新計算）。刪除一筆 `analysis_runs` 會連帶刪除它的全部結果（CASCADE） |
-| `feature_datasets`、`dataset_versions` 與 `detected_setups`、`feature_records`、`labels` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。內容可以由 K 線與配方重新算出來（`content_checksum` 可以驗證），但 Phase 5 的模型會參照訓練它的資料集版本，被參照的版本不應該刪除。刪除一筆 `feature_datasets` 會連帶刪除它的所有版本與內容（CASCADE） |
+| `feature_datasets`、`dataset_versions` 與 `detected_setups`、`feature_records`、`labels` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。內容可以由 K 線與配方重新算出來（`content_checksum` 可以驗證）。**有訓練工作或模型參照的版本不能刪除**（外鍵是 RESTRICT）；沒有被參照時，刪除一筆 `feature_datasets` 會連帶刪除它的所有版本與內容（CASCADE） |
+| `training_jobs`、`model_registry`、`model_artifacts`、`model_evaluations`、`prediction_records` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。模型可以由同樣的設定與資料集版本重新訓練出來（訓練是確定性的，`artifact_checksum` 可以驗證），但那需要當時的套件版本。刪除一筆 `model_registry` 會連帶刪除它的模型檔、指標與預測（CASCADE） |
 
 分析結果的資料量（實測，預設設定，BTC-USDT-SWAP）：
 
@@ -839,4 +999,6 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 
 資料集的資料量（實測，BTC + ETH、八個月、六個內建定義）：每個版本 `detected_setups` 4,584 筆、`feature_records` 與 `labels` 各 1,727 筆。每建立一個版本就多一份完整的內容。
 
-訓練、回測等的保留政策，會在對應資料表建立時補上。
+模型訓練的資料量（實測，`btc-eth-2026` v2）：每個模型 `prediction_records` 1,031 筆（三段有成交的樣本）、`model_evaluations` 3 筆；模型檔從 7 KB（Logistic Regression）到 958 KB（Random Forest 的 Expected R 模型，四個目標各 300 棵樹）。
+
+回測等的保留政策，會在對應資料表建立時補上。

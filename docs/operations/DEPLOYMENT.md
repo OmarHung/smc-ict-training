@@ -3,7 +3,7 @@
 > 本文件描述目前可實際執行的部署方式：**單機 Docker Compose**（研究用途）。
 > 尚未提供、也未驗證過任何雲端或多節點部署方式。
 
-最後更新：2026-12-26（Phase 4）
+最後更新：2026-12-26（Phase 5）
 
 ---
 
@@ -41,7 +41,7 @@ curl http://127.0.0.1:8000/api/v1/health
 預期結果：
 
 - `migrate` 顯示 `Exited (0)`（它是一次性工作：套用 migration、建立預設交易所與標的）。
-- `postgres`、`redis`、`backend` 為 `healthy`，`worker`、`frontend` 為 `Up`。
+- `postgres`、`redis`、`mlflow`、`backend` 為 `healthy`，`worker`、`frontend` 為 `Up`。
 - health check 的 `status` 為 `ok`。
 
 | 服務 | 位址 |
@@ -49,6 +49,7 @@ curl http://127.0.0.1:8000/api/v1/health
 | 前端 | http://127.0.0.1:3000 |
 | API | http://127.0.0.1:8000 |
 | API 文件（Swagger UI） | http://127.0.0.1:8000/docs |
+| MLflow（訓練紀錄的副本，沒有登入機制） | http://127.0.0.1:5001 |
 | PostgreSQL | `127.0.0.1:5433` |
 | Redis | `127.0.0.1:6380` |
 
@@ -58,7 +59,7 @@ curl http://127.0.0.1:8000/api/v1/health
 
 ## 3. 設定項目
 
-全部在 `.env`。Compose 內的容器會自動改用內部位址（`postgres:5432`、`redis:6379`），不需要為容器另外設定。
+全部在 `.env`。Compose 內的容器會自動改用內部位址（`postgres:5432`、`redis:6379`、`http://mlflow:5000`），不需要為容器另外設定。
 
 | 變數 | 必填 | 預設 | 說明 |
 |---|---|---|---|
@@ -69,7 +70,7 @@ curl http://127.0.0.1:8000/api/v1/health
 | `POSTGRES_HOST` / `POSTGRES_PORT` | | `localhost` / `5433` | 本機直接執行後端時的位址；`POSTGRES_PORT` 同時是 Compose 對外的連接埠 |
 | `POSTGRES_DB` / `POSTGRES_USER` | | `smc_ict` / `smc` | |
 | `REDIS_PORT` / `REDIS_URL` | | `6380` / `redis://localhost:6380/0` | |
-| `API_PORT` / `FRONTEND_PORT` | | `8000` / `3000` | 對外連接埠 |
+| `API_PORT` / `FRONTEND_PORT` / `MLFLOW_PORT` | | `8000` / `3000` / `5001` | 對外連接埠 |
 | `CORS_ORIGINS` | | `http://localhost:3000` | 逗號分隔；production 不可使用 `*` |
 | `DEFAULT_EXCHANGE` | | `okx` | |
 | `DEFAULT_SYMBOLS` | | `BTC-USDT-SWAP,ETH-USDT-SWAP` | 逗號分隔 |
@@ -79,6 +80,10 @@ curl http://127.0.0.1:8000/api/v1/health
 | `ANALYSIS_TIME_LIMIT_SECONDS` | | `1800` | 單次分析最多執行幾秒；超過時停止並標記為 `failed`，不留下結果。worker 另有兩道防線處理卡住的情況：多 60 秒時中止工作並照一般失敗處理（標記 `failed`），多 300 秒時強制結束子行程 |
 | `DATASET_MAX_BARS` | | `1500000` | 單次資料集建置最多讀取幾根 K 線（所有商品、所有時間框架合計，含暖機與標籤用的後段）；超過時請求會被拒絕（`TOO_MANY_BARS`） |
 | `DATASET_TIME_LIMIT_SECONDS` | | `3600` | 單次資料集建置最多執行幾秒；超過時停止並標記為 `failed`，不留下內容。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
+| `TRAINING_MAX_SAMPLES` | | `200000` | 單次訓練最多讀取幾筆樣本；資料集版本超過時訓練會失敗並說明 |
+| `TRAINING_TIME_LIMIT_SECONDS` | | `1800` | 單次訓練最多執行幾秒；超過時停止並標記為 `failed`，不留下任何模型。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
+| `MLFLOW_TRACKING_URI` | | （空） | **只給本機直接執行後端時使用**：留空 = 不記錄到 MLflow；要記錄到 Compose 啟動的 MLflow 請填 `http://localhost:5001`。Compose 內的容器固定連 `http://mlflow:5000`，不讀這個值。網址若帶帳號密碼，只寫在 `.env` |
+| `MLFLOW_EXPERIMENT_NAME` | | `smc-ict-training` | MLflow 裡的實驗名稱 |
 | `LIVE_TRADING_ENABLED` | | `false` | **設為 `true` 會讓後端拒絕啟動**（本版本未實作實盤下單） |
 
 ### 啟動前檢查
@@ -242,6 +247,59 @@ curl -o train.parquet "http://127.0.0.1:8000/api/v1/datasets/$VERSION_ID/export?
   檔案 300 秒內沒被讀完就中止並關閉連線，不讀的客戶端不會一直佔著名額與記憶體。
 - API 的請求內容最多 1,000,000 bytes（413）；配方遠小於這個大小。
 
+### 訓練模型
+
+訓練也是背景工作，讀的是**已建好的資料集版本**——請先建立資料集。
+
+```bash
+# 可以選的演算法、超參數的範圍與預設值、啟用檢查的門檻
+curl http://127.0.0.1:8000/api/v1/training/options
+
+# 建立訓練工作（params 只需要列出想改的超參數）
+curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "name": "setup-outcome-lgbm",
+    "dataset_version_id": "'"$VERSION_ID"'",
+    "spec": {"task": "classification", "algorithm": "lightgbm"}
+  }'
+
+# 進度（status、stage）與訓練出來的模型（model_id）
+curl "http://127.0.0.1:8000/api/v1/training/jobs/$JOB_ID"
+
+# 模型清單（headline 是測試集上與基準的比較）、評估報告、每筆 Setup 的預測
+curl "http://127.0.0.1:8000/api/v1/models?task=classification"
+curl "http://127.0.0.1:8000/api/v1/models/$MODEL_ID"
+curl "http://127.0.0.1:8000/api/v1/models/$MODEL_ID/metrics"
+curl "http://127.0.0.1:8000/api/v1/models/$MODEL_ID/predictions?split=test&limit=50"
+
+# 啟用 / 停用（啟用前會重新執行所有檢查；沒通過回 409 並列出每一項的原因）
+curl -X POST -H "X-API-Key: $KEY" "http://127.0.0.1:8000/api/v1/models/$MODEL_ID/activate"
+curl -X POST -H "X-API-Key: $KEY" "http://127.0.0.1:8000/api/v1/models/$MODEL_ID/deactivate"
+```
+
+也可以在前端的「模型訓練」頁操作。概念、指標的定義與限制見 [`ML_TRAINING.md`](../training/ML_TRAINING.md)。
+
+實測（2026-12-26，Apple M4 Pro 上的 Docker，`btc-eth-2026` v2：有成交的樣本 1,031 筆、91 個特徵，預設超參數）：
+每個訓練工作 0.25 ～ 3.5 秒（各跑四次：LightGBM 0.4 ～ 1.2 秒、XGBoost 0.6 ～ 0.9 秒、Logistic Regression 0.25 ～ 1.1 秒、
+Random Forest 分類 0.9 ～ 1.6 秒、Random Forest 的 Expected R 四個目標 2.7 ～ 3.5 秒；含讀取樣本、SHAP 與寫入）。
+**七個模型都沒有通過啟用檢查**（測試集不到 200 筆，而且沒有證據比基準好），
+結果見 ML_TRAINING.md 第 13 節。
+
+- 新模型一律是「未使用」。啟用是另一個動作，**沒有略過檢查的參數**。
+- 以同一個名稱再訓練一次會得到下一個版本；模型登錄之後不會更動。
+- 訓練是確定性的：同樣的設定與資料集版本會得到檢查碼相同的模型檔。
+- 沒有完成的訓練可以重新執行：`POST /api/v1/training/jobs/$JOB_ID/retry`。worker 在途中被停止時的行為與分析相同。
+- 訓練與資料同步、分析、資料集共用同一組 worker。
+- **模型與訓練工作不會自動清除**，也沒有刪除的 API。
+- 每次訓練成功之後，設定、指標與模型檔會多存一份到 MLflow（http://127.0.0.1:5001）。
+  MLflow 停掉或連不上時訓練照常成功，模型的 `tracking_error` 會說明沒有記錄；事後不會自動補記。
+- **不要載入從 MLflow 下載回來的模型檔**：它是 pickle，而 MLflow 沒有登入機制。系統自己只從資料庫載入。
+- 套件版本（Python、numpy、scikit-learn、XGBoost、LightGBM、joblib）升級之後，舊模型的 `library_versions`
+  檢查不會通過，不能啟用；要用新的環境重新訓練。
+- 評估方法改版（程式裡的 `TRAINING_VERSION`，目前是 1.1.0）之後，用舊版評估的模型 `training_version`
+  檢查不會通過，同樣要重新訓練。開發資料庫裡 1.0.0 的模型就是這個狀態。
+
 ### 匯入與匯出 K 線檔案
 
 支援 CSV（含 TradingView 匯出）與 Parquet。目前只提供命令列工具，沒有上傳檔案的 API。
@@ -324,7 +382,9 @@ Grafana 會自動建立 Prometheus 資料來源。目前**尚未提供預設儀�
 | PostgreSQL | Docker named volume `smc-ict_postgres_data` |
 | Redis | Docker named volume `smc-ict_redis_data` |
 | 資料集 / 匯出檔 | repo 的 `data/`（掛載到容器的 `/workspace/data`） |
-| 模型與實驗紀錄 | repo 的 `ml/`（掛載到容器的 `/workspace/ml`） |
+| 模型（模型檔、評估報告、預測） | PostgreSQL（`model_registry`、`model_artifacts` 等，見 DATABASE_DESIGN.md） |
+| MLflow 的實驗紀錄與模型檔的副本 | Docker named volume `smc-ict_mlflow_data` |
+| `ml/` | repo 的 `ml/`（掛載到容器的 `/workspace/ml`）；**目前沒有任何程式寫入**，保留給之後的階段 |
 
 備份與還原資料庫：
 
@@ -336,6 +396,8 @@ docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < backup.dump
 ```
 
+模型的正本在資料庫裡，備份資料庫就包含模型。MLflow 的 volume 只是副本，遺失不影響系統運作（已登錄模型的 `mlflow_run_id` 會指向不存在的 run）。
+
 `docker compose down -v` 會**刪除所有 volume（包含資料庫）**，執行前請先備份。
 
 ---
@@ -344,6 +406,7 @@ docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTG
 
 ```bash
 make infra            # 只啟動 PostgreSQL 與 Redis
+make mlflow           # （選用）只啟動 MLflow；要讓本機的 worker 記錄實驗才需要，並在 .env 設定 MLFLOW_TRACKING_URI
 make backend-install
 make migrate
 make backend-dev      # API：http://127.0.0.1:8000
@@ -361,7 +424,11 @@ make lint             # ruff + bandit
 make frontend-check   # 前端 lint + 測試 + 建置
 ```
 
-整合測試使用獨立的 `<POSTGRES_DB>_test` 資料庫，不會動到開發資料。
+整合測試使用獨立的 `<POSTGRES_DB>_test` 資料庫，不會動到開發資料；測試一律不連 MLflow（即使 `.env` 設定了網址）。
+
+**macOS**：LightGBM 需要 OpenMP 執行庫（libomp），系統沒有內建。`make` 的後端指令會借用 scikit-learn 套件裡附的那一份，
+不必另外安裝。不透過 `make` 直接執行時的作法見 [`ML_TRAINING.md`](../training/ML_TRAINING.md) 第 12 節——
+沒有設定的話，LightGBM 的測試會被略過（不是失敗），本機 worker 的 LightGBM 訓練會以「無法載入」失敗。
 
 ---
 
@@ -384,12 +451,22 @@ make frontend-check   # 前端 lint + 測試 + 建置
 | 資料集的品質檢查是 `fail` | 看 `quality` 裡是哪一項：最常見的是樣本太少、切不出訓練 / 驗證 / 測試（`split`）——拉長時間範圍或增加商品。`fail` 的資料集不應該拿來訓練 |
 | 資料集的樣本是 0 筆 | 範圍內沒有任何有效的 Setup。看 `/statistics` 的 `setups.by_definition`：型態有出現但都是 `rejected` / `excluded` 時，是定義的必要條件或排除條件太嚴 |
 | K 線圖的 Setup 圖層顯示「沒有建好的資料集」 | Setup 來自資料集版本：先為那個標的建立一個資料集 |
+| 建立訓練工作得到 `DATASET_NOT_USABLE` | 資料集版本的品質檢查是 `fail`（或是 Phase 4 之前建的、沒有特徵清單）：依品質檢查的說明重新建一個版本 |
+| 訓練失敗，訊息是「訓練集只有 N 筆有成交的樣本」 | 資料集太小（訓練集至少 50 筆、驗證與測試各 20 筆有成交的樣本）：拉長時間範圍、增加商品或定義 |
+| 訓練失敗，訊息是「切分有時間上的重疊」 | 資料集的切分有問題，不能用來訓練。正常建出來的版本不會這樣；請重新建置並查看品質檢查 |
+| 訓練失敗，訊息是「LightGBM 無法載入」 | 本機（macOS）缺少 libomp：用 `make worker-dev` 啟動，或見 ML_TRAINING.md 第 12 節。容器內不會發生 |
+| 訓練失敗，訊息是「超過時間上限」 | 減少樹的數量、降低深度，或調高 `.env` 的 `TRAINING_TIME_LIMIT_SECONDS` 後重新建立 `worker` |
+| 啟用模型得到 `MODEL_GATES_FAILED` | `error.details.checks` 列出每一項檢查的結果與原因。沒有略過的方法：要嘛資料不夠，要嘛模型真的沒有比基準好 |
+| 模型的 `tracking_error` 有內容 | 訓練成功但沒有記錄到 MLflow：`docker compose ps mlflow`、`docker compose logs worker`。模型本身不受影響 |
+| MLflow 回 `Invalid Host header` | MLflow 只接受 `mlflow:5000`、`localhost:*`、`127.0.0.1:*` 這幾種 Host。用其他名稱連線時要修改 `docker-compose.yml` 的 `--allowed-hosts` |
 
 ---
 
 ## 8. 已知限制
 
 - Redis 未設定密碼，只適合目前「僅綁定 127.0.0.1 + Compose 內部網路」的部署方式。
+- MLflow 沒有登入機制，連得到它的人可以讀寫所有實驗紀錄與模型檔的副本，所以同樣只綁定 `127.0.0.1`。系統不會從 MLflow 載入模型。MLflow 的映像以 root 執行（官方映像的預設）。
+- 模型檔存在 PostgreSQL 裡（單一模型上限 64 MB）。模型很多、很大的時候資料庫與備份會跟著變大；目前沒有清除機制。
 - Rate limit 為行程內實作；若以多個 API 行程部署，需改為以 Redis 為後端。
 - 沒有 TLS、沒有使用者帳號系統；管理金鑰是唯一的權限機制。**不適合直接暴露在公開網路上。**
 - **前端沒有登入機制。** 寫入請求由前端的 server-side proxy 代為附上管理金鑰，所以「連得到前端連接埠的人」就等同擁有管理權限。

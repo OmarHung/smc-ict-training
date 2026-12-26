@@ -3,7 +3,7 @@
 > 本文件同時包含「已實作的架構」與「後續階段的設計」。
 > 每一節標題都會標示狀態：**［已實作］** 或 **［設計，尚未實作］**。設計內容在實作時可能調整，調整後會回頭更新本文件。
 
-最後更新：2026-12-26（Phase 4）
+最後更新：2026-12-26（Phase 5）
 
 ---
 
@@ -40,6 +40,7 @@ flowchart LR
         MG["migrate<br/>（一次性）"]
         PG[("postgres :5432")]
         RD[("redis :6379")]
+        MF["mlflow :5000<br/>訓練紀錄的副本"]
         PM["prometheus<br/>（選用）"]
         GF["grafana<br/>（選用）"]
     end
@@ -52,6 +53,7 @@ flowchart LR
     RD --> WK
     WK -->|sync| PG
     WK -->|"下載市場資料<br/>（rate limit + 重試）"| EX
+    WK -->|"訓練成功之後記錄<br/>（失敗不影響訓練）"| MF
     MG -->|"alembic upgrade head<br/>+ 初始參考資料"| PG
     PM -->|"/metrics"| BE
     GF --> PM
@@ -60,11 +62,12 @@ flowchart LR
 | 服務 | 職責 | 備註 |
 |---|---|---|
 | `frontend` | 管理介面；同時是瀏覽器與後端之間的 proxy | 管理金鑰只存在 server-side 環境變數 |
-| `backend` | 版本化 REST API；只做查詢與派送工作，不執行耗時運算 | async SQLAlchemy |
+| `backend` | 版本化 REST API；只做查詢與派送工作，不執行耗時運算 | async SQLAlchemy；不載入 scikit-learn、XGBoost、LightGBM、SHAP、MLflow |
 | `worker` | 所有耗時工作：資料同步、分析、資料集、訓練、回測 | sync SQLAlchemy |
 | `migrate` | 套用 migration、建立初始參考資料後結束 | `backend` / `worker` 等它成功才啟動 |
 | `postgres` | 唯一的事實來源（source of truth） | named volume |
 | `redis` | Celery broker / result backend、快取 | |
+| `mlflow` | 實驗追蹤：每一次訓練的設定、指標與模型檔的**副本** | 正本在 `postgres`；這個服務停掉不影響訓練、查詢與啟用。沒有登入機制 |
 | `prometheus` / `grafana` | 指標收集與儀表板 | `--profile monitoring` 才啟動 |
 
 ### 後端分層［已實作］
@@ -98,7 +101,7 @@ backend/app/
 
 ## 3. 模組邊界
 
-### 3.1 資料流［Market Data、Rule Engine、Multi-Timeframe Context、Setup Detection、Feature Engineering、Label Generation、Dataset Store 已實作；其餘為設計］
+### 3.1 資料流［Market Data、Rule Engine、Multi-Timeframe Context、Setup Detection、Feature Engineering、Label Generation、Dataset Store、ML Training / Evaluation 已實作；其餘為設計］
 
 ```mermaid
 flowchart TD
@@ -131,7 +134,7 @@ flowchart TD
 | `features` | 4 ✅ | 產生可重現、有版本的特徵 | Setup 成立當下的市場脈絡 | 特徵（名稱 → 數值） | 使用該時間點之後的任何資訊；補值 |
 | `labels` | 4 ✅ | Triple Barrier 標籤 | 交易計畫 + 成立之後的 K 線 | 標籤與判定依據 | 把標籤資訊回流到特徵；假設 TP 先成交 |
 | `datasets` | 4 ✅ | 配方、市場狀態、組裝、切分、權重、統計、品質檢查 | Setup + 特徵 + 標籤 | 資料集版本 | 隨機打亂後切分；用驗證 / 測試集的資訊計算權重 |
-| `ml_training` / `model_evaluation` | 5 | 訓練、校準、評估、解釋 | 資料集版本 | 模型 + 評估報告 | 把未校準的輸出稱為勝率；未經評估就啟用模型 |
+| `training` | 5 ✅ | 訓練、校準、評估（與基準比較）、解釋、啟用檢查 | 資料集版本 + 訓練設定 | 模型 + 評估報告 + 每筆 Setup 的預測 | 把未校準的輸出稱為勝率；未經評估就啟用模型；重新切分或洗牌；用驗證集 / 測試集配適模型；決定進場或部位大小 |
 | `risk_management` | 6 | 部位計算、風險限制 | 帳戶狀態、Setup | 允許 / 拒絕 + 下單數量 | 被 ML 預測覆寫 |
 | `backtesting` | 6 | 事件驅動回測、成交模擬、績效 | K 線、Setup、執行假設 | 逐筆交易、績效報告 | 用未來資料決定成交 |
 | `paper_trading` | 7 | 即時模擬交易 | 即時資料 + 以上所有模組 | 模擬訂單、部位、PnL | 連接實盤下單 |
@@ -285,7 +288,55 @@ workers/dataset_tasks.py        Celery 工作 `datasets.build`
 | 多時間框架引擎檢查每根 K 線的長度等於它的時間框架 | 大週期的 K 線以收盤時間排進時間軸；收盤時間標錯的資料會讓「還沒收盤的大週期」提早被看到 |
 | 匯出的欄位由版本的特徵清單決定，分批從資料庫串流讀取；單次筆數與同時進行的數量都有上限 | 每一段、每個時間範圍的檔案欄位相同，可以直接接起來；匯出不需要金鑰，記憶體用量必須有界線 |
 
-### 3.6 四個責任的分離
+### 3.6 模型訓練模組［已實作］
+
+```
+modules/training/               純領域邏輯（不碰資料庫）；scikit-learn 等套件在用到時才載入
+  spec.py / spec_io.py          訓練設定：task、演算法、超參數的範圍與預設值、識別碼；由 JSON 還原並嚴格驗證
+  samples.py                    資料集的樣本 → 特徵矩陣、目標、權重；只用有成交的樣本，沿用資料集的切分並再檢查一次時間順序
+  algorithms.py                 設定 → 尚未訓練的模型（固定種子、單執行緒）；缺值的處理
+  classifier.py                 分類模型：訓練集配適、驗證集校準、三段評估、結論與警告
+  regressor.py                  Expected R 模型：四個目標各一個模型
+  calibration.py                機率校準（sigmoid / isotonic）；只儲存參數
+  metrics.py                    Log Loss、Brier、校準曲線、ECE、與基準的比較（區塊拔靴法的信賴區間）
+  ranking.py                    排序分數、風險分數、信心；依分數取前 20% 的實際結果
+  explain.py                    SHAP：整體、依 Setup 定義、虧損的交易、每筆預測
+  gates.py                      啟用檢查
+  artifact.py                   模型檔的序列化、檢查碼、套件版本
+  tracking.py                   MLflow 的記錄（Protocol + MlflowTracker / NullTracker）
+models/training.py              training_jobs、model_registry、model_artifacts、model_evaluations、prediction_records
+repositories/training.py        寫入與查詢（模型版本的取號）
+services/training_jobs.py       輕量：工作的建立、中斷的處理、資料集能不能用（API 與 worker 共用）
+services/training_source.py     讀出資料集版本的樣本
+services/training_run.py        一次訓練的執行流程（worker 內，同步）：loading → training → explaining → saving
+services/training_store.py      把訓練結果登錄成模型
+services/training_tracking.py   訓練成功之後把紀錄送到 MLflow
+services/training_api.py        API 用的「建立工作 → 派送」、重新執行與查詢（非同步）
+services/model_api.py           模型的查詢、啟用與停用（非同步）
+workers/training_tasks.py       Celery 工作 `training.train`
+```
+
+概念、指標與限制見 [`ML_TRAINING.md`](../training/ML_TRAINING.md)。關鍵設計：
+
+| 設計 | 原因 |
+|---|---|
+| 訓練只讀取**已建好的資料集版本**，切分沿用資料集的結果，使用前再檢查一次時間順序 | 切分的規則只有一份（Phase 4）；訓練不會自己發明另一種切法，也不會在有洩漏的切分上訓練 |
+| 模型的輸入只取資料集版本記錄的特徵清單；清單裡出現標籤欄位的名稱就拒絕訓練 | 清單是建置時所有特徵紀錄的鍵的聯集，本身擋不住「答案被寫進特徵紀錄」；訓練端的名單是另一道獨立的檢查（只認名稱） |
+| 基準是「同一套流程但沒有特徵」：訓練集的類別比例，有校準時再經過同樣的校準 | 校準器用驗證集配適，知道比較新的類別比例；只拿訓練集的比例當基準，類別比例一改變，雜訊模型也會贏 |
+| 訓練集配適模型、驗證集配適校準器、測試集只評估 | 校準不會被訓練時的過度配適誤導；測試集的數字沒有被任何一步看過 |
+| 每個指標都附基準，結論看「改善的信賴區間有沒有包含 0」 | 「比基準好一點」可能只是運氣；樣本依時間相關，所以用區塊拔靴法 |
+| 評估報告的結論與警告是程式依數字產生的固定句式 | 不會把沒有證據的模型描述成有效 |
+| 新模型一律未使用；啟用是管理員的動作，啟用時重新檢查，沒有略過的參數 | 規格：禁止未經測試就自動把新模型換成正式模型 |
+| 每一種 task 最多一個使用中的模型，由資料庫的部分唯一索引保證；啟用與停用以 advisory lock 排隊 | 兩個管理員同時啟用時不會出現兩個使用中的模型 |
+| 模型、模型檔、指標、預測與「工作成功」在同一個交易內寫入 | 訓練失敗不會留下只寫了一半的模型 |
+| 進入每個階段時先 commit 階段名稱 | 進度查得到；那個時刻還沒有寫入任何結果，所以不會留下半成品 |
+| 模型的正本在 PostgreSQL；MLflow 在交易 commit 之後才記錄，失敗只留下原因 | 追蹤伺服器連不上不會讓訓練失敗；訓練失敗不會在 MLflow 留下孤兒紀錄 |
+| API 行程不載入訓練用的套件，只檢查套件有沒有安裝 | API 啟動快、記憶體小；載入失敗由 worker 以工作失敗呈現 |
+| 所有模型固定種子、單執行緒 | 同樣的設定與資料訓練出位元組相同的模型檔，可以用檢查碼驗證 |
+| 模型檔載入前核對檢查碼與套件版本；沒有上傳模型的 API | pickle 會執行程式碼；信任邊界見 ML_TRAINING.md 第 11 節 |
+| 訓練工作與資料集建置共用 `job_runner.py` | 鎖、狀態、重試、時間上限、中斷的處理行為一致 |
+
+### 3.7 四個責任的分離
 
 ```
 Rule Engine   辨識市場結構、產生 Setup            → 確定性、可重現
@@ -369,7 +420,7 @@ SmcEngine.on_bar(closed_bar) -> 這根 K 線產生的事件
 
 ## 5. 核心資料模型
 
-### 5.1 已實作（Phase 1–4）
+### 5.1 已實作（Phase 1–5）
 
 ```mermaid
 erDiagram
@@ -396,6 +447,39 @@ erDiagram
     trading_symbols ||--o{ detected_setups : "has"
     detected_setups ||--o| feature_records : "valid 才有"
     detected_setups ||--o| labels : "valid 才有"
+    dataset_versions ||--o{ training_jobs : "用來訓練"
+    training_jobs ||--o| model_registry : "成功才有"
+    dataset_versions ||--o{ model_registry : "訓練資料"
+    model_registry ||--|| model_artifacts : "模型檔"
+    model_registry ||--o{ model_evaluations : "各段的指標"
+    model_registry ||--o{ prediction_records : "produces"
+    detected_setups ||--o{ prediction_records : "有成交的才有"
+    model_registry {
+        uuid id PK
+        uuid training_job_id FK
+        uuid dataset_version_id FK
+        string name
+        int version
+        string task "classification / regression"
+        string algorithm
+        jsonb spec "完整的訓練設定"
+        string dataset_checksum
+        string artifact_checksum
+        jsonb report "基準、校準、結論、警告"
+        jsonb gates "登錄當下的啟用檢查"
+        bool beats_baseline
+        bool is_active "每種 task 最多一個"
+    }
+    prediction_records {
+        bigint id PK
+        uuid model_id FK
+        bigint setup_ref FK
+        string split "train / validation / test"
+        float setup_score
+        float probability_tp "校準後"
+        float expected_r
+        jsonb contributions
+    }
     dataset_versions {
         uuid id PK
         uuid dataset_id FK
@@ -532,10 +616,10 @@ Market Data 的六張表（`market_candles`、`funding_rates`、`open_interest`�
 SMC / ICT 的十一張表已在 Phase 3 建立：`analysis_runs`，以及 `swing_points`、`market_structures`、`displacements`、`fair_value_gaps`、`order_blocks`、`liquidity_zones`、`liquidity_events`、`premium_discount_zones`、`trading_sessions`、`opening_prices`。
 比原本的規劃多了三張：`analysis_runs`（每筆結果所屬的分析）、`displacements`、`opening_prices`。
 Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`dataset_versions`、`detected_setups`、`feature_records`、`labels`。
+模型訓練的五張表已在 Phase 5 建立：`training_jobs`、`model_registry`、`model_artifacts`、`model_evaluations`、`prediction_records`。比原本的規劃多了一張 `model_artifacts`（模型檔另外放，查詢清單時不會讀出來）。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| Machine Learning | `training_jobs`、`model_registry`、`model_evaluations`、`prediction_records` | 5 |
 | Backtesting | `backtest_jobs`、`backtest_results`、`backtest_trades`、`backtest_equity_curves`、`backtest_metrics` | 6 |
 | Trading | `trading_strategies`、`strategy_versions`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`、`trading_accounts` | 6–7 |
 | Monitoring | `model_monitoring`（`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
@@ -546,8 +630,9 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 - 所有時間以 UTC `timestamptz` 儲存。
 - 每一筆偵測結果都屬於某一次分析（`analysis_runs`）；分析記錄了 `rule_version`、參數雜湊與完整設定，所以不同定義的結果可以並存。［已實作］
 - 每一個 Setup、特徵與標籤都屬於某一個資料集版本（`dataset_versions`）；版本記錄了完整的配方、各模組的版本與輸入資料的雜湊。［已實作］
+- 每一個模型都屬於某一個訓練工作與資料集版本；模型記錄了完整的訓練設定、特徵清單、資料集的內容檢查碼、套件版本與模型檔的檢查碼。每一筆預測都連到模型與那一筆 Setup。［已實作］
 
-### 5.3 可追溯鏈［到資料集為止已實作；其餘為設計］
+### 5.3 可追溯鏈［到模型的預測為止已實作；其餘為設計］
 
 ```
 market_candles
@@ -555,8 +640,10 @@ market_candles
       → swing_points / market_structures / fair_value_gaps / …
   → dataset_versions（配方、各模組版本、輸入資料的雜湊、內容的雜湊）
       → detected_setups（條件明細、evidence）
-      → feature_records / labels                                   ← 目前實作到這裡
-  → model_registry（版本） → prediction_records
+      → feature_records / labels
+  → model_registry（訓練設定、特徵清單、資料集的檢查碼、套件版本、模型檔的檢查碼）
+      → model_evaluations（各段的指標與基準）
+      → prediction_records（連到 detected_setups）                 ← 目前實作到這裡
   → trading_signals（風險決策） → trading_orders → trading_positions（最終結果）
 ```
 
@@ -567,7 +654,11 @@ market_candles
 Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時間與價位），可以在同樣範圍的分析結果裡找到對應的那一筆，
 但兩者之間沒有外鍵。
 
-目前已實作的兩段：偵測結果以外鍵連到分析（`run_id`）；分析記錄標的、時間框架、範圍與所用 K 線的檢查碼。
+模型這一段：`model_registry` 以外鍵連到訓練工作與資料集版本，並複製一份當時的內容檢查碼（`dataset_checksum`）；
+`prediction_records` 以外鍵連到模型與 Setup（`setup_ref`），再由 Setup 連到當時的特徵與標籤。
+預測是訓練當下對資料集裡的 Setup 做的；**還沒有即時預測**，所以鏈的下一段（交易訊號）尚未存在。
+
+分析這一段：偵測結果以外鍵連到分析（`run_id`）；分析記錄標的、時間框架、範圍與所用 K 線的檢查碼。
 結果與個別 K 線之間沒有外鍵，而是以「標的 × 時間框架 × `candle_time`」對應到 `market_candles` 的主鍵——已收盤的 K 線不可覆寫，所以這個對應是穩定的。
 
 ---
@@ -583,14 +674,17 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
 | 網路暴露 | 所有對外連接埠只綁定 `127.0.0.1` |
 | 交易所 | 只使用公開市場資料 API，不需要、也不儲存任何交易所金鑰 |
 | 實盤下單 | 未實作；設定為啟用時拒絕啟動 |
-| 稽核 | 建立同步工作（`market.sync.request`）、檔案匯入（`market.import_candles`，含檔案 SHA-256）、建立與重新執行分析（`analysis.run.request` / `analysis.run.retry`）、建立與重新建置資料集（`dataset.build.request` / `dataset.build.retry`）都會寫入 `audit_logs`，與業務操作在同一個交易內；啟用模型、啟停 Paper Trading 等操作在對應階段加入 |
+| 稽核 | 建立同步工作（`market.sync.request`）、檔案匯入（`market.import_candles`，含檔案 SHA-256）、建立與重新執行分析（`analysis.run.request` / `analysis.run.retry`）、建立與重新建置資料集（`dataset.build.request` / `dataset.build.retry`）、建立與重新執行訓練（`training.job.request` / `training.job.retry`）、啟用與停用模型（`model.activate` / `model.deactivate`；被拒絕的啟用記為 `model.activate.refused`，含沒通過的檢查）都會寫入 `audit_logs`，與業務操作在同一個交易內；啟停 Paper Trading 等操作在對應階段加入 |
+| 模型的啟用 | 只有管理員可以啟用；啟用時重新執行所有檢查，沒有略過的參數；訓練不會改變使用中的模型 |
+| 模型檔 | joblib（pickle）載入時會執行程式碼：模型檔只由訓練 worker 產生、只存在資料庫，沒有上傳模型的 API；載入前核對 SHA-256 與套件版本。檢查碼防的是損壞與拿錯檔案，不是能改寫資料庫的人 |
+| MLflow | 沒有登入機制，只綁定 `127.0.0.1`，並限制可接受的 Host 標頭。它只是副本，系統不會從它載入模型。追蹤網址在設定物件中是 `SecretStr`；錯誤訊息裡網址的帳號密碼會先遮掉才寫進日誌，存進資料庫的只有錯誤的類型 |
 | Rate limit | 行程內滑動視窗（依來源 IP）；多行程部署時需改為 Redis 後端 |
 | 請求大小 | 請求內容最多 1,000,000 bytes：有 `Content-Length` 時不讀內容就回 413，串流的內容讀到上限就停（`core/body_limit.py`）。這一層在驗證金鑰之前，沒有金鑰的請求也不能用很大的內容占用記憶體 |
 | 輸入的界線 | 來自外部的設定（規則設定、Setup 定義、資料集配方）先檢查形狀再驗證內容：巢狀最多 16 層、字串最多 256 個字元、不可含 NUL 或不成對的代理字元。時間參數一律要帶時區，而且介於 2000 年與 2100 年之間。不合的輸入回 422，不會到資料庫才出錯 |
 | worker 的資料庫連線 | Celery 的子行程啟動時丟掉從父行程繼承的連線池（`worker_process_init`），各自建立自己的連線 |
 | 容器 | 以非 root 使用者執行 |
 
-已知限制：Redis 未設定密碼（僅在 Compose 內部網路與 `127.0.0.1` 可連）；前端沒有使用者登入，連得到前端連接埠就等同擁有管理權限。兩者都表示本系統目前不適合直接暴露到公開網路。
+已知限制：Redis 未設定密碼、MLflow 沒有登入機制（兩者都僅在 Compose 內部網路與 `127.0.0.1` 可連）；前端沒有使用者登入，連得到前端連接埠就等同擁有管理權限。這些都表示本系統目前不適合直接暴露到公開網路。
 
 ---
 
@@ -602,4 +696,5 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
 - 日誌：development 為易讀格式，production 為單行 JSON。
 - 資料同步：每個工作的狀態、進度游標、筆數與錯誤訊息都在 `data_sync_jobs`，可由 `/api/v1/market/sync-jobs` 查詢；資料品質由 `/api/v1/market/quality-reports` 查詢。
 - 資料集建置：每個版本的狀態、嘗試次數、錯誤訊息、品質檢查結果都在 `dataset_versions`，可由 `/api/v1/datasets` 查詢。
-- **尚未實作**：同步失敗或品質異常的主動告警、Grafana 儀表板（Phase 8）。
+- 模型訓練：每個工作的狀態、目前的階段、嘗試次數與錯誤訊息都在 `training_jobs`，可由 `/api/v1/training/jobs` 查詢；MLflow 記錄失敗的原因在 `model_registry.tracking_error`。
+- **尚未實作**：同步失敗或品質異常的主動告警、模型表現的監控、Grafana 儀表板（Phase 8）。

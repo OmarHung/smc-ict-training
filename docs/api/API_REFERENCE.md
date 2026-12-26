@@ -5,7 +5,7 @@
 > - Swagger UI：`http://127.0.0.1:8000/docs`
 > - OpenAPI JSON：`http://127.0.0.1:8000/openapi.json`
 
-最後更新：2026-12-26（Phase 4）
+最後更新：2026-12-26（Phase 5）
 
 ---
 
@@ -50,11 +50,16 @@
 | 409 | `RUN_ALREADY_SUCCEEDED` | 要重新執行的分析已經完成 |
 | 409 | `DATASET_NOT_READY` | 指定的資料集版本尚未建好或已失敗，沒有可用的內容 |
 | 409 | `DATASET_ALREADY_BUILT` | 要重新執行的資料集版本已經建好 |
+| 409 | `TRAINING_ALREADY_SUCCEEDED` | 要重新執行的訓練工作已經完成，模型已登錄 |
+| 409 | `MODEL_GATES_FAILED` | 模型沒有通過啟用檢查。`details` 為 `{"checks": [{"name", "passed", "detail"}, ...]}`（每一項檢查的結果） |
+| 409 | `MODEL_ALREADY_ACTIVE` / `MODEL_NOT_ACTIVE` | 要啟用的模型已經是使用中 / 要停用的模型不是使用中 |
 | 413 | `HTTP_413` | 請求內容超過 1,000,000 bytes。有 `Content-Length` 時不讀內容就拒絕 |
 | 422 | `VALIDATION_ERROR` | 參數驗證失敗。請求欄位的錯誤：`details` 是欄位錯誤清單（最多列 50 個，其餘以最後一筆 `type: "truncated"` 說明還有幾個）；規則設定、Setup 定義、資料集配方**內容**的錯誤：`message` 指出是哪個參數，`details` 是 `null` |
 | 422 | `NO_CANDLES` | 要分析（或建置資料集）的範圍內沒有已收盤的 K 線 |
 | 422 | `TOO_MANY_BARS` | 要讀取的 K 線超過單次的上限（`ANALYSIS_MAX_BARS` / `DATASET_MAX_BARS`） |
 | 422 | `EXPORT_TOO_LARGE` | 要匯出的樣本超過單次匯出的上限（50,000 筆） |
+| 422 | `DATASET_NOT_USABLE` | 資料集版本不能用來訓練（品質檢查是 `fail`，或沒有內容檢查碼 / 特徵清單） |
+| 422 | `ALGORITHM_UNAVAILABLE` | 這個環境沒有安裝該演算法需要的套件 |
 | 429 | `RATE_LIMITED` | 超過速率限制（預設每個來源每分鐘 600 次，`RATE_LIMIT_PER_MINUTE` 可調） |
 | 429 | `EXPORT_BUSY` | 已經有 2 個資料集匯出正在進行（從開始產生到檔案送完為止），請稍後再試 |
 | 500 | `INTERNAL_ERROR` | 未預期的錯誤；細節只寫入伺服器日誌 |
@@ -69,7 +74,12 @@
 
 目前需要金鑰的 endpoint：`POST /api/v1/market/sync`、`POST /api/v1/analysis/run`、
 `POST /api/v1/analysis/runs/{run_id}/retry`、`POST /api/v1/datasets/build`、
-`POST /api/v1/datasets/{version_id}/retry`。每次呼叫都會寫入一筆稽核紀錄（`audit_logs`）。
+`POST /api/v1/datasets/{version_id}/retry`、`POST /api/v1/training/jobs`、
+`POST /api/v1/training/jobs/{job_id}/retry`、`POST /api/v1/models/{model_id}/activate`、
+`POST /api/v1/models/{model_id}/deactivate`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
+因為啟用檢查沒有通過而被拒絕的模型啟用（409 `MODEL_GATES_FAILED`）也會留下紀錄。
+其他被拒絕的請求（401、404、422，以及 409 `MODEL_ALREADY_ACTIVE`、`MODEL_NOT_ACTIVE`、
+`TRAINING_ALREADY_SUCCEEDED`）沒有改變任何狀態，不寫稽核紀錄。
 
 ### 名稱的格式
 
@@ -1196,12 +1206,238 @@ CSV 的時間是 `2026-03-04T00:15:00Z` 的格式；Parquet 的時間是 UTC 的
 
 ---
 
-## 6. 尚未實作的 endpoint
+## 6. Training 與 Models（模型訓練）
+
+概念、指標的定義與限制見 [`ML_TRAINING.md`](../training/ML_TRAINING.md)。這裡只說明 API 的用法。
+
+**運作方式：**
+
+- 一個**訓練工作**（training job）= 一份訓練設定 + 一個已建好的資料集版本。訓練由 worker 在背景執行，
+  成功之後登錄成一個**模型**（model）。同名的模型已經存在時，登錄的是它的下一個版本。
+- 新模型一律是「未使用」。啟用是另一個動作，要通過啟用檢查。
+- 訓練是確定性的：同樣的設定 + 同樣的資料集版本 → 位元組完全相同的模型檔（`artifact_checksum` 相同）。
+- 單次訓練有時間上限（`TRAINING_TIME_LIMIT_SECONDS`，預設 1800 秒）與樣本數上限
+  （`TRAINING_MAX_SAMPLES`，預設 200,000 筆）。超過時標記為 `failed`，不留下任何模型。
+- 中斷與重新派送的處理和資料集建置相同：worker 被強制結束時工作停在 `running`，worker 下次啟動時標記為 `failed`；
+  已經結束的工作不會因為佇列裡多一則訊息就重跑。
+- 目前**沒有**刪除訓練工作或模型的 API。
+
+### `GET /api/v1/training/options` — 可以選的訓練設定
+
+建立訓練工作的表單用的：
+
+| 欄位 | 說明 |
+|---|---|
+| `training_version` | 訓練流程的版本 |
+| `tasks` | `classification`、`regression` |
+| `algorithms` | 每個演算法的 `name`、可用的 `tasks`、`is_available` / `unavailable_reason`（這個環境有沒有安裝它需要的套件）、`params`（每個超參數的 `name`、`kind`（`integer` / `number`）、`minimum`、`maximum`、`default`） |
+| `calibration_methods` / `class_weights` | 可以選的校準方式與類別權重 |
+| `default_calibration` | 各 task 預設的校準方式（分類 `sigmoid`、迴歸 `none`） |
+| `default_seed` | 預設的亂數種子 |
+| `minimum_samples` | 各切分有成交的樣本數下限（少於這個數量不訓練） |
+| `gates` | 啟用檢查的門檻：`min_test_samples`、`max_calibration_error` |
+
+### `POST /api/v1/training/jobs` — 建立訓練工作 🔒
+
+需要 `X-API-Key`。立即回傳 **202** 與建立的工作（`status` 為 `pending`）。
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `name` | ✔ | 模型名稱：英數字開頭，之後可以有英數字與 `_` `.` `-`，最多 64 個字元 |
+| `dataset_version_id` | ✔ | 用哪一個資料集版本訓練（`GET /datasets` 的 `id`） |
+| `spec` | ✔ | 訓練設定，見下表 |
+
+`spec`：
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `task` | ✔ | `classification`（停利 / 停損 / 逾時）或 `regression`（Expected R） |
+| `algorithm` | ✔ | `logistic_regression`（只有分類）、`random_forest`、`xgboost`、`lightgbm` |
+| `params` | | 超參數；只需要列出想改的，其餘使用預設值。可用的名稱與範圍見 `/training/options` |
+| `calibration` | | `sigmoid`（分類的預設）、`isotonic`、`none`。迴歸只能是 `none` |
+| `class_weight` | | `none`（預設）或 `balanced`。迴歸只能是 `none` |
+| `use_sample_weight` | | 是否使用資料集的樣本權重，預設 `true` |
+| `seed` | | 0 ～ 2147483647 的整數，預設 42 |
+
+不認得的欄位、型別不對（`"3"`、`true` 都不是整數 3）、數值超出範圍都回 422，不會被默默忽略或改用預設值。
+設定內容的錯誤寫在 `error.message`，`details` 是 `null`。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
+  -H "X-API-Key: $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{
+        "name": "setup-outcome-lgbm",
+        "dataset_version_id": "8e58af91-958b-4879-b007-57efd9877464",
+        "spec": {"task": "classification", "algorithm": "lightgbm", "params": {"n_estimators": 200}}
+      }'
+```
+
+錯誤：
+
+| 情況 | 回應 |
+|---|---|
+| 缺少或錯誤的金鑰 | 401 `UNAUTHORIZED` |
+| 資料集版本不存在 | 404 `NOT_FOUND` |
+| 名稱格式不對、有不認得的欄位、設定內容不合規則 | 422 `VALIDATION_ERROR` |
+| 這個環境沒有安裝演算法需要的套件 | 422 `ALGORITHM_UNAVAILABLE` |
+| 資料集版本還沒建好或已失敗 | 409 `DATASET_NOT_READY` |
+| 資料集版本的品質檢查是 `fail`，或沒有內容檢查碼 / 特徵清單 | 422 `DATASET_NOT_USABLE` |
+| 無法排入背景佇列 | 503 `DISPATCH_FAILED`；工作標記為 `failed`，之後可以用 retry 重新執行 |
+
+樣本太少、切分有時間上的重疊、套件載入失敗這類問題要到 worker 讀取資料之後才知道，
+會以工作失敗（`status = failed`、`error_message`）呈現，不是建立時的錯誤。
+
+### `POST /api/v1/training/jobs/{job_id}/retry` — 重新執行沒有完成的訓練 🔒
+
+需要 `X-API-Key`，回傳 **202**。沒有請求內容。
+
+| 工作目前的狀態 | 結果 |
+|---|---|
+| `failed` | 改回 `pending`、清除 `error_message` 與 `finished_at`，重新交給 worker |
+| `running`，但沒有 worker 在執行它 | 改回 `pending` 再交給 worker；稽核紀錄的 `detail` 多一個 `"abandoned": true` |
+| `pending`，或確實還在訓練的 `running` | 只重新派送，狀態不變。同一個工作同時只會有一個執行者 |
+| `succeeded` | 409 `TRAINING_ALREADY_SUCCEEDED`。要換設定或資料，請建立新的工作 |
+
+重新執行用的是**原本的設定**與**原本的資料集版本**；`attempts` 會加 1。
+其他錯誤：401（金鑰）、404（工作不存在）、503 `DISPATCH_FAILED`。
+
+### `GET /api/v1/training/jobs` — 訓練工作清單
+
+最新的在前。參數：`status`（`pending` / `running` / `succeeded` / `failed`）、`dataset_version_id`、
+`limit`（1–200，預設 50）。
+
+每一筆：
+
+| 欄位 | 說明 |
+|---|---|
+| `id` | 工作的 id |
+| `status` | `pending` / `running` / `succeeded` / `failed` |
+| `stage` | 執行到哪一步：`loading` → `training` → `explaining` → `saving`。執行中是目前的階段，失敗時是失敗當下的階段，其餘狀態是 `null` |
+| `name` / `task` / `algorithm` | 模型名稱、task 與演算法 |
+| `dataset` | 使用的資料集版本：`id`、`name`、`version` |
+| `spec` / `spec_fingerprint` / `training_version` | 完整的訓練設定（含補上的預設值）、它的識別碼、訓練流程的版本 |
+| `model_id` | 訓練出來的模型；還沒有成功時是 `null` |
+| `attempts` / `error_message` / `requested_by` / `created_at` / `started_at` / `finished_at` | |
+
+### `GET /api/v1/training/jobs/{job_id}` — 單一工作
+
+欄位同清單。404：工作不存在。
+
+### `GET /api/v1/models` — 模型清單
+
+最新的在前。參數：`task`、`name`、`dataset_version_id`、`is_active`（`true` / `false`）、`limit`（1–200，預設 50）。
+
+每一筆：
+
+| 欄位 | 說明 |
+|---|---|
+| `id` / `name` / `version` / `task` / `algorithm` | |
+| `dataset` / `training_job_id` | 使用的資料集版本、產生它的訓練工作 |
+| `spec_fingerprint` / `training_version` / `feature_version` | 訓練設定的識別碼、訓練流程與特徵的版本 |
+| `beats_baseline` / `summary` | 測試集上是否明確比基準好（信賴區間不包含 0），以及結論的文字 |
+| `gates_passed` | **登錄當下**是否通過啟用檢查（啟用時會重新檢查） |
+| `is_active` / `activated_at` / `activated_by` / `deactivated_at` | 是否使用中 |
+| `headline` | 比較各模型用的數字，**全部來自測試集**，見下表；沒有測試集的指標時是 `null` |
+| `mlflow_run_id` / `tracking_error` | MLflow 上的 run；沒有記錄時是 `null`，記錄失敗時 `tracking_error` 是原因 |
+| `created_by` / `created_at` | |
+
+`headline`：
+
+| 欄位 | 說明 |
+|---|---|
+| `samples` | 測試集有成交的樣本數 |
+| `metric` | 比較用的損失：`log_loss`（分類）或 `squared_error`（Expected R，目標是淨 R） |
+| `model` / `baseline` | 模型與基準在測試集上的平均損失（同一種損失，`baseline − model` 就是 `improvement.mean`） |
+| `improvement` | 每筆樣本「基準的損失 − 模型的損失」的 `mean` 與 95% 信賴區間 `low` / `high`；整個區間大於 0 才算比基準好 |
+| `calibration_error` | 校準後停利機率的 ECE（分類才有；沒有校準時是原本輸出的） |
+| `ranking` | 排序能力：分類是停利的 ROC AUC，Expected R 是預測與實際淨 R 的等級相關 |
+
+### `GET /api/v1/models/{model_id}` — 單一模型
+
+清單的欄位之外，再加上：
+
+- `spec`：完整的訓練設定。
+- `feature_names`：模型輸入的欄位，依特徵矩陣的欄位順序。
+- `dataset_versions` / `dataset_checksum`：訓練當下資料集版本的各模組版本與內容檢查碼。
+- `library_versions`：訓練時的 Python 與套件版本。
+- `artifact_checksum` / `artifact_size`：模型檔的 SHA-256 與位元組數。
+- `report`：評估報告裡不分切分的部分——`sample_counts`、`baseline`、`calibration`、`selection`
+  （依分數取前 20% 的結果）、`warnings`、`notes`、`verdict`。各切分的指標在 `/metrics`。
+- `explanation`：模型在測試集上依據哪些特徵（SHAP）。`available` 是 `false` 時 `reason` 說明原因。
+  `notes` 是解讀的限制，**請原文顯示**：它只描述模型的依據，不是因果關係。
+- `gates`：登錄當下的啟用檢查結果。
+- `activation`：依目前的門檻與執行環境重新檢查的結果（多兩項：`training_version`——評估報告是不是
+  用目前這一版的訓練流程產生的，以及 `library_versions`）；啟用時以這個為準，另外再核對模型檔的檢查碼。
+- `test_reuse`：`count` 是同一個資料集版本上有幾個同類的模型（含自己）；超過一個時 `note` 提醒
+  「挑測試集表現最好的那一個，它的數字會偏樂觀」。
+
+### `GET /api/v1/models/{model_id}/metrics` — 評估報告
+
+| 欄位 | 說明 |
+|---|---|
+| `task` / `sample_counts` | task 與各切分有成交的樣本數 |
+| `splits` | `train` / `validation` / `test` 各段的指標 |
+| `baseline` | 基準是什麼。分類：`kind` 是 `class_prior`（沒有校準：訓練集裡各類別的比例）或 `calibrated_class_prior`（有校準：訓練集的比例再經過同樣的校準）；`probabilities` 是基準實際回答的機率，`train_probabilities` 是訓練集的比例。迴歸：`training_mean`，`values` 是訓練集各目標的平均 |
+| `calibration` | 機率校準的方式、用哪一段資料配適、每個類別的參數（迴歸是 `null`） |
+| `selection` | 測試集上依分數取前 20% 的結果：`selected`（挑出來的平均淨 R 與區間）、`lift`（與全部平均的差） |
+| `verdict` / `warnings` / `notes` | 結論、警告與註記 |
+
+分類的每一段（`splits.<split>`）有 `uncalibrated`、`calibrated`（沒有校準時是 `null`）、`baseline` 三組指標
+（`log_loss`、`brier_multiclass`、`brier_tp`、`expected_calibration_error_tp`、`calibration_noise_tp`、
+`calibration_curve_tp`、`roc_auc_tp`、`pr_auc_tp`、`accuracy`、`confusion_matrix`、`class_counts`、`tp_rate`、
+`mean_predicted_tp`），`comparison`（`log_loss_improvement`、`brier_improvement`、`log_loss_skill`、`brier_skill`；
+對手是 `baseline`），以及 `uncalibrated_skill`（校準之前的輸出相對於訓練集比例的改善比例）。
+`calibration_noise_tp` 是機率完全準確時 ECE 的期望值：ECE 與它差不多大時，看不出機率有沒有偏差。
+
+迴歸的每一段是 `splits.<split>.<target>`，`target` 是 `realized_r_net`、`mfe_r`、`mae_r`、`bars_held`；
+各有 `model`、`baseline`（`mae`、`rmse`、`r2`、`spearman`、`mean_actual`、`mean_predicted`、`count`）
+與 `comparison`（`mae_improvement`、`squared_error_improvement`、`mae_skill`、基準的數值）。
+
+無法計算的指標是 `null`。**結論以測試集為準**：驗證集「校準後」的數字偏樂觀（校準器就是用它配適的）。
+
+### `GET /api/v1/models/{model_id}/predictions` — 每筆 Setup 的預測
+
+分數高的在前。參數：`split`（`train` / `validation` / `test`，省略 = 全部）、`limit`（1–1000，預設 100）、
+`offset`（0–10,000,000）。`meta` 有 `total`、`limit`、`offset`。
+
+| 欄位 | 說明 |
+|---|---|
+| `setup_id` / `symbol` / `timeframe` / `definition` / `direction` / `detected_at` | 是哪一筆 Setup |
+| `split` | 這筆樣本在訓練時的角色。**只有 `test` 是模型與校準器都沒看過的資料** |
+| `setup_score` | 排序用的分數：分類是校準後的停利機率，Expected R 是預測的淨 R |
+| `probability_tp` / `probability_sl` / `probability_timeout` | 校準後的機率（分類才有）。模型沒有做校準時是原本的輸出，**不能當成勝率** |
+| `risk_score` / `confidence` | 停損的機率、1 − 正規化的熵（分類才有） |
+| `expected_r` / `expected_mfe_r` / `expected_mae_r` / `expected_bars_held` | 預測的淨 R、MFE、MAE、持有 K 線數（Expected R 才有） |
+| `contributions` | 這筆預測貢獻最大的 5 個特徵：`feature`、`value`、`contribution`（只有測試集裡被解釋到的樣本才有） |
+| `actual` | 那筆 Setup **實際**的結果（`outcome`、`realized_r_net`）。這是成立之後才發生的事，只供對照 |
+
+### `POST /api/v1/models/{model_id}/activate` — 啟用模型 🔒
+
+需要 `X-API-Key`。沒有請求內容，也**沒有略過檢查的參數**。成功時回傳模型的明細（同 `GET /models/{model_id}`）。
+
+- 啟用之前重新執行所有檢查：`test_samples`、`beats_baseline`、（分類）`calibrated`、`score_direction`、
+  `calibration_error`，以及 `training_version`、`library_versions`、`artifact_checksum`。
+  各項的條件見 [ML_TRAINING.md](../training/ML_TRAINING.md) 第 8 節。
+  任何一項沒有通過就回 409 `MODEL_GATES_FAILED`，`error.details.checks` 是每一項的 `name`、`passed`、`detail`。
+- 每一種 task 最多一個使用中的模型：啟用成功時，同一種 task 原本使用中的那個會同時停用。
+- 成功寫入稽核紀錄 `model.activate`（含檢查結果與被取代的模型）；被拒絕寫入 `model.activate.refused`（含沒通過的項目）。
+
+其他錯誤：401（金鑰）、404（模型不存在）、409 `MODEL_ALREADY_ACTIVE`。
+
+### `POST /api/v1/models/{model_id}/deactivate` — 停用模型 🔒
+
+需要 `X-API-Key`。成功時回傳模型的明細；停用之後這一種 task 就沒有使用中的模型，直到再啟用一個。
+寫入稽核紀錄 `model.deactivate`。錯誤：401、404、409 `MODEL_NOT_ACTIVE`。
+
+> 「使用中的模型」目前只是登錄表上的標記，還沒有任何流程會讀取它來做即時預測（Phase 7）。
+
+---
+
+## 7. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 
 | 分類 | 階段 |
 |---|---|
-| `/api/v1/training/*`、`/api/v1/models/*` | 5 |
 | `/api/v1/backtests/*` | 6 |
 | `/api/v1/paper-trading/*` | 7 |
