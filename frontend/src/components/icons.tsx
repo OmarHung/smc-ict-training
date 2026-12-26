@@ -208,6 +208,15 @@ export function LockIcon({ className }: IconProps) {
   );
 }
 
+/** 監控：一條脈搏線。 */
+export function MonitoringIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M1.5 8.5h3l2-5 3 9 2-4h3" />
+    </IconFrame>
+  );
+}
+
 export function AlertIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

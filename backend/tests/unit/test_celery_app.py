@@ -5,6 +5,7 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.core.startup import StartupValidationError
+from app.services.monitoring_run import MONITOR_TASK
 from app.workers import celery_app as celery_module
 
 pytestmark = pytest.mark.unit
@@ -44,3 +45,14 @@ def test_scheduler_starts_without_database_or_admin_credentials(
     assert schedule["task"] == celery_module.PAPER_TICK_ALL_TASK
     assert schedule["schedule"] == bare.paper_tick_interval_seconds
     assert schedule["options"] == {"expires": bare.paper_tick_interval_seconds}
+
+
+def test_monitoring_is_scheduled_under_the_name_of_the_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(celery_module, "get_settings", make_settings)
+
+    entry = celery_module.create_celery_app().conf.beat_schedule["monitoring"]
+
+    assert entry["task"] == celery_module.MONITOR_TASK == MONITOR_TASK
+    assert entry["schedule"] == entry["options"]["expires"] == 300

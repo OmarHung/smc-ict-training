@@ -441,9 +441,28 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
   占住時，模擬交易的處理會延後——結果不受影響，只是 `as_of` 比較舊。
 - `scheduler` 只需要一個。多開不會造成重複成交（同一個帳戶同時只有一個執行者），只是浪費。
 - 使用沒有通過啟用檢查的模型不會被拒絕，但帳戶的 `warnings` 會明白標示。**目前沒有任何模型通過啟用檢查。**
-- **模擬交易不會自動清除**，也沒有刪除的 API。沒有主動通知：進場、出場、帳戶失敗都要看頁面或 API。
+- **模擬交易不會自動清除**，也沒有刪除的 API。帳戶失敗、停住與行情中斷由監控提醒（見下面「監控與警示」）；進場與出場沒有通知。
 
 實測（2026-12-26，Apple M4 Pro 上的 Docker，預設設定）見 PAPER_TRADING.md 第 16 節。
+
+### 監控與警示
+
+排程每 `MONITORING_INTERVAL_SECONDS` 秒（預設 300）請 worker 檢查一次，結果在前端的「監控」頁與 `GET /api/v1/monitoring`。
+**監控只提醒，不會停止帳戶、改變策略或補資料。**
+
+| 檢查 | 什麼時候提醒 |
+|---|---|
+| `paper_accounts` | 進行中的帳戶太久沒有被處理（`PAPER_TICK_TIME_LIMIT_SECONDS` + 5 輪）；連續失敗 3 次；帳戶失敗、權益歸零或到期（提醒保留 7 天） |
+| `market_feed` | 進行中的帳戶用到的 K 線收盤後 15 分鐘還沒到、資金費率結算後 1 小時還沒到；最近 7 天的 K 線中間有缺漏 |
+| `strategy_performance` | 滿 `MONITORING_REVIEW_TRADES` 筆（預設 40）時，前幾筆的平均 R 不是正的；滿 20 筆之後虧損大到不太像運氣；回撤超過策略上限的一半，或風控已停止進場 |
+| `observations` | 進行中帳戶的 LLM 旁觀失敗（提醒保留 7 天） |
+
+- 問題消失時警示自動結案；再發生是新的一筆。按「看過了」只是不再計入數量，問題還在時警示會留著。
+- **監控自己停了**（worker 或 scheduler 沒有在跑）時沒有人能送出通知：`is_stale` 變成 true，頁面與狀態列會顯示「監控已停止」。
+  要在整台機器停掉時也收到通知，必須用機器以外的服務。
+- 電腦睡眠或服務重啟之後的第一輪不提醒「落後」：模擬交易也剛恢復，正在補資料。
+- 主動通知（選用）：在 `.env` 設定 `ALERT_WEBHOOK_URL`（Slack 或 Discord 的 incoming webhook），`docker compose up -d` 之後
+  到「監控」頁按「送出測試通知」。網址是憑證，不會出現在 API、畫面與日誌裡。每個問題通知一次、恢復時再通知一次；送不出去下一輪再試。
 
 ### LLM 審查（V2，選用）
 
@@ -529,7 +548,7 @@ docker compose up -d --build
 `migrate` 會在 `backend` / `worker` / `scheduler` 啟動前自動套用新的 migration。
 有進行中的模擬交易時，先看上面「模擬交易」一節的「升級程式之後」。
 
-**從 V2 回到 V1**：V1 的映像不認得 migration 0008 ～ 0011，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
+**從 V2 回到 V1**：V1 的映像不認得 migration 0008 ～ 0012，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
 
 ```bash
 docker compose run --rm migrate alembic downgrade 0007   # 先備份；有旁觀、評估、反思、審查案例或引用 LLM 審查的回測時會停下來說明
@@ -538,7 +557,7 @@ git switch main && docker compose up -d --build
 
 降級會刪除知識庫、審查紀錄、交易記憶與 LLM 評估；市場資料、模型、回測與模擬交易不受影響。
 
-### 監控（選用）
+### Prometheus 與 Grafana（選用）
 
 ```bash
 docker compose --profile monitoring up -d
@@ -672,6 +691,6 @@ make frontend-check   # 前端 lint + 測試 + 建置
 - 稽核紀錄的操作者一律是 `admin`（只有一把金鑰）；被拒絕的請求不留稽核紀錄。
 - 回測的同時數量上限是軟性的，而且沒有「每個使用者」的配額；回測結果沒有清除機制。
 - 模擬交易：成交在已收盤的 K 線上決定，不是逐筆即時撮合；每次處理從頭重算，所以帳戶有期限、數量有上限；
-  與其他背景工作共用 worker；沒有主動通知、沒有清除機制；`failed` 的帳戶不能修復後繼續。完整的清單見 PAPER_TRADING.md 第 14 節。
+  與其他背景工作共用 worker；進場與出場沒有通知、沒有清除機制；`failed` 的帳戶不能修復後繼續。完整的清單見 PAPER_TRADING.md 第 14 節。
 - 前端 proxy 不跟隨後端的重新導向（避免金鑰被帶到其他主機）；API 路徑結尾多一個 `/` 會得到 `502 BACKEND_REDIRECT_BLOCKED`。
 - 前端的 Content-Security-Policy 是靜態的，`script-src` 含 `'unsafe-inline'`（改用 nonce 會讓所有頁面變成動態渲染，目前未採用）。

@@ -31,6 +31,7 @@ describe("SidebarNavView", () => {
     const links = screen.getAllByRole("link");
     expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
       [OVERVIEW, "/"],
+      ["監控 Monitoring", "/monitoring"],
       [COLLECTION, "/market"],
       [CHART, "/market/chart"],
       [ANALYSIS, "/analysis"],

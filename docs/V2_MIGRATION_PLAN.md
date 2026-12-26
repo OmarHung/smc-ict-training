@@ -112,6 +112,10 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 在 `llm_review_sets` 加上 `account_id`（NULL，FK RESTRICT；既有的審查都是 NULL）與一個 partial unique index
 （一個帳戶同時只有一份 `observing` 的旁觀）。`downgrade` 遇到旁觀會停下說明。
 
+### `0012`（階段 16 的監控）
+
+`monitoring_checks`、`monitoring_alerts`：兩張新的表，不碰既有的資料，沒有外鍵。`downgrade` 直接刪除。
+
 ## 6. 回復
 
 | 情況 | 做法 |

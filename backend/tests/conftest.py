@@ -24,6 +24,8 @@ os.environ["ANTHROPIC_API_KEY"] = ""
 for _name in ("INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE"):
     os.environ[f"LLM_PRICE_{_name}"] = ""
 os.environ["LLM_KNOWLEDGE_CUTOFF"] = ""
+# 測試不可以送出真的通知
+os.environ["ALERT_WEBHOOK_URL"] = ""
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402

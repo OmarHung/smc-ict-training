@@ -123,6 +123,7 @@ describe("navigation config", () => {
 
     expect(hrefs).toEqual([
       "/",
+      "/monitoring",
       "/market",
       "/market/chart",
       "/analysis",

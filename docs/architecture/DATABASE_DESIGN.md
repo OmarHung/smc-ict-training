@@ -1476,6 +1476,16 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 - `started_at` 是旁觀開始的時刻：只判斷之後才成立的 Setup。沒有趕上的是 `agent_runs.reason = observation_missed`。
 - 降級到 0010 時，有任何旁觀就會停下來。
 
+### 3.43 V2：監控（migration 0012）
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `monitoring_checks` | 每一項檢查最近一次的結果與時刻（每項一列）；時刻太舊代表監控本身停了 | 主鍵是檢查的名稱 |
+| `monitoring_alerts` | 一個問題從出現到恢復：`code`、對象、說明、嚴重程度、第一次與最後一次看到、恢復、誰看過、通知的時刻 | partial unique index `uq_monitoring_alerts_active`：同一個 `code` 與對象同時只有一筆還沒恢復的 |
+
+對象以文字記錄（`subject_type`、`subject_id`），沒有外鍵：監控不可以擋住其他資料的刪除。
+降級到 0011 會直接刪除這兩張表：進行中的警示下一次檢查會重新產生，已恢復的紀錄不會。
+
 ---
 
 ## 4. 資料保留政策

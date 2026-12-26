@@ -28,15 +28,17 @@ type TopBarViewProps = {
   environment: string | null;
   version: string | null;
   liveTrading: LiveTradingState;
+  /** 監控的警示數量（連到監控頁）。 */
+  alerts?: ReactNode;
   /** 手機版的選單按鈕。 */
   mobileNav?: ReactNode;
 };
 
 /**
- * 上方狀態列：整體系統狀態、環境、版本，以及實盤交易開關。
+ * 上方狀態列：整體系統狀態、監控、環境、版本，以及實盤交易開關。
  *
- * - 桌面（lg 以上）是一列 64px：三格狀態在左，實盤交易開關在右。
- * - 手機與平板拆成兩列：第一列是選單、產品名稱與實盤交易開關，第二列是三格狀態。
+ * - 桌面（lg 以上）是一列 64px：狀態在左，實盤交易開關在右。
+ * - 手機與平板拆成兩列：第一列是選單、產品名稱與實盤交易開關，第二列是狀態。
  *   實盤交易開關放在第一列，任何寬度都完整顯示，不會被捲到畫面外。
  */
 export function TopBarView({
@@ -44,6 +46,7 @@ export function TopBarView({
   environment,
   version,
   liveTrading,
+  alerts,
   mobileNav,
 }: TopBarViewProps) {
   return (
@@ -58,6 +61,11 @@ export function TopBarView({
         <StatusCell label="系統狀態">
           <StatusBadge {...SYSTEM_STATUS_PRESENTATION[systemStatus]} />
         </StatusCell>
+        {alerts !== undefined && (
+          <StatusCell className="border-l border-border pl-6" label="監控">
+            {alerts}
+          </StatusCell>
+        )}
         <StatusCell className="border-l border-border pl-6" label="環境">
           {environment ?? <span className="text-muted">{EMPTY_VALUE}</span>}
         </StatusCell>

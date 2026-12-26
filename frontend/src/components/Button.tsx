@@ -17,6 +17,8 @@ type ButtonProps = {
   onClick?: () => void;
   /** 需要把鍵盤焦點移到這個按鈕上時用（例如確認流程）。 */
   ref?: Ref<HTMLButtonElement>;
+  /** 同一頁有好幾個相同文字的按鈕時，用來說明是哪一個；要以看得到的文字開頭。 */
+  "aria-label"?: string;
   children: ReactNode;
 };
 
@@ -26,10 +28,12 @@ export function Button({
   disabled = false,
   onClick,
   ref,
+  "aria-label": ariaLabel,
   children,
 }: ButtonProps) {
   return (
     <button
+      aria-label={ariaLabel}
       className={`inline-flex flex-none cursor-pointer items-center gap-2 text-body font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:text-muted ${VARIANT_CLASSES[variant]}`}
       disabled={disabled}
       onClick={onClick}

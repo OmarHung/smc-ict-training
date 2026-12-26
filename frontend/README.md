@@ -25,6 +25,8 @@
   （狀態與處理到哪一刻、餘額 / 權益 / 損益 / 保證金 / 曝險 / 風險狀態、使用中的策略與模型、還持有的部位、
   進場單、已出場的交易與每一次成交、每一個 Setup 的決定與依據、餘額的每一筆變動、權益曲線、績效報告）；
   進行中的帳戶可以停止。成交全部是模擬的，頁面最上面一律有這段聲明。
+- 「監控 Monitoring」（`/monitoring`）：進行中的警示、每一項檢查的結果、已恢復的警示、主動通知有沒有設定。
+  每一頁的狀態列都有警示的數量；監控本身停了，或連不上後端時，不會顯示成「沒有警示」。
 - 「LLM 輔助 LLM Agents」一組五頁，各有清單、建立的表單與明細頁：
   - 「旁觀」（`/agents/observations`）：讓 LLM 對進行中的模擬交易逐一判斷新的 Setup；可以停止與恢復，不影響帳戶。
   - 「審查」（`/agents/reviews`）：以一個回測的設定讓 LLM 逐一判斷 Setup；可以並排比較、接著做完、重播成回測。
@@ -121,6 +123,7 @@ src/
 ├── features/paperTrading/ 模擬交易頁：帳戶清單、開始表單、停止的確認流程、帳戶狀態與總覽、策略與模型、部位、
 │                         進場單、已出場的交易、訊號與決策的依據、餘額變動、權益曲線、績效報告；
 │                         後端沿用回測用語的文字在 paperWording 換成模擬交易的說法
+├── features/monitoring/  監控頁與狀態列上的警示數量
 ├── features/agents/      LLM 頁面共用：代碼的名稱、費用推估、表單欄位、判斷紀錄頁
 ├── features/observations/、reviews/、evaluations/、knowledge/、memory/
 │                         LLM 輔助的五頁：清單、表單（`*FormValues.ts` 是檢查規則）、明細
@@ -130,9 +133,9 @@ src/
 │                         useTraining、useModels、useRequestTraining、useRetryTraining、useModelActivation、
 │                         useBacktests、useRequestBacktest、useRetryBacktest、
 │                         usePaperTrading、useStartPaperTrading、useStopPaperTrading、
-│                         useAgents、useKnowledge、useMemory
+│                         useAgents、useKnowledge、useMemory、useMonitoring
 ├── services/             apiClient（envelope 解析、檔案下載）、systemApi、marketApi、analysisApi、datasetApi、
-│                         trainingApi、backtestApi、paperTradingApi、agentsApi、knowledgeApi、memoryApi、proxy/（伺服器端）
+│                         trainingApi、backtestApi、paperTradingApi、agentsApi、knowledgeApi、memoryApi、monitoringApi、proxy/（伺服器端）
 ├── lib/                  格式化、狀態對應、查詢狀態轉換、Setup 的文字說明、把檔案交給瀏覽器儲存等函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具
@@ -351,7 +354,7 @@ scripts/                  build 之後複製靜態檔、本機啟動 standalone 
 - 「落後多久」是用瀏覽器的時鐘算的，使用者電腦的時鐘不準時會不準。
 - 「樣本太少」的提醒只在績效報告上方；帳戶清單與帳戶總覽的報酬率旁邊沒有另外標示。
 - 已出場的交易只顯示進場時的停損（後端沒有保留出場前最後的停損價）。
-- 沒有手動下單、手動平倉、修改停損的操作；沒有主動通知。
+- 沒有手動下單、手動平倉、修改停損的操作；進場與出場沒有通知（失敗與停住見「監控」頁）。
 - 頁面不是即時的：成交在撮合 K 線收盤之後才決定，加上輪詢的間隔，畫面比實際的時間晚。
 - 沒有端對端（E2E）自動化測試；瀏覽器操作是手動驗證的（開始、停止、已出場的交易與明細展開）。
   `failed` 的帳戶、409 / 429 的錯誤只有元件測試，沒有在真實瀏覽器看過。

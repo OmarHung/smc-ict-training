@@ -7,6 +7,7 @@ import {
   KnowledgeIcon,
   MemoryIcon,
   ModelIcon,
+  MonitoringIcon,
   ObservationIcon,
   OverviewIcon,
   PaperTradingIcon,
@@ -32,7 +33,10 @@ export interface NavSection {
 export const NAV_SECTIONS: readonly NavSection[] = [
   {
     title: null,
-    items: [{ href: "/", label: "總覽 Overview", Icon: OverviewIcon }],
+    items: [
+      { href: "/", label: "總覽 Overview", Icon: OverviewIcon },
+      { href: "/monitoring", label: "監控 Monitoring", Icon: MonitoringIcon },
+    ],
   },
   {
     title: "市場資料 Market Data",
@@ -87,6 +91,7 @@ export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   ml_training: "/training",
   backtesting: "/backtests",
   paper_trading: "/paper-trading",
+  continuous_learning: "/monitoring",
   llm_agents: "/agents/observations",
 };
 

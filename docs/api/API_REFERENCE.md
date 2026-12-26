@@ -107,7 +107,8 @@
 `POST /api/v1/agents/observations/{id}/stop`、`…/resume`、`POST /api/v1/knowledge/sources`、
 `POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`、
 `POST /api/v1/memory/episodes/{id}/reflections`、
-`POST /api/v1/memory/reflections/{id}/retry`、`…/approve`、`…/reject`、`…/revoke`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
+`POST /api/v1/memory/reflections/{id}/retry`、`…/approve`、`…/reject`、`…/revoke`、
+`POST /api/v1/monitoring/alerts/{id}/acknowledge`、`POST /api/v1/monitoring/test-notification`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
 因為啟用檢查沒有通過而被拒絕的模型啟用（409 `MODEL_GATES_FAILED`）也會留下紀錄。
 其他被拒絕的請求（401、404、422，以及 409 `MODEL_ALREADY_ACTIVE`、`MODEL_NOT_ACTIVE`、
 `TRAINING_ALREADY_SUCCEEDED`）沒有改變任何狀態，不寫稽核紀錄。
@@ -1964,10 +1965,23 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 
 ---
 
-## 11. 尚未實作的 endpoint
+## 11. Monitoring（監控與警示）
+
+檢查由排程觸發的 worker 進行，API 只讀取結果。檢查的條件見 [`DEPLOYMENT.md`](../operations/DEPLOYMENT.md)「監控與警示」。
+
+| Endpoint | 說明 |
+|---|---|
+| `GET /api/v1/monitoring` | `checks`（每一項檢查的結果）、`alerts`（進行中的警示，`critical` 在前）、`unacknowledged_count`、`notifications_enabled`。**`is_stale` 是 true 時監控本身停了，沒有警示不代表沒有問題** |
+| `GET /api/v1/monitoring/alerts/resolved` | 已經恢復的警示，最近恢復的在前；`limit`（預設 20，最多 100）、`offset`，總筆數在 `meta.total` |
+| `POST /api/v1/monitoring/alerts/{id}/acknowledge` 🔒 | 標示為看過了；重複呼叫不改變是誰、什麼時候看的 |
+| `POST /api/v1/monitoring/test-notification` 🔒 | 送出一則測試通知。沒有設定 `ALERT_WEBHOOK_URL` 時 409 `NOTIFICATIONS_NOT_CONFIGURED`；對方沒有收下時 502 `NOTIFICATION_FAILED` |
+
+---
+
+## 12. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 
 | 分類 | 階段 |
 |---|---|
-| 監控、漂移偵測、重新訓練、模型升級與 Rollback | 8 |
+| 漂移偵測、重新訓練、模型升級與 Rollback | 8 |

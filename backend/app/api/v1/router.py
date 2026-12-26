@@ -12,6 +12,7 @@ from app.api.v1 import (
     market,
     memory,
     models,
+    monitoring,
     observations,
     paper_trading,
     system,
@@ -32,3 +33,4 @@ api_router.include_router(agents.router)
 api_router.include_router(evaluations.router)
 api_router.include_router(observations.router)
 api_router.include_router(memory.router)
+api_router.include_router(monitoring.router)

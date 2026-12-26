@@ -28,6 +28,8 @@ def _split_csv(value: object) -> object:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
+        # 設定不合規則時，錯誤訊息不可以帶出原始的值：裡面可能是密碼或金鑰
+        hide_input_in_errors=True,
         env_file=(REPO_ROOT / ".env", BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
@@ -139,6 +141,14 @@ class Settings(BaseSettings):
     # 一次 LLM 評估最多可以要求多少 token（同時只能有一份）
     evaluation_max_total_tokens: int = Field(default=5_000_000, ge=1)
 
+    # ---- 監控 ----
+    # 每隔幾秒檢查一次模擬交易、行情與策略表現
+    monitoring_interval_seconds: int = Field(default=300, ge=60)
+    # 模擬交易滿幾筆時檢查一次：平均不是正的就提醒停用
+    monitoring_review_trades: int = Field(default=40, ge=20)
+    # 主動通知的 webhook（Slack 或 Discord 的網址）。網址本身就是憑證，不可以寫進日誌
+    alert_webhook_url: SecretStr | None = None
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 
@@ -147,6 +157,7 @@ class Settings(BaseSettings):
     ml_dir: Path = REPO_ROOT / "ml"
 
     @field_validator(
+        "alert_webhook_url",
         "anthropic_api_key",
         "llm_knowledge_cutoff",
         "llm_price_input",
@@ -159,6 +170,13 @@ class Settings(BaseSettings):
     def _blank_is_unset(cls, value: object) -> object:
         """`.env` 與 Compose 裡留空的選填設定當作沒有設定。"""
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("alert_webhook_url")
+    @classmethod
+    def _webhook_is_https(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not value.get_secret_value().startswith("https://"):
+            raise ValueError("ALERT_WEBHOOK_URL 必須是 https:// 開頭的網址")
+        return value
 
     @field_validator(
         "cors_origins", "allowed_hosts", "default_symbols", "default_timeframes", mode="before"

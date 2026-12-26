@@ -42,6 +42,7 @@ from app.models.market import (
     OrderBookSnapshotRecord,
 )
 from app.models.memory import MemoryEpisode, MemoryReflection
+from app.models.monitoring import MonitoringAlert, MonitoringCheck
 from app.models.reference import Exchange, TradingSymbol
 from app.models.review import AgentRun, AgentStepRecord, ReviewSet, ToolCallRow
 from app.models.system import AuditLog, SystemEvent
@@ -97,6 +98,8 @@ __all__ = [
     "ModelArtifact",
     "ModelEvaluation",
     "ModelRecord",
+    "MonitoringAlert",
+    "MonitoringCheck",
     "OpenInterestRecord",
     "OpeningPriceRecord",
     "OrderBlockRecord",

@@ -19,6 +19,8 @@ VISIBILITY_TIMEOUT_SECONDS = 12 * 60 * 60
 PAPER_TICK_ALL_TASK = "paper_trading.tick_all"
 # 與 `services/observations.py` 的 OBSERVE_ALL_TASK 相同（有測試確認）
 OBSERVE_ALL_TASK = "agents.observe_all"
+# 與 `services/monitoring_run.py` 的 MONITOR_TASK 相同（有測試確認）
+MONITOR_TASK = "monitoring.run"
 
 
 def create_celery_app() -> Celery:
@@ -42,6 +44,7 @@ def create_celery_app() -> Celery:
             "app.workers.reflection_tasks",
             "app.workers.evaluation_tasks",
             "app.workers.observation_tasks",
+            "app.workers.monitoring_tasks",
         ],
     )
     app.conf.update(
@@ -75,6 +78,11 @@ def create_celery_app() -> Celery:
                 "task": OBSERVE_ALL_TASK,
                 "schedule": settings.observation_interval_seconds,
                 "options": {"expires": settings.observation_interval_seconds},
+            },
+            "monitoring": {
+                "task": MONITOR_TASK,
+                "schedule": settings.monitoring_interval_seconds,
+                "options": {"expires": settings.monitoring_interval_seconds},
             },
         },
     )

@@ -3,7 +3,7 @@
 > 本文件記錄**實際進度**。狀態欄只有在「程式碼完成 + 測試通過 + 實際執行驗證過」之後才會標示為 ✅。
 > 尚未動工的項目一律標示 ⬜，不會把規劃寫成已完成。
 
-最後更新：2026-12-26（Phase 1 ～ Phase 7 完成並驗證；之後補了「訓練資料之前的期間算樣本外」與往回測，見第 5 節最後；Phase 8 尚未開始）
+最後更新：2026-12-26（Phase 1 ～ Phase 7 完成並驗證；之後補了「訓練資料之前的期間算樣本外」與往回測，見第 5 節最後；Phase 8 只完成監控與警示）
 
 狀態圖例：✅ 已完成並驗證　🟡 進行中　⬜ 尚未開始
 
@@ -346,7 +346,7 @@
 | API：`GET /paper-trading/options`、`POST /paper-trading/start`、`POST /paper-trading/stop`、`GET /paper-trading/sessions`、`GET /paper-trading/sessions/{id}`、`GET /paper-trading/positions`、`GET /paper-trading/trades`、`GET /paper-trading/trades/{sequence}`、`GET /paper-trading/performance`、`GET /paper-trading/signals`、`GET /paper-trading/signals/{setup_id}`、`GET /paper-trading/orders`、`GET /paper-trading/transactions`、`GET /paper-trading/equity` | ✅ |
 | 稽核紀錄（開始與停止模擬交易）；開始與停止需要管理金鑰 | ✅ |
 | 資料洩漏測試：現在之後的資料不被使用、未收盤的 K 線不被信任、還沒結算的資金費率不被儲存、之後的行情不改變已記錄的歷史、開始之前不會交易 | ✅ |
-| Monitoring：每個帳戶的狀態、處理到哪一刻、在等什麼、連續失敗的次數與錯誤訊息可由 API 與頁面查詢；每一輪的結果在 worker 的日誌 | ✅（**沒有主動告警**；`model_monitoring` 等監控資料表與漂移偵測屬於 Phase 8） |
+| Monitoring：每個帳戶的狀態、處理到哪一刻、在等什麼、連續失敗的次數與錯誤訊息可由 API 與頁面查詢；每一輪的結果在 worker 的日誌 | ✅（失敗與停住的主動告警之後由 Phase 8 的監控提供；`model_monitoring` 與漂移偵測尚未實作） |
 | 文件：`PAPER_TRADING.md` | ✅ |
 | 前端：模擬交易頁（Account Balance、Equity、Open / Closed Positions、Unrealized / Realized / Daily PnL、Risk Exposure、Active Strategy、Active Model；開始與停止；訊號與決策；自動更新） | ✅ |
 
@@ -377,7 +377,7 @@
 | 專用的 worker / 佇列 | 沒有。與資料同步、訓練、回測共用 worker | 長時間的工作會讓模擬交易的處理延後（結果不變）；需要時再拆 |
 | `failed` 帳戶的修復與繼續 | 沒有。部位停在最後一次處理的樣子；要繼續請開新的模擬交易 | 歷史不一致時不應該自動選一邊 |
 | 手動下單、手動平倉、修改停損、暫停 | 沒有 | 模擬交易執行的是策略，不是手動交易 |
-| 主動通知與告警（進場、出場、帳戶失敗、長時間沒有前進） | 沒有 | Phase 8（監控） |
+| 主動通知與告警 | 帳戶失敗、長時間沒有前進、行情中斷：已由 Phase 8 的監控提供（可選擇送到 Slack / Discord）；進場與出場沒有通知 | — |
 | 資金費率的下一次結算時間 | 由最近幾次結算的間隔推算，不是向交易所查詢 | 資料來源的介面目前不提供；間隔臨時改變時帳戶會偵測到不一致並停下來 |
 | 強制平倉、出場的部分成交、同一商品多個部位等 | 沒有（回測引擎的所有簡化都適用） | 見 Phase 6 的清單 |
 | 刪除帳戶、匯出交易紀錄的 API | 沒有 | Phase 8 |
@@ -385,9 +385,10 @@
 | 前端的端對端（E2E）自動化測試 | 沒有；瀏覽器操作是手動驗證的 | 之後的階段視需要加入 |
 | 長時間（數天以上）的實機執行 | 沒有驗證過。自動化測試用假的資料來源模擬了多天的行情；實機只執行了很短的時間 | 需要時間累積 |
 
-### Phase 8 — Continuous Learning & Monitoring ⬜
+### Phase 8 — Continuous Learning & Monitoring 🟡
 
-- 預測與績效監控、特徵 / 績效漂移偵測
+- 監控與警示（模擬交易、行情、策略表現）：**已完成**
+- 特徵 / 預測漂移偵測
 - 排程 / 觸發式重新訓練、模型比較、升級門檻、Rollback
 
 **驗收標準**：可持續收集新的交易結果、產生新的資料集，並透過驗證流程評估新模型。

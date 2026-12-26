@@ -109,6 +109,7 @@ describe("AppShell", () => {
     const links = within(sidebar()).getAllByRole("link");
     expect(links.map((link) => link.textContent)).toEqual([
       "總覽 Overview",
+      "監控 Monitoring",
       "資料收集 Collection",
       "K 線圖 Chart",
       "SMC / ICT 分析 Analysis",

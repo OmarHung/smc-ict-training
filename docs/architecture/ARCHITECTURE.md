@@ -827,11 +827,11 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 
 模擬交易的八張表已在 Phase 7 建立：`trading_strategies`、`strategy_versions`、`trading_accounts`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`，以及比原本的規劃多的一張 `trading_equity_points`（每個時刻的餘額與權益）。
 
-V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立；0011 讓審查可以跟著一個模擬帳戶（旁觀）。
+V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立；0011 讓審查可以跟著一個模擬帳戶（旁觀）；監控的 `monitoring_checks`、`monitoring_alerts` 由 0012 建立。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| Monitoring | `model_monitoring`（`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
+| Monitoring | `model_monitoring`（模型漂移，尚未建立；`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
 
 設計準則：
 
@@ -929,4 +929,5 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
 - 模擬交易：每個帳戶的狀態、處理到哪一刻（`as_of`）、在等哪一筆資料（`waiting_for`）、處理的次數、最近一次處理的時間、
   連續失敗的次數與錯誤訊息都在 `trading_accounts`，可由 `/api/v1/paper-trading/sessions` 查詢；每一輪排程的結果
   （各帳戶的結果與花費的時間）在 worker 的日誌裡。
-- **尚未實作**：同步失敗或品質異常的主動告警、模擬交易失敗或長時間沒有前進的告警、模型表現的監控、Grafana 儀表板（Phase 8）。
+- 監控與警示（V2 階段 16）：排程請 worker 檢查進行中的模擬交易、它們用到的行情、策略表現與旁觀，有問題時建立警示，可選擇送到 Slack 或 Discord。
+- **尚未實作**：沒有帳戶在用的行情的告警、模型漂移的監控、Grafana 儀表板（Phase 8）。

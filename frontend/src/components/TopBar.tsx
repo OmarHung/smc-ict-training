@@ -1,5 +1,6 @@
 "use client";
 
+import { MonitoringBadge } from "@/features/monitoring/MonitoringBadge";
 import { useHealth } from "@/hooks/useHealth";
 import { useSystemInfo } from "@/hooks/useSystemInfo";
 import { resolveBuildInfo } from "@/lib/buildInfo";
@@ -18,6 +19,7 @@ export function TopBar() {
 
   return (
     <TopBarView
+      alerts={<MonitoringBadge />}
       environment={environment}
       liveTrading={resolveLiveTradingState(systemInfo)}
       mobileNav={<MobileNav />}
