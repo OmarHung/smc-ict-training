@@ -17,6 +17,9 @@ os.environ["LIVE_TRADING_ENABLED"] = "false"
 os.environ["ALLOWED_HOSTS"] = "test"
 # 測試不可以寫到真的追蹤伺服器，即使 .env 裡設定了網址
 os.environ["MLFLOW_TRACKING_URI"] = ""
+# 測試不可以呼叫真的 LLM，即使 .env 裡設定了供應商與金鑰
+os.environ["LLM_PROVIDER"] = "disabled"
+os.environ["ANTHROPIC_API_KEY"] = ""
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402

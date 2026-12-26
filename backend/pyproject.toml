@@ -23,6 +23,7 @@ dependencies = [
     "shap>=0.54",
     "mlflow-skinny>=3.19",
     "joblib>=1.6",
+    "anthropic>=2.25.0",
 ]
 
 [dependency-groups]

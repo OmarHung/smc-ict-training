@@ -394,6 +394,18 @@
 
 ---
 
+### V2 — LLM 推理、多 Agent 與自主研究 🟡
+
+V2 是在上面已完成的階段上**增量**加入，不重做 Phase 1 ～ 7。差異分析見 [`V2_GAP_ANALYSIS.md`](V2_GAP_ANALYSIS.md)、
+設計與驗收條件見 [`V2_MIGRATION_PLAN.md`](V2_MIGRATION_PLAN.md)，**每個階段的實際狀態只記在**
+[`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md)。Phase 8 併入 V2 的第 16 階段（Continuous Learning）。
+
+順序：架構相容性 → LLM Provider → RAG → Tool Gateway → 多 Agent → 推理引擎 → Hybrid 決策（回測）→
+LLM_HYBRID 模擬交易 → Trading Memory → Reflection → LLM 評估 → SFT 資料 → LoRA / QLoRA → DPO → RL →
+Research Lab → Continuous Learning。
+
+---
+
 ## 4. 需要使用者提供或決定的事項
 
 | 項目 | 是否必要 | 說明 |

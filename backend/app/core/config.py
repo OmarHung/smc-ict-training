@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 APP_VERSION = "0.1.0"
@@ -112,12 +112,46 @@ class Settings(BaseSettings):
     # 行情來源暫時連不上不算失敗。正在停止或已經到期的帳戶最多只再試 3 次
     paper_max_consecutive_failures: int = Field(default=30, ge=1)
 
+    # ---- LLM 與 Agent 審查 ----
+    # disabled：不呼叫任何 LLM（預設）。offline：寫死的規則，只供測試與展示，不是 LLM
+    llm_provider: Literal["disabled", "offline", "anthropic"] = "disabled"
+    anthropic_api_key: SecretStr | None = None
+    llm_model: str = Field(default="claude-opus-5-6", min_length=1, max_length=100)
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    # 模型訓練資料的截止日（含時區）。這之後的行情才算樣本外；沒有設定時，審查的結果一律不下結論
+    llm_knowledge_cutoff: AwareDatetime | None = None
+    # 每百萬 token 的價格（USD），用來估計費用。四個都設定才會計算
+    llm_price_input: float | None = Field(default=None, ge=0)
+    llm_price_output: float | None = Field(default=None, ge=0)
+    llm_price_cache_read: float | None = Field(default=None, ge=0)
+    llm_price_cache_write: float | None = Field(default=None, ge=0)
+    # 一份審查最多幾個 Setup、最多用多少 token：請求裡的上限不可以超過這兩個值
+    review_max_setups: int = Field(default=500, ge=1)
+    review_max_total_tokens: int = Field(default=20_000_000, ge=1)
+    # 一次執行最多幾秒；超過時停下來並標記為失敗，已經完成的審查會保留，重試時接著做
+    review_time_limit_seconds: int = Field(default=14_400, ge=60)
+    review_max_active_jobs: int = Field(default=2, ge=1)
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 
     # ---- 檔案路徑 ----
     data_dir: Path = REPO_ROOT / "data"
     ml_dir: Path = REPO_ROOT / "ml"
+
+    @field_validator(
+        "anthropic_api_key",
+        "llm_knowledge_cutoff",
+        "llm_price_input",
+        "llm_price_output",
+        "llm_price_cache_read",
+        "llm_price_cache_write",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        """`.env` 與 Compose 裡留空的選填設定當作沒有設定。"""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator(
         "cors_origins", "allowed_hosts", "default_symbols", "default_timeframes", mode="before"

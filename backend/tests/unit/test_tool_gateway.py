@@ -1,0 +1,240 @@
+"""Tool Gateway：權限、參數檢查、預算、稽核，以及每個工具的內容。"""
+
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from app.modules.backtesting.types import Signal
+from app.modules.knowledge.index import KnowledgeIndex
+from app.modules.tool_gateway.catalog import ROLE_TOOLS, build_gateway, entry_plan_id
+from app.modules.tool_gateway.gateway import ToolGateway
+from app.modules.tool_gateway.types import ToolBudget, ToolStatus
+from tests.fixtures.agents import RUN_ID, make_context
+from tests.fixtures.dataset_db import BTC, ETH
+
+SINGLE = "single_agent"
+
+
+def gateway(budget: ToolBudget | None = None, **changes: Any) -> ToolGateway:
+    return build_gateway(make_context(**changes), run_id=RUN_ID, budget=budget)
+
+
+def ok(result: Any) -> dict[str, Any]:
+    assert result.status is ToolStatus.OK, result.error
+    return result.data
+
+
+def code(result: Any) -> tuple[ToolStatus, str]:
+    assert result.data is None
+    return result.status, result.error["code"]
+
+
+# ---- 權限 ----
+def test_every_role_only_sees_its_own_tools() -> None:
+    made = gateway()
+    for role, allowed in ROLE_TOOLS.items():
+        assert {spec.name for spec in made.specs(role)} == allowed
+    assert made.specs("nobody") == ()
+
+
+def test_forbidden_and_unknown_tools_look_the_same() -> None:
+    made = gateway()
+    forbidden = made.call("liquidity", "risk_preview", {})
+    unknown = made.call("liquidity", "submit_live_order", {"side": "buy"})
+    assert code(forbidden) == code(unknown) == (ToolStatus.FORBIDDEN, "tool_not_allowed")
+    assert [item.tool for item in made.records] == ["risk_preview", "submit_live_order"]
+
+
+def test_no_tool_has_side_effects() -> None:
+    names = {name for allowed in ROLE_TOOLS.values() for name in allowed}
+    assert all(name.startswith(("get_", "search_", "predict_", "risk_")) for name in names)
+
+
+# ---- 參數 ----
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        None,
+        "x",
+        {},
+        {"instrument": BTC, "timeframes": ["15m"], "lookback_bars": 0},
+        {"instrument": BTC, "timeframes": ["15m"], "lookback_bars": 10_000},
+        {"instrument": BTC, "timeframes": ["15m"], "lookback_bars": "5"},
+        {
+            "instrument": BTC,
+            "timeframes": ["15m"],
+            "lookback_bars": 5,
+            "as_of": "2030-01-01T00:00:00Z",
+        },
+    ],
+)
+def test_malformed_arguments_are_rejected(arguments: Any) -> None:
+    result = gateway().call(SINGLE, "get_market_snapshot", arguments)
+    assert code(result) == (ToolStatus.INVALID, "invalid_arguments")
+
+
+def test_other_instruments_and_missing_timeframes_are_refused() -> None:
+    made = gateway()
+    base = {"timeframes": ["15m"], "lookback_bars": 1}
+    other = made.call(SINGLE, "get_market_snapshot", {**base, "instrument": ETH})
+    assert code(other) == (ToolStatus.FORBIDDEN, "instrument_not_in_run")
+    missing = made.call(
+        SINGLE, "get_market_snapshot", {**base, "instrument": BTC, "timeframes": ["1D"]}
+    )
+    assert code(missing) == (ToolStatus.MISSING, "timeframe_missing")
+
+
+# ---- 預算與稽核 ----
+def test_budgets_apply_per_agent_and_per_run() -> None:
+    made = gateway(ToolBudget(per_agent=2, per_run=3))
+    results = [made.call(role, "get_risk_policy", {}) for role in ("risk", "risk", "risk")]
+    assert [item.status for item in results[:2]] == [ToolStatus.OK] * 2
+    assert code(results[2]) == (ToolStatus.BUDGET_EXCEEDED, "budget_exceeded")
+    assert code(made.call(SINGLE, "get_risk_policy", {}))[1] == "budget_exceeded"
+    assert len(made.records) == 4
+
+
+def test_every_call_is_recorded_even_when_it_fails() -> None:
+    made = gateway()
+    made.call("risk", "get_risk_policy", {})
+    made.call("risk", "x" * 500, {"blob": "y" * 100_000})
+    first, second = made.records
+    assert (first.sequence, second.sequence) == (1, 2)
+    assert first.result.is_ok
+    assert len(second.tool) <= 64
+    assert "truncated" in second.arguments
+    assert made.evidence == {first.result.result_id}
+
+
+def test_internal_errors_do_not_leak() -> None:
+    @dataclass
+    class Broken:
+        model_id: str = "m"
+        name: str = "模型"
+        task: str = "classification"
+        out_of_sample_from: datetime | None = datetime.min
+
+        def predict(self, signal: Signal) -> float:
+            raise RuntimeError("/secret/path")
+
+    context = make_context()
+    broken = Broken(out_of_sample_from=context.as_of - timedelta(days=1))
+    made = build_gateway(replace(context, predictors={"m": broken}), run_id=RUN_ID)
+    arguments = {"setup_id": context.signal.setup.setup_id, "registered_model_id": "m"}
+    result = made.call(SINGLE, "predict_setup", arguments)
+    assert code(result) == (ToolStatus.ERROR, "internal_error")
+    assert "secret" not in result.to_json()
+
+
+# ---- 內容 ----
+def test_results_do_not_depend_on_which_role_asks() -> None:
+    arguments = {"instrument": BTC, "timeframes": ["15m", "1H"], "lookback_bars": 3}
+    assert ok(gateway().call("critic", "get_market_snapshot", arguments)) == ok(
+        gateway().call(SINGLE, "get_market_snapshot", arguments)
+    )
+
+
+def test_structure_and_liquidity_can_be_cited() -> None:
+    made = gateway()
+    structure = made.call(
+        SINGLE,
+        "get_structure_events",
+        {"instrument": BTC, "timeframe": "15m", "event_types": ["bos", "swing"], "limit": 5},
+    )
+    events = ok(structure)["events"]
+    assert 0 < len(events) <= 5
+    assert {item["type"] for item in events} <= {"bos", "swing"}
+    assert {item["event_id"] for item in events} <= made.evidence
+
+    levels = ok(
+        made.call(
+            SINGLE,
+            "get_liquidity_events",
+            {"instrument": BTC, "timeframe": "15m", "states": ["intact"], "limit": 20},
+        )
+    )["levels"]
+    assert {item["side"] for item in levels} == {"BSL", "SSL"}
+    assert all(item["state"] == "intact" for item in levels)
+
+
+def test_the_candidate_is_listed_first_with_its_entry_plan() -> None:
+    context = make_context()
+    made = build_gateway(context, run_id=RUN_ID)
+    arguments = {"instrument": BTC, "states": ["valid"], "limit": 10}
+    setups = ok(made.call(SINGLE, "get_setups", arguments))["setups"]
+    setup = context.signal.setup
+    assert setups[0]["setup_id"] == setup.setup_id
+    assert setups[0]["entry_plan"]["entry_plan_id"] == entry_plan_id(setup.setup_id)
+    assert setups[0]["entry_plan"]["stop_loss"] == pytest.approx(setup.stop_loss, abs=0.01)
+
+
+def test_definitions_features_and_policy() -> None:
+    context = make_context()
+    made = build_gateway(context, run_id=RUN_ID)
+    setup = context.signal.setup
+    found = ok(made.call(SINGLE, "get_setup_definitions", {"strategy_ids": [setup.definition]}))
+    assert found["definitions"][0]["version"] == setup.definition_version
+    unknown = made.call(SINGLE, "get_setup_definitions", {"strategy_ids": ["secret_strategy"]})
+    assert code(unknown)[1] == "definition_not_found"
+    features = ok(made.call("quantitative", "get_feature_snapshot", {"setup_id": setup.setup_id}))
+    assert features["features"] == dict(context.signal.features or {})
+    policy = ok(made.call(SINGLE, "get_risk_policy", {}))
+    assert policy["limits"] == context.spec.risk.to_dict()
+
+
+def test_risk_preview_is_the_engine_decision_and_only_covers_the_candidate() -> None:
+    context = make_context()
+    made = build_gateway(context, run_id=RUN_ID)
+    setup_id = context.signal.setup.setup_id
+    decision = context.preview()
+    preview = ok(
+        made.call(
+            "risk",
+            "risk_preview",
+            {"setup_id": setup_id, "entry_plan_id": entry_plan_id(setup_id)},
+        )
+    )
+    assert preview["is_eligible"] is True
+    assert decision.size is not None
+    assert preview["quantity"] == decision.size.contracts
+    other = {"setup_id": setup_id, "entry_plan_id": "plan-my-own-prices"}
+    assert code(made.call("risk", "risk_preview", other))[1] == "plan_not_found"
+
+
+def test_empty_knowledge_is_not_evidence_against() -> None:
+    made = gateway(knowledge=KnowledgeIndex(()))
+    result = made.call(SINGLE, "search_knowledge", {"query": "sweep", "top_k": 3})
+    assert ok(result)["chunks"] == []
+    assert any("證據不足" in item for item in result.limitations)
+
+
+@dataclass
+class Model:
+    out_of_sample_from: datetime | None
+    task: str = "classification"
+    model_id: str = "m"
+    name: str = "模型 v1"
+
+    def predict(self, signal: Signal) -> float | None:
+        return 0.6
+
+
+def test_models_that_saw_the_future_cannot_be_used() -> None:
+    context = make_context()
+    arguments = {"setup_id": context.signal.setup.setup_id, "registered_model_id": "m"}
+
+    def ask(cutoff: datetime | None, task: str = "classification") -> Any:
+        predictors = {"m": Model(cutoff, task)}
+        made = build_gateway(replace(context, predictors=predictors), run_id=RUN_ID)
+        return made.call(SINGLE, "predict_setup", arguments)
+
+    for cutoff in (None, context.as_of + timedelta(seconds=1)):
+        assert code(ask(cutoff)) == (ToolStatus.FORBIDDEN, "model_saw_the_future")
+    data = ok(ask(context.as_of))
+    assert (data["tp_probability_given_fill"], data["expected_net_r"]) == (0.6, None)
+    data = ok(ask(context.as_of, "regression"))
+    assert (data["tp_probability_given_fill"], data["expected_net_r"]) == (None, 0.6)
+    unknown = build_gateway(context, run_id=RUN_ID).call(SINGLE, "predict_setup", arguments)
+    assert code(unknown)[1] == "model_not_found"

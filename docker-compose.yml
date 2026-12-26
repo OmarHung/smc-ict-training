@@ -33,6 +33,18 @@ x-backend-env: &backend-env
   PAPER_FEED_MAX_PAGES: ${PAPER_FEED_MAX_PAGES:-20}
   PAPER_TICK_TIME_LIMIT_SECONDS: ${PAPER_TICK_TIME_LIMIT_SECONDS:-600}
   PAPER_MAX_CONSECUTIVE_FAILURES: ${PAPER_MAX_CONSECUTIVE_FAILURES:-30}
+  LLM_PROVIDER: ${LLM_PROVIDER:-disabled}
+  LLM_MODEL: ${LLM_MODEL:-claude-opus-5-6}
+  LLM_EFFORT: ${LLM_EFFORT:-medium}
+  LLM_KNOWLEDGE_CUTOFF: ${LLM_KNOWLEDGE_CUTOFF:-}
+  LLM_PRICE_INPUT: ${LLM_PRICE_INPUT:-}
+  LLM_PRICE_OUTPUT: ${LLM_PRICE_OUTPUT:-}
+  LLM_PRICE_CACHE_READ: ${LLM_PRICE_CACHE_READ:-}
+  LLM_PRICE_CACHE_WRITE: ${LLM_PRICE_CACHE_WRITE:-}
+  REVIEW_MAX_SETUPS: ${REVIEW_MAX_SETUPS:-500}
+  REVIEW_MAX_TOTAL_TOKENS: ${REVIEW_MAX_TOTAL_TOKENS:-20000000}
+  REVIEW_TIME_LIMIT_SECONDS: ${REVIEW_TIME_LIMIT_SECONDS:-14400}
+  REVIEW_MAX_ACTIVE_JOBS: ${REVIEW_MAX_ACTIVE_JOBS:-2}
   # 容器之間一律用服務名稱連線；.env 裡的 MLFLOW_TRACKING_URI 是給「本機直接執行後端」用的
   MLFLOW_TRACKING_URI: http://mlflow:5000
   MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-smc-ict-training}
@@ -155,7 +167,10 @@ services:
     <<: *backend-build
     restart: unless-stopped
     command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
-    environment: *backend-env
+    environment:
+      <<: *backend-env
+      # 只有 worker 會呼叫 LLM，所以金鑰只給 worker
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - ./data:/workspace/data
       - ./ml:/workspace/ml
