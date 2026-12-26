@@ -46,3 +46,6 @@ mlflow.db
 .idea/
 .vscode/
 *.log
+
+# 資料庫備份
+data/backups/
