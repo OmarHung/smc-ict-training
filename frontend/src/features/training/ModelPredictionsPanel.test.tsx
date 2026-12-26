@@ -9,10 +9,13 @@ import {
   BACKEND_UNREACHABLE_RESPONSE,
   countRequests,
   stubBackend,
+  successResponse,
   type StubResponse,
 } from "@/test/stubBackend";
 import {
   CLASSIFICATION_DETAIL,
+  CLASSIFICATION_METRICS,
+  metricsPath,
   predictionsPath,
   PREDICTIONS,
   PREDICTIONS_META,
@@ -21,7 +24,7 @@ import {
   TEST_PREDICTION,
   TRAIN_PREDICTION,
 } from "@/test/trainingFixtures";
-import type { ModelDetail } from "@/types/training";
+import type { CalibrationRule, ModelDetail } from "@/types/training";
 
 import { ModelPredictionsPanel } from "./ModelPredictionsPanel";
 
@@ -34,8 +37,34 @@ const ONLINE: Record<string, StubResponse> = {
   [TEST_PAGE]: metaResponse(PREDICTIONS, PREDICTIONS_META),
 };
 
+/** 評估報告裡停利類別的校準函式：斜率是正的，校準沒有改變排序。 */
+const RISING_RULE: CalibrationRule = {
+  kind: "sigmoid",
+  slope: 1.4,
+  intercept: -0.2,
+  thresholds: [],
+  values: [],
+};
+
+/** 評估報告的回應：只有停利類別的校準函式不同。 */
+function metricsWith(tpRule: CalibrationRule): StubResponse {
+  return successResponse({
+    ...CLASSIFICATION_METRICS,
+    calibration: { ...CLASSIFICATION_METRICS.calibration, parameters: { tp: tpRule } },
+  });
+}
+
+/**
+ * 除非測試另外指定，評估報告回報的是「校準沒有改變排序」。
+ * `routes` 留在原型上而不是複製一份：測試中途改掉它（模擬後端恢復）時，替身仍然看得到。
+ */
 function renderPanel(routes: Record<string, StubResponse>, model: ModelDetail = CLASSIFICATION_DETAIL) {
-  const fetchMock = stubBackend(routes);
+  const report = metricsPath(model.id);
+  const table: Record<string, StubResponse> = Object.create(routes);
+  if (!(report in routes)) {
+    table[report] = metricsWith(RISING_RULE);
+  }
+  const fetchMock = stubBackend(table);
   renderWithProviders(<ModelPredictionsPanel model={model} />);
   return fetchMock;
 }
@@ -191,7 +220,7 @@ describe("ModelPredictionsPanel", () => {
 
     expect(
       screen.getByText(
-        "只列出這一筆貢獻絕對值最大的幾個特徵。正值表示那個特徵把這一筆的分數往上推。這是模型的依據，不是結果的原因。",
+        "只列出這一筆貢獻絕對值最大的幾個特徵。貢獻解釋的是校準之前的模型輸出：正值表示那個特徵把校準前的分數往上推。這是模型的依據，不是結果的原因。",
       ),
     ).toBeTruthy();
   });
@@ -234,8 +263,13 @@ describe("ModelPredictionsPanel", () => {
     const detail = within(document.getElementById(`model-prediction-${TEST_PREDICTION.setup_id}`)!);
     expect(detail.getByText("Setup 編號").nextElementSibling?.textContent).toBe(TEST_PREDICTION.setup_id);
     expect(detail.getByText("切分").nextElementSibling?.textContent).toBe("測試 Test");
-    expect(detail.getByText("排序分數 setup_score（停利機率）").nextElementSibling?.textContent).toBe("0.3839");
-    expect(detail.getByText("風險分數 risk_score（停損機率）").nextElementSibling?.textContent).toBe("60.7%");
+    // 與表格同一個單位、同一個校準註記：同一個數字不會一處是 0.3839、一處是 38.4%
+    expect(
+      detail.getByText("排序分數 setup_score：停利機率（校準後）").nextElementSibling?.textContent,
+    ).toBe("38.4%");
+    expect(
+      detail.getByText("風險分數 risk_score：停損機率（校準後）").nextElementSibling?.textContent,
+    ).toBe("60.7%");
     expect(detail.getByText("確定程度 confidence（1 − 正規化的熵）").nextElementSibling?.textContent).toBe("0.3492");
     const contributions = within(detail.getByRole("table", { name: "各特徵的貢獻" }))
       .getAllByRole("row")
@@ -250,6 +284,75 @@ describe("ModelPredictionsPanel", () => {
       ["range_atr", "—（缺值）", "-0.1501"],
     ]);
     expect(detail.getByText(/單位是機率.*這是模型的依據，不是結果的原因。/)).toBeTruthy();
+  });
+
+  test("warns that a positive contribution lowers the shown probability when the calibration reverses the ranking", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      ...ONLINE,
+      [metricsPath(MODEL_ID)]: successResponse(CLASSIFICATION_METRICS),
+    });
+    await screen.findByText(/停利類別的校準斜率是負的：校準把模型原本的排序反了過來。/);
+
+    await user.click(within(table()).getAllByRole("button", { name: "展開" })[0]);
+
+    const detail = within(document.getElementById(`model-prediction-${TEST_PREDICTION.setup_id}`)!);
+    expect(
+      detail.getByText(
+        /貢獻解釋的是校準之前的模型輸出：正值表示那個特徵把校準前的分數往上推。這個模型停利類別的校準斜率是負的，所以正的貢獻反而讓上面的停利機率（校準後）變低。/,
+      ),
+    ).toBeTruthy();
+  });
+
+  test("marks only the take-profit probability as uncalibrated when its class could not be fitted", async () => {
+    const user = userEvent.setup();
+    renderPanel({
+      ...ONLINE,
+      [metricsPath(MODEL_ID)]: metricsWith({
+        kind: "identity",
+        slope: null,
+        intercept: null,
+        thresholds: null,
+        values: null,
+      }),
+    });
+    await screen.findByText(/停利這個類別沒有被校準/);
+
+    expect(headers().slice(4, 7)).toEqual([
+      "停利機率（未校準）",
+      "停損機率（校準後）",
+      "逾時機率（校準後）",
+    ]);
+    await user.click(within(table()).getAllByRole("button", { name: "展開" })[0]);
+    const detail = within(document.getElementById(`model-prediction-${TEST_PREDICTION.setup_id}`)!);
+    expect(detail.getByText("排序分數 setup_score：停利機率（未校準）")).toBeTruthy();
+    expect(detail.getByText(/正值表示那個特徵把這一筆的分數往上推。/)).toBeTruthy();
+    expect(detail.queryByText(/校準之前的模型輸出/)).toBeNull();
+  });
+
+  test("falls back to the calibration method alone when the evaluation report cannot be fetched", async () => {
+    renderPanel({ ...ONLINE, [metricsPath(MODEL_ID)]: BACKEND_UNREACHABLE_RESPONSE });
+    await screen.findByText("第 1–2 筆，共 2 筆");
+
+    expect(headers()[4]).toBe("停利機率（校準後）");
+    expect(
+      screen.getByText(
+        "模型輸出的是停利、停損、逾時三種結果的機率。機率是校準後的（Sigmoid（Platt Scaling））。",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("only points the toggle at the detail while the detail exists", async () => {
+    const user = userEvent.setup();
+    renderPanel(ONLINE);
+    await screen.findByText("第 1–2 筆，共 2 筆");
+    const toggle = within(table()).getAllByRole("button", { name: "展開" })[0];
+
+    expect(toggle.getAttribute("aria-controls")).toBeNull();
+    await user.click(toggle);
+
+    const collapse = within(table()).getByRole("button", { name: "收合" });
+    expect(document.getElementById(collapse.getAttribute("aria-controls")!)).not.toBeNull();
   });
 
   test("hides the detail again when the row is collapsed", async () => {

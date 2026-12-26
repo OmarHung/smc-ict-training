@@ -462,6 +462,7 @@ export type RegressionTarget = z.infer<typeof regressionTargetSchema>;
 export type Selection = z.infer<typeof selectionSchema>;
 export type Verdict = z.infer<typeof verdictSchema>;
 export type CalibrationInfo = z.infer<typeof calibrationInfoSchema>;
+export type CalibrationRule = z.infer<typeof calibrationRuleSchema>;
 export type BaselineInfo = z.infer<typeof baselineInfoSchema>;
 export type ModelMetrics = z.infer<typeof modelMetricsSchema>;
 export type ClassificationReport = Extract<ModelMetrics, { task: "classification" }>;

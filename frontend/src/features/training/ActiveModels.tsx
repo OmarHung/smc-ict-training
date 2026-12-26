@@ -76,6 +76,12 @@ export function ActiveModels({ view, onSelect, onRetry }: ActiveModelsProps) {
           ))}
         </ul>
       )}
+      {view.kind === "ready" && view.refreshError !== null && (
+        <p className="text-small text-warning" role="status">
+          無法更新使用中的模型，顯示的是先前取得的資料{" "}
+          <span className="figure">({view.refreshError.code})</span>
+        </p>
+      )}
     </div>
   );
 }

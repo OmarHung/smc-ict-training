@@ -62,10 +62,21 @@ const SETUP_COLUMNS: readonly DataTableColumn<Prediction>[] = [
   },
 ];
 
+/** 機率欄位名稱後面的註記（「（校準後）」或「（未校準）」）；停利類別可能與其他兩個不同。 */
+export type ProbabilitySuffixes = {
+  suffix: string;
+  tpSuffix: string;
+};
+
 /** 分類模型的輸出：停利 / 停損 / 逾時的機率。欄位名稱標明是校準後的還是未校準的。 */
-function buildProbabilityColumns(suffix: string): DataTableColumn<Prediction>[] {
+function buildProbabilityColumns({
+  suffix,
+  tpSuffix,
+}: ProbabilitySuffixes): DataTableColumn<Prediction>[] {
   return [
-    figureColumn("probability_tp", `停利機率${suffix}`, (row) => formatProbability(row.probability_tp)),
+    figureColumn("probability_tp", `停利機率${tpSuffix}`, (row) =>
+      formatProbability(row.probability_tp),
+    ),
     figureColumn("probability_sl", `停損機率${suffix}`, (row) => formatProbability(row.probability_sl)),
     figureColumn("probability_timeout", `逾時機率${suffix}`, (row) =>
       formatProbability(row.probability_timeout),
@@ -98,14 +109,14 @@ const ACTUAL_COLUMNS: readonly DataTableColumn<Prediction>[] = [
 /**
  * 預測表格的欄位，依模型的種類而不同。
  *
- * @param probabilitySuffix 機率欄位名稱後面的註記（「（校準後）」或「（未校準）」）
+ * @param suffixes 機率欄位名稱後面的註記
  */
 export function buildPredictionColumns(
   task: TrainingTask,
-  probabilitySuffix: string,
+  suffixes: ProbabilitySuffixes,
 ): DataTableColumn<Prediction>[] {
   const outputs =
-    task === "classification" ? buildProbabilityColumns(probabilitySuffix) : EXPECTATION_COLUMNS;
+    task === "classification" ? buildProbabilityColumns(suffixes) : EXPECTATION_COLUMNS;
   return [...SETUP_COLUMNS, ...outputs, ...ACTUAL_COLUMNS];
 }
 
@@ -123,7 +134,7 @@ export function buildPredictionDetailColumn(
       const isExpanded = expanded.has(prediction.setup_id);
       return (
         <button
-          aria-controls={predictionDetailId(prediction)}
+          aria-controls={isExpanded ? predictionDetailId(prediction) : undefined}
           aria-expanded={isExpanded}
           className="cursor-pointer whitespace-nowrap text-ink underline decoration-control underline-offset-4 hover:decoration-ink"
           onClick={() => onToggle(prediction.setup_id)}

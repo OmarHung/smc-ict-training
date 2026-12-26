@@ -82,7 +82,7 @@ describe("ModelsPanel", () => {
       "模型",
       "資料集",
       "與基準比較",
-      "啟用檢查",
+      "啟用檢查（登錄當下）",
       "使用中",
       "測試集樣本數",
       "模型的損失",
@@ -169,6 +169,28 @@ describe("ModelsPanel", () => {
     await user.click(screen.getByRole("button", { name: "檢視" }));
 
     expect(onSelect).toHaveBeenCalledWith(ACTIVE_MODEL.id);
+  });
+
+  test("says the gate column is the result at registration and that activation checks again", () => {
+    renderPanel();
+
+    expect(
+      screen.getByText(/「啟用檢查」是模型登錄當下的結果；啟用時後端會再檢查一次/),
+    ).toBeTruthy();
+  });
+
+  test("says the models in use could not be refreshed while it keeps showing the earlier ones", () => {
+    renderPanel({
+      activeView: { kind: "ready", data: [ACTIVE_MODEL], refreshError: BACKEND_UNREACHABLE },
+    });
+
+    expect(screen.getByRole("list", { name: "使用中的模型" })).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("status")
+        .map((status) => status.textContent)
+        .includes("無法更新使用中的模型，顯示的是先前取得的資料 (BACKEND_UNREACHABLE)"),
+    ).toBe(true);
   });
 
   test("says the models in use are loading, or could not be loaded, without guessing", async () => {

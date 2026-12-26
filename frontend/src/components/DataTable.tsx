@@ -49,16 +49,20 @@ function pinning(isPinned: DataTableColumn<unknown>["isPinned"]): string {
   return isPinned === true ? PINNED_CELL : "";
 }
 
-type SkeletonRowsProps = {
+type SkeletonRowsProps<Row> = {
   rowCount: number;
-  columnCount: number;
+  columns: readonly DataTableColumn<Row>[];
 };
 
-function SkeletonRows({ rowCount, columnCount }: SkeletonRowsProps) {
+/** 載入中的佔位列。固定的欄位與表頭一樣固定，資料回來時版面不會跳動。 */
+function SkeletonRows<Row>({ rowCount, columns }: SkeletonRowsProps<Row>) {
   return Array.from({ length: rowCount }, (_, rowIndex) => (
     <tr aria-hidden="true" className="border-t border-rule" key={rowIndex}>
-      {Array.from({ length: columnCount }, (_, columnIndex) => (
-        <td className={`${BODY_CELL} ${edgePadding(columnIndex, columnCount)}`} key={columnIndex}>
+      {columns.map((column, columnIndex) => (
+        <td
+          className={`${BODY_CELL} ${edgePadding(columnIndex, columns.length)} ${pinning(column.isPinned)}`}
+          key={column.id}
+        >
           <Skeleton className="h-3 w-3/4" />
         </td>
       ))}
@@ -142,7 +146,7 @@ export function DataTable<Row>({
         </thead>
         <tbody>
           {rows === null ? (
-            <SkeletonRows columnCount={columns.length} rowCount={skeletonRowCount} />
+            <SkeletonRows columns={columns} rowCount={skeletonRowCount} />
           ) : (
             rows.map((row) => (
               <DataRow

@@ -49,11 +49,21 @@ function LiftVerdict({ lift }: { lift: BootstrapInterval | null }) {
   if (lift === null || lift.is_positive === null) {
     return null;
   }
-  return lift.is_positive ? (
-    <p className="text-secondary">
-      差距的區間下限大於 0：在這段資料上，分數高的 Setup 事後的平均淨 R 比全部的高。這不代表可以獲利。
-    </p>
-  ) : (
+  if (lift.is_positive) {
+    return (
+      <p className="text-secondary">
+        差距的區間下限大於 0：在這段資料上，分數高的 Setup 事後的平均淨 R 比全部的高。這不代表可以獲利。
+      </p>
+    );
+  }
+  if (lift.high !== null && lift.high < 0) {
+    return (
+      <p className="text-negative">
+        差距的區間整個小於 0：在這段資料上，分數高的 Setup 事後的平均淨 R 反而比全部的低，這個分數的排序方向是反的。
+      </p>
+    );
+  }
+  return (
     <p className="text-warning">
       差距的區間沒有整個大於 0：沒有證據顯示分數高的 Setup 事後的結果比較好。
     </p>

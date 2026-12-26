@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -173,24 +173,52 @@ function describeConfirmation(action: Action, model: ModelDetail): string {
  * 啟用 / 停用一個模型。後端每次啟用都重新檢查門檻：沒有通過就拒絕，
  * 這裡列出每一項沒有通過的檢查與原因。成功之後模型清單與明細會重新取得。
  */
+/**
+ * 確認區塊出現時把鍵盤焦點移過去（原本的按鈕已經不在畫面上，焦點會掉到頁面開頭），
+ * 取消之後再把焦點還給原本的按鈕。焦點放在區塊本身而不是「確定」按鈕：連按兩次 Enter 不會直接送出。
+ */
+function useConfirmationFocus(isConfirming: boolean) {
+  const confirmation = useRef<HTMLDivElement>(null);
+  const request = useRef<HTMLDivElement>(null);
+  const wasConfirming = useRef(false);
+
+  useEffect(() => {
+    if (isConfirming) {
+      confirmation.current?.focus();
+    } else if (wasConfirming.current) {
+      request.current?.querySelector("button")?.focus();
+    }
+    wasConfirming.current = isConfirming;
+  }, [isConfirming]);
+
+  return [confirmation, request] as const;
+}
+
 export function ModelActivation({ model }: { model: ModelDetail }) {
   const controls = useActivationControls(model.id);
   const action: Action = model.is_active ? "deactivate" : "activate";
   const text = ACTION_TEXT[action];
   const { confirming, pending, result } = controls;
+  const [confirmationRef, requestRef] = useConfirmationFocus(confirming !== null);
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <CurrentState model={model} />
       <GateSummary activation={model.activation} registered={model.gates} />
       {confirming === null ? (
-        <div>
+        <div ref={requestRef}>
           <Button disabled={pending !== null} onClick={() => controls.request(action)}>
             {pending === null ? text.request : ACTION_TEXT[pending].busy}
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3" role="group" aria-label="確認">
+        <div
+          aria-label="確認"
+          className="flex flex-col gap-3 focus:outline-none"
+          ref={confirmationRef}
+          role="group"
+          tabIndex={-1}
+        >
           <p className="text-ink">{describeConfirmation(confirming, model)}</p>
           <div className="flex flex-wrap items-center gap-4">
             <Button onClick={() => controls.confirm(confirming)}>

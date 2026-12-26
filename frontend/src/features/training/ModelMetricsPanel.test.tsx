@@ -300,6 +300,27 @@ describe("ModelMetricsPanel", () => {
         "差距的區間沒有整個大於 0：沒有證據顯示分數高的 Setup 事後的結果比較好。",
       );
     });
+
+    test("says the ranking is backwards when the whole interval of the gap is below zero", async () => {
+      const selection = CLASSIFICATION_METRICS.selection;
+      if (!selection?.lift) {
+        throw new Error("測試資料必須有排序結果的差距");
+      }
+      await renderReport({
+        ...CLASSIFICATION_METRICS,
+        selection: {
+          ...selection,
+          lift: { ...selection.lift, mean: -0.4, low: -0.7, high: -0.1, is_positive: false },
+        },
+      });
+
+      const section = screen.getByRole("heading", { name: "依分數排序的結果 Selection" })
+        .parentElement;
+      expect(section?.textContent).toContain(
+        "差距的區間整個小於 0：在這段資料上，分數高的 Setup 事後的平均淨 R 反而比全部的低，這個分數的排序方向是反的。",
+      );
+      expect(section?.textContent).not.toContain("沒有證據顯示");
+    });
   });
 
   describe("a regression model", () => {

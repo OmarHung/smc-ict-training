@@ -98,6 +98,19 @@ describe("ModelActivation", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  test("moves the keyboard focus to the confirmation, and back to the button when it is cancelled", async () => {
+    const user = userEvent.setup();
+    renderActivation(CLASSIFICATION_DETAIL);
+
+    await user.click(screen.getByRole("button", { name: "啟用這個模型" }));
+
+    // 焦點在確認區塊本身，不在「確定」按鈕上：連按兩次 Enter 不會直接送出
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: "確認" }));
+    await user.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "啟用這個模型" }));
+  });
+
   test("sends nothing and goes back to the button when the confirmation is cancelled", async () => {
     const user = userEvent.setup();
     const fetchMock = renderActivation(CLASSIFICATION_DETAIL, {

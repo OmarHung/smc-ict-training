@@ -112,7 +112,8 @@ const STATUS_COLUMNS: readonly DataTableColumn<Model>[] = [
   },
   {
     id: "gates",
-    header: "啟用檢查",
+    // 啟用時後端會再檢查一次（多了訓練流程與套件版本），所以這裡標明是登錄當下的結果
+    header: "啟用檢查（登錄當下）",
     render: (model) =>
       model.gates_passed ? (
         <StatusBadge label="通過" tone="positive" />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { Card } from "@/components/Card";
@@ -41,11 +41,27 @@ function ChooseModelHint() {
 
 /** 選了模型就是它的完整內容；還沒有選時是一段說明。 */
 function SelectedModel({ modelId }: { modelId: string | null }) {
-  if (modelId === null) {
-    return <ChooseModelHint />;
-  }
-  // 換模型時整個重來：預測的切分、頁數與啟用的確認都不帶到另一個模型。
-  return <ModelDetail key={modelId} modelId={modelId} />;
+  const container = useRef<HTMLDivElement>(null);
+
+  // 明細在頁面最下方：選了模型就把它捲進畫面並把焦點移過去，
+  // 否則按了「檢視」畫面上看不出任何變化（鍵盤與螢幕閱讀器也不知道內容出現在哪裡）。
+  useEffect(() => {
+    if (modelId !== null) {
+      container.current?.scrollIntoView({ block: "start" });
+      container.current?.focus({ preventScroll: true });
+    }
+  }, [modelId]);
+
+  return (
+    <div className="focus:outline-none" data-testid="selected-model" ref={container} tabIndex={-1}>
+      {modelId === null ? (
+        <ChooseModelHint />
+      ) : (
+        // 換模型時整個重來：預測的切分、頁數與啟用的確認都不帶到另一個模型。
+        <ModelDetail key={modelId} modelId={modelId} />
+      )}
+    </div>
+  );
 }
 
 /**

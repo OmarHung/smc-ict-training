@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { fireEvent, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -268,6 +269,37 @@ describe("TrainingForm", () => {
     renderForm();
 
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("drops the chosen dataset version when it disappears from the list, instead of sending it", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubBackend({ [TRAINING_PATHS.jobs]: successResponse(PENDING_JOB, 202) });
+    const client = new QueryClient();
+    const form = (datasets: ResourceView<readonly DatasetVersion[]>) => (
+      <QueryClientProvider client={client}>
+        <TrainingForm
+          datasetsView={datasets}
+          onRetryDatasets={vi.fn()}
+          onRetryOptions={vi.fn()}
+          optionsView={OPTIONS}
+        />
+      </QueryClientProvider>
+    );
+    const other: DatasetVersion = {
+      ...BUILT_VERSION,
+      id: "0b7c2f4e-93aa-4c1d-8e55-6f1d2a3b4c5d",
+      version: BUILT_VERSION.version + 1,
+    };
+    const view = render(form({ kind: "ready", data: [BUILT_VERSION, other], refreshError: null }));
+    await fillMinimal(user);
+
+    // 重新整理之後，選好的那個版本已經不在清單裡
+    view.rerender(form({ kind: "ready", data: [other], refreshError: null }));
+    await user.click(submitButton());
+
+    expect(screen.getByLabelText<HTMLSelectElement>(DATASET_LABEL).value).toBe("");
+    expect(alerts()).toEqual(["請選擇資料集版本。"]);
+    expect(sentBodies(fetchMock)).toEqual([]);
   });
 
   test("points out every missing field and sends nothing when an empty form is submitted", async () => {

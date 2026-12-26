@@ -4,6 +4,8 @@ import { EMPTY_VALUE, formatDecimal } from "@/lib/format";
 import { describeSplit } from "@/lib/setupLabels";
 import type { Contribution, Prediction, TrainingTask } from "@/types/training";
 
+import type { ProbabilitySuffixes } from "./predictionColumns";
+import type { TpCalibration } from "./predictionQuery";
 import { formatMetric, formatProbability, formatSignedMetric } from "./trainingFormat";
 import { describeExplanationUnit } from "./trainingLabels";
 
@@ -13,29 +15,57 @@ const EXPLAINED_SPLIT = "test";
 const CELL = "py-1.5 pr-6 align-baseline";
 const HEADER_CELL = `${CELL} text-left font-normal`;
 
-function listFacts(prediction: Prediction, task: TrainingTask): Fact[] {
+function listFacts(
+  prediction: Prediction,
+  task: TrainingTask,
+  { suffix, tpSuffix }: ProbabilitySuffixes,
+): Fact[] {
   const shared: Fact[] = [
     { label: "Setup 編號", value: prediction.setup_id },
     { label: "切分", value: describeSplit(prediction.split) },
-    {
-      label:
-        task === "classification"
-          ? "排序分數 setup_score（停利機率）"
-          : "排序分數 setup_score（預期的淨 R）",
-      value: formatMetric(prediction.setup_score),
-    },
   ];
   if (task !== "classification") {
-    return shared;
+    return [
+      ...shared,
+      {
+        label: "排序分數 setup_score（預期的淨 R）",
+        value: formatMetric(prediction.setup_score),
+      },
+    ];
   }
+  // 分類模型的排序分數就是表格裡的停利機率：用同一個單位、同一個校準註記
   return [
     ...shared,
-    { label: "風險分數 risk_score（停損機率）", value: formatProbability(prediction.risk_score) },
+    {
+      label: `排序分數 setup_score：停利機率${tpSuffix}`,
+      value: formatProbability(prediction.setup_score),
+    },
+    {
+      label: `風險分數 risk_score：停損機率${suffix}`,
+      value: formatProbability(prediction.risk_score),
+    },
     {
       label: "確定程度 confidence（1 − 正規化的熵）",
       value: formatMetric(prediction.confidence),
     },
   ];
+}
+
+/**
+ * 貢獻的正負號代表什麼。SHAP 解釋的是**校準之前**的模型輸出，畫面上的停利機率卻可能是校準後的；
+ * 校準把排序反過來時，正的貢獻會讓畫面上的機率變低，不說清楚會被讀反。
+ */
+function describeContributionSign(task: TrainingTask, tpCalibration: TpCalibration): string {
+  if (task !== "classification") {
+    return "正值表示那個特徵把這一筆的預測值往上推。";
+  }
+  if (tpCalibration === "raw") {
+    return "正值表示那個特徵把這一筆的分數往上推。";
+  }
+  const beforeCalibration = "貢獻解釋的是校準之前的模型輸出：正值表示那個特徵把校準前的分數往上推。";
+  return tpCalibration === "inverted"
+    ? `${beforeCalibration}這個模型停利類別的校準斜率是負的，所以正的貢獻反而讓上面的停利機率（校準後）變低。`
+    : beforeCalibration;
 }
 
 /** 這筆樣本為什麼沒有貢獻：不是測試集的本來就沒有，測試集的則是沒有被解釋到。 */
@@ -49,15 +79,17 @@ type ContributionTableProps = {
   contributions: readonly Contribution[];
   /** 貢獻的單位（模型解釋的 `unit`）；不知道時是 null。 */
   unit: string | null;
+  /** 貢獻的正負號代表什麼（見 `describeContributionSign`）。 */
+  signNote: string;
 };
 
-function ContributionTable({ contributions, unit }: ContributionTableProps) {
+function ContributionTable({ contributions, unit, signNote }: ContributionTableProps) {
   return (
     <>
       <p className="text-small text-muted">
         只列出這一筆貢獻絕對值最大的幾個特徵
         {unit === null ? "" : `，單位是${describeExplanationUnit(unit)}`}
-        。正值表示那個特徵把這一筆的分數往上推。這是模型的依據，不是結果的原因。
+        。{signNote}這是模型的依據，不是結果的原因。
       </p>
       <table aria-label="各特徵的貢獻" className="w-fit border-collapse">
         <thead>
@@ -96,16 +128,27 @@ type PredictionDetailProps = {
   prediction: Prediction;
   task: TrainingTask;
   unit: string | null;
+  /** 停利機率與模型原始輸出之間的關係（分類模型才有意義）。 */
+  tpCalibration: TpCalibration;
+  /** 機率的校準註記（「（校準後）」或「（未校準）」；不知道時是空字串）。 */
+  suffixes: ProbabilitySuffixes;
 };
 
 /** 一筆預測展開之後的內容：分數，以及（測試集才有的）各特徵的貢獻。 */
-export function PredictionDetail({ id, prediction, task, unit }: PredictionDetailProps) {
+export function PredictionDetail({
+  id,
+  prediction,
+  task,
+  unit,
+  tpCalibration,
+  suffixes,
+}: PredictionDetailProps) {
   const { contributions } = prediction;
 
   return (
     <div className="flex flex-col gap-4 rounded-chip bg-ground p-4" id={id}>
       <DetailSection heading="h4" title="這筆預測">
-        <FactList facts={listFacts(prediction, task)} />
+        <FactList facts={listFacts(prediction, task, suffixes)} />
       </DetailSection>
       <DetailSection heading="h4" title="各特徵的貢獻 SHAP">
         {contributions === null ? (
@@ -113,7 +156,11 @@ export function PredictionDetail({ id, prediction, task, unit }: PredictionDetai
         ) : contributions.length === 0 ? (
           <p className="text-muted">後端沒有回報這一筆的任何貢獻。</p>
         ) : (
-          <ContributionTable contributions={contributions} unit={unit} />
+          <ContributionTable
+            contributions={contributions}
+            signNote={describeContributionSign(task, tpCalibration)}
+            unit={unit}
+          />
         )}
       </DetailSection>
     </div>

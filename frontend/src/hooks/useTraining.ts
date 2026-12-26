@@ -85,10 +85,16 @@ export function useTrainingJobs(): UseQueryResult<TrainingJob[]> {
   });
 }
 
-/** 訓練完成後，內容會跟著改變的查詢：成功的訓練會登錄一個新的模型。 */
-const QUERIES_CHANGED_BY_TRAINING = [TRAINING_QUERY_KEYS.modelLists] as const;
+/**
+ * 訓練完成後，內容會跟著改變的查詢：成功的訓練會登錄一個新的模型，
+ * 同一個資料集上其他模型的明細也會變（測試集被重複使用的次數）。
+ */
+const QUERIES_CHANGED_BY_TRAINING = [
+  TRAINING_QUERY_KEYS.modelLists,
+  TRAINING_QUERY_KEYS.modelDetails,
+] as const;
 
-/** 訓練從「進行中」變成「全部結束」時，讓模型清單重新取得。 */
+/** 訓練從「進行中」變成「全部結束」時，讓模型清單與已經開著的模型明細重新取得。 */
 export function useRefreshWhenTrainingSettles(isTrainingActive: boolean): void {
   useInvalidateWhenSettled(isTrainingActive, QUERIES_CHANGED_BY_TRAINING);
 }

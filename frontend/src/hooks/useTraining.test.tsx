@@ -153,12 +153,16 @@ describe("useRefreshWhenTrainingSettles", () => {
     return { ...hook, invalidatedKeys };
   }
 
-  test("refreshes every model list once the last training finishes", () => {
+  test("refreshes every model list and open model detail once the last training finishes", () => {
     const { rerender, invalidatedKeys } = renderSettleHook(true);
 
     rerender({ isActive: false });
 
-    expect(invalidatedKeys()).toEqual([TRAINING_QUERY_KEYS.modelLists]);
+    // 明細也要重新取得：同一個資料集多了一個模型，其他模型的「測試集已重複使用幾次」會變
+    expect(invalidatedKeys()).toEqual([
+      TRAINING_QUERY_KEYS.modelLists,
+      TRAINING_QUERY_KEYS.modelDetails,
+    ]);
   });
 
   test("does nothing while no training has been in progress", () => {

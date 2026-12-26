@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 import { Button } from "@/components/Button";
 import { Field } from "@/components/Field";
 import { SelectField } from "@/components/SelectField";
@@ -37,6 +39,18 @@ export function DatasetVersionField({
   onChange,
   onRetry,
 }: DatasetVersionFieldProps) {
+  // 選好的版本後來從清單消失（被刪掉、或不再是建好的狀態）：把選擇清掉，
+  // 否則畫面顯示「請選擇」，送出的卻是那個已經不存在的版本。
+  const isChoiceGone =
+    view.kind === "ready" &&
+    value !== "" &&
+    !listUsableVersions(view.data).some((version) => version.id === value);
+  useEffect(() => {
+    if (isChoiceGone) {
+      onChange("");
+    }
+  }, [isChoiceGone, onChange]);
+
   if (view.kind === "loading") {
     return (
       <Field legend={LEGEND}>
@@ -75,7 +89,7 @@ export function DatasetVersionField({
       label={LEGEND}
       onChange={onChange}
       options={versions.map((version) => ({ value: version.id, label: describeOption(version) }))}
-      value={versions.some((version) => version.id === value) ? value : ""}
+      value={isChoiceGone ? "" : value}
     />
   );
 }

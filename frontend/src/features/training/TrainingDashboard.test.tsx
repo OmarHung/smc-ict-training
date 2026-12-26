@@ -298,6 +298,20 @@ describe("TrainingDashboard model detail", () => {
     expect(jobsPanel().getByRole("button", { name: "檢視中" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  test("brings the detail into view and moves the focus to it when a model is picked", async () => {
+    const user = userEvent.setup();
+    await renderOnline({ ...ONLINE, ...CLASSIFICATION_ROUTES });
+    const detail = screen.getByTestId("selected-model");
+    const scrollIntoView = vi.spyOn(detail, "scrollIntoView");
+    // 還沒有選模型時不搶焦點、也不捲動：頁面一打開就跳到最下方會很奇怪
+    expect(document.activeElement).not.toBe(detail);
+
+    await user.click(modelsPanel().getAllByRole("button", { name: "檢視" })[1]);
+
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledOnce());
+    expect(document.activeElement).toBe(detail);
+  });
+
   test("jumps from a finished job to the model it trained", async () => {
     const user = userEvent.setup();
     const fetchMock = await renderOnline({ ...ONLINE, ...CLASSIFICATION_ROUTES });

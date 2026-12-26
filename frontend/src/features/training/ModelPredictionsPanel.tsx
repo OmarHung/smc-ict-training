@@ -8,7 +8,7 @@ import { DataTable } from "@/components/DataTable";
 import { ErrorState } from "@/components/ErrorState";
 import { Pagination } from "@/components/Pagination";
 import { StaleNotice } from "@/components/StaleNotice";
-import { useModelPredictions } from "@/hooks/useModels";
+import { useModelMetrics, useModelPredictions } from "@/hooks/useModels";
 import { toggleMember } from "@/lib/collections";
 import { toResourceView } from "@/lib/resourceView";
 import { describeSplit } from "@/lib/setupLabels";
@@ -30,6 +30,8 @@ import {
   DEFAULT_PREDICTION_SPLIT,
   describeProbabilityKind,
   PREDICTION_PAGE_SIZE,
+  type ProbabilityKind,
+  readTpRule,
 } from "./predictionQuery";
 import { readCalibrationMethod } from "./training";
 
@@ -63,28 +65,39 @@ function usePredictionTable() {
 }
 
 /** 模型輸出的是什麼：分類是三種結果的機率（標明是否校準），Expected R 是各目標的預測值。 */
-function describeOutputs(model: ModelDetail): string {
+function describeOutputs(model: ModelDetail, kind: ProbabilityKind): string {
   if (model.task !== "classification") {
     return "模型輸出的是各目標的預測值，單位是 R（持有 K 線數除外）。這是模型的估計，不是保證的結果。";
   }
-  const { note } = describeProbabilityKind(readCalibrationMethod(model.spec));
-  return `模型輸出的是停利、停損、逾時三種結果的機率。${note}`;
+  return `模型輸出的是停利、停損、逾時三種結果的機率。${kind.note}`;
+}
+
+/**
+ * 這個模型的機率是哪一種。校準方法記在模型的設定裡；停利類別實際套用的函式在評估報告裡
+ * （與評估報告的卡片共用同一份查詢）。報告還沒回來或取不到時，只依校準方法判斷。
+ */
+function useProbabilityKind(model: ModelDetail): ProbabilityKind {
+  const metrics = useModelMetrics(model.id);
+  return describeProbabilityKind(
+    readCalibrationMethod(model.spec),
+    readTpRule(metrics.data?.calibration),
+  );
 }
 
 type PredictionTableState = ReturnType<typeof usePredictionTable>;
 
 type PredictionRowsProps = {
   model: ModelDetail;
+  kind: ProbabilityKind;
   table: PredictionTableState;
   /** 這一頁的預測；還在載入時為 null。 */
   rows: readonly Prediction[] | null;
 };
 
 /** 預測的表格：欄位依模型的種類而不同，展開的列下方是那一筆的明細。 */
-function PredictionRows({ model, table, rows }: PredictionRowsProps) {
-  const { suffix } = describeProbabilityKind(readCalibrationMethod(model.spec));
+function PredictionRows({ model, kind, table, rows }: PredictionRowsProps) {
   const columns = [
-    ...buildPredictionColumns(model.task, suffix),
+    ...buildPredictionColumns(model.task, kind),
     buildPredictionDetailColumn(table.expanded, table.toggleRow),
   ];
   const renderDetail = (prediction: Prediction) =>
@@ -93,6 +106,8 @@ function PredictionRows({ model, table, rows }: PredictionRowsProps) {
         id={predictionDetailId(prediction)}
         prediction={prediction}
         task={model.task}
+        suffixes={kind}
+        tpCalibration={kind.tpCalibration}
         unit={model.explanation.unit}
       />
     ) : null;
@@ -118,6 +133,7 @@ function PredictionRows({ model, table, rows }: PredictionRowsProps) {
 export function ModelPredictionsPanel({ model }: { model: ModelDetail }) {
   const table = usePredictionTable();
   const query = useModelPredictions(model.id, buildPredictionQuery(table.split, table.offset));
+  const kind = useProbabilityKind(model);
   const view = toResourceView(query, "keep");
   const page = view.kind === "ready" ? view.data : null;
 
@@ -133,7 +149,7 @@ export function ModelPredictionsPanel({ model }: { model: ModelDetail }) {
           selected={[table.split]}
           type="radio"
         />
-        <p className="text-small text-muted">{describeOutputs(model)}</p>
+        <p className="text-small text-muted">{describeOutputs(model, kind)}</p>
         <p className="text-small text-muted">{ACTUAL_NOTE}</p>
       </div>
       {view.kind === "error" ? (
@@ -144,7 +160,12 @@ export function ModelPredictionsPanel({ model }: { model: ModelDetail }) {
           title="無法取得這個模型的預測"
         />
       ) : (
-        <PredictionRows model={model} rows={page === null ? null : page.data} table={table} />
+        <PredictionRows
+          kind={kind}
+          model={model}
+          rows={page === null ? null : page.data}
+          table={table}
+        />
       )}
       {page !== null && (
         <Pagination

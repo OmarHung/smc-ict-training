@@ -76,6 +76,28 @@ describe("DataTable", () => {
     expect(screen.getAllByRole("cell", { name: "apple" })[0].className).not.toContain("sticky");
   });
 
+  test("pins the same column in the loading rows so the layout does not jump when data arrives", () => {
+    const { container } = render(
+      <DataTable
+        columns={[...COLUMNS, { id: "open", header: "操作", isPinned: true, render: () => "開啟" }]}
+        emptyMessage="沒有水果。"
+        getRowKey={(fruit) => fruit.name}
+        label="水果"
+        minWidthClass="min-w-160"
+        rows={null}
+        skeletonRowCount={2}
+      />,
+    );
+
+    const rows = [...container.querySelectorAll("tbody tr")];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const cells = [...row.querySelectorAll("td")];
+      expect(cells.at(-1)?.className).toContain("sticky right-0 bg-surface");
+      expect(cells[0].className).not.toContain("sticky");
+    }
+  });
+
   test("names the scrollable area and lets the keyboard reach it", () => {
     renderTable(FRUITS);
 
