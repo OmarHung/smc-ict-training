@@ -35,7 +35,7 @@ from tests.fixtures.bars import random_walk_bars
 
 MODEL_ID = "11111111-1111-4111-8111-111111111111"
 REVIEW_ID = "22222222-2222-4222-8222-222222222222"
-# 以下的值由加入 LLM_HYBRID 之前的程式（commit 40f7989）算出
+# 以下的值由加入 LLM_HYBRID 之前的程式（commit 9a97b36）算出
 V1_CHECKSUMS = {
     ("limit", False): "a23c6b864e7dc29ab8ab7033cde207aa2c1fcb8c755673b33884b30c249c0986",
     ("limit", True): "5fed57c28496c419926905a16ddffb147d462640e70ce54c4e928a048b39bc23",

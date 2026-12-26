@@ -1,6 +1,6 @@
 # V2 差異分析（Gap Analysis）
 
-> 稽核日期：2026-12-26。稽核對象：commit `40f7989`（V1 Phase 1–7 完成）。
+> 稽核日期：2026-12-26。稽核對象：commit `9a97b36`（V1 Phase 1–7 完成）。
 > 規格：[`SMC-ICT-Autonomous-Trading-AI-V2.md`](../SMC-ICT-Autonomous-Trading-AI-V2.md)（以下以「§」標示它的章節）。
 > 這份文件記錄的是**稽核當時**的狀態；V2 開發之後的現況見 [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md)。
 
