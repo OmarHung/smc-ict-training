@@ -13,6 +13,7 @@ const COLLECTION = "資料收集 Collection";
 const CHART = "K 線圖 Chart";
 const ANALYSIS = "SMC / ICT 分析 Analysis";
 const DATASETS = "資料集 Datasets";
+const TRAINING = "訓練與模型 Models";
 
 function currentPages(): (string | null)[] {
   return screen
@@ -32,6 +33,7 @@ describe("SidebarNavView", () => {
       [CHART, "/market/chart"],
       [ANALYSIS, "/analysis"],
       [DATASETS, "/datasets"],
+      [TRAINING, "/training"],
     ]);
   });
 
@@ -47,12 +49,19 @@ describe("SidebarNavView", () => {
     expect(screen.getByRole("heading", { name: "訓練資料 Training Data" })).toBeTruthy();
   });
 
+  test("puts the training page under the model training heading", () => {
+    render(<SidebarNavView activePath="/" />);
+
+    expect(screen.getByRole("heading", { name: "模型訓練 Model Training" })).toBeTruthy();
+  });
+
   test.each([
     ["/", OVERVIEW],
     ["/market", COLLECTION],
     ["/market/chart", CHART],
     ["/analysis", ANALYSIS],
     ["/datasets", DATASETS],
+    ["/training", TRAINING],
   ])("marks only the page that is open for %s", (activePath, expected) => {
     render(<SidebarNavView activePath={activePath} />);
 

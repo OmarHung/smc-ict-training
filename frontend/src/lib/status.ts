@@ -7,6 +7,7 @@ import type {
   ModuleStatus,
   OverallStatus,
 } from "@/types/system";
+import type { TrainingJobStatus } from "@/types/training";
 
 import type { ResourceView } from "./resourceView";
 
@@ -64,6 +65,10 @@ export const ANALYSIS_RUN_STATUS_PRESENTATION: Record<AnalysisRunStatus, StatusP
 
 /** 資料集的建置也是同一種背景工作，狀態的呈現方式相同。 */
 export const DATASET_STATUS_PRESENTATION: Record<DatasetStatus, StatusPresentation> =
+  SYNC_JOB_STATUS_PRESENTATION;
+
+/** 模型訓練也是同一種背景工作，狀態的呈現方式相同。 */
+export const TRAINING_JOB_STATUS_PRESENTATION: Record<TrainingJobStatus, StatusPresentation> =
   SYNC_JOB_STATUS_PRESENTATION;
 
 /** 連不上後端時一律視為離線，不沿用上一次成功的結果。 */

@@ -156,6 +156,7 @@ function buildActionColumn(
     id: "actions",
     header: "明細",
     align: "right",
+    isPinned: true,
     render: (version) => {
       const isSelected = version.id === selectedId;
       return (

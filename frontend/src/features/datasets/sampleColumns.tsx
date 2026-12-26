@@ -94,6 +94,7 @@ export function buildDetailColumn(
     id: "detail",
     header: "明細",
     align: "right",
+    isPinned: true,
     render: (sample) => {
       const isExpanded = expanded.has(sample.setup_id);
       return (

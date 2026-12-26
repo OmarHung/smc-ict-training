@@ -53,6 +53,29 @@ describe("DataTable", () => {
     expect(countHeader.className).toContain("text-right");
   });
 
+  test("keeps a pinned column in view while the table scrolls sideways", () => {
+    render(
+      <DataTable
+        columns={[...COLUMNS, { id: "open", header: "操作", isPinned: true, render: () => "開啟" }]}
+        emptyMessage="沒有水果。"
+        getRowKey={(fruit) => fruit.name}
+        label="水果"
+        minWidthClass="min-w-160"
+        rows={FRUITS}
+        skeletonRowCount={4}
+      />,
+    );
+
+    const pinnedHeader = screen.getByRole("columnheader", { name: "操作" });
+    const pinnedCells = screen.getAllByRole("cell", { name: "開啟" });
+    for (const cell of [pinnedHeader, ...pinnedCells]) {
+      // 固定在右邊，並且有底色蓋住捲到它下面的欄位
+      expect(cell.className).toContain("sticky right-0 bg-surface");
+    }
+    expect(screen.getByRole("columnheader", { name: "名稱" }).className).not.toContain("sticky");
+    expect(screen.getAllByRole("cell", { name: "apple" })[0].className).not.toContain("sticky");
+  });
+
   test("names the scrollable area and lets the keyboard reach it", () => {
     renderTable(FRUITS);
 

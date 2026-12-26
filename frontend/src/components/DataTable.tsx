@@ -7,6 +7,8 @@ export interface DataTableColumn<Row> {
   header: string;
   /** 數字欄靠右對齊，位數才會上下對齊。 */
   align?: "left" | "right";
+  /** 表格比容器寬、要水平捲動時，這一欄固定在右邊不跟著捲走（放操作按鈕的最後一欄）。 */
+  isPinned?: boolean;
   render: (row: Row) => ReactNode;
 }
 
@@ -40,6 +42,13 @@ function alignment(align: DataTableColumn<unknown>["align"]): string {
   return align === "right" ? "text-right" : "text-left";
 }
 
+/** 固定在右邊的欄位：底色與卡片相同，蓋住捲到它下面的欄位；左邊留間距，內容不會貼在一起。 */
+const PINNED_CELL = "sticky right-0 bg-surface pl-4";
+
+function pinning(isPinned: DataTableColumn<unknown>["isPinned"]): string {
+  return isPinned === true ? PINNED_CELL : "";
+}
+
 type SkeletonRowsProps = {
   rowCount: number;
   columnCount: number;
@@ -62,7 +71,7 @@ function HeaderRow<Row>({ columns }: { columns: readonly DataTableColumn<Row>[] 
     <tr className="text-small text-muted">
       {columns.map((column, index) => (
         <th
-          className={`${HEADER_CELL} ${alignment(column.align)} ${edgePadding(index, columns.length)}`}
+          className={`${HEADER_CELL} ${alignment(column.align)} ${edgePadding(index, columns.length)} ${pinning(column.isPinned)}`}
           key={column.id}
           scope="col"
         >
@@ -88,7 +97,7 @@ function DataRow<Row>({ row, columns, renderDetail }: DataRowProps<Row>) {
       <tr className="border-t border-rule">
         {columns.map((column, index) => (
           <td
-            className={`${BODY_CELL} ${alignment(column.align)} ${edgePadding(index, columns.length)}`}
+            className={`${BODY_CELL} ${alignment(column.align)} ${edgePadding(index, columns.length)} ${pinning(column.isPinned)}`}
             key={column.id}
           >
             {column.render(row)}

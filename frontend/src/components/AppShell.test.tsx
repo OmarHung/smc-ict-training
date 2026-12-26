@@ -113,6 +113,7 @@ describe("AppShell", () => {
       "K 線圖 Chart",
       "SMC / ICT 分析 Analysis",
       "資料集 Datasets",
+      "訓練與模型 Models",
     ]);
   });
 

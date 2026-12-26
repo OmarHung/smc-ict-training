@@ -81,10 +81,18 @@ describe("navigation config", () => {
     ]);
   });
 
+  test("lists the training page under the model training section", () => {
+    const models = NAV_SECTIONS.find((section) => section.title === "模型訓練 Model Training");
+
+    expect(models?.items.map(({ href, label }) => [href, label])).toEqual([
+      ["/training", "訓練與模型 Models"],
+    ]);
+  });
+
   test("lists every page exactly once", () => {
     const hrefs = NAV_ITEMS.map((item) => item.href);
 
-    expect(hrefs).toEqual(["/", "/market", "/market/chart", "/analysis", "/datasets"]);
+    expect(hrefs).toEqual(["/", "/market", "/market/chart", "/analysis", "/datasets", "/training"]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
@@ -101,5 +109,10 @@ describe("navigation config", () => {
   test("sends the setup and dataset module to the datasets page", () => {
     expect(MODULE_ROUTES.setup_dataset).toBe("/datasets");
     expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.setup_dataset);
+  });
+
+  test("sends the model training module to the training page", () => {
+    expect(MODULE_ROUTES.ml_training).toBe("/training");
+    expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.ml_training);
   });
 });

@@ -15,6 +15,9 @@
   （進行中的會自動更新，失敗的可以重新執行）。
 - 「資料集 Datasets」（`/datasets`）：建立資料集的表單、版本清單（建置中的會自動更新，失敗的可以重新建置）、
   版本明細（來源與版本、品質檢查、來源資料、統計、樣本）、匯出 CSV / Parquet。
+- 「模型訓練 Model Training」（`/training`）：建立訓練工作的表單、訓練工作清單（進行中的會自動更新，失敗的可以重新執行）、
+  模型版本比較（測試集上與基準的比較）、模型明細（結論與警告、啟用 / 停用、評估報告與校準曲線、
+  模型解釋 SHAP、預測、來源與可追溯性）。
 
 畫面上的每個值都來自後端 API；後端連不上時各區塊顯示錯誤狀態，不會填入預設數字。
 
@@ -96,11 +99,14 @@ src/
 │   └── overlay/          分析疊加：圖層、結果查詢、圖形（marker 與 canvas）、點選的命中判定與明細
 ├── features/analysis/    SMC / ICT 分析頁：快照、建立分析的表單、分析紀錄與明細
 ├── features/datasets/    資料集頁：建立表單、版本清單、版本明細、品質檢查、統計、樣本與樣本明細、匯出
+├── features/training/    模型訓練頁：建立表單、訓練工作、模型版本、模型明細（結論、啟用、評估報告、
+│                         校準曲線、模型解釋、預測、來源）
 ├── hooks/                useHealth（每 10 秒輪詢）、useSystemInfo、useMarketData、useSyncJobs、useRequestSync、
 │                         useAnalysisRuns、useAnalysisSnapshot、useRequestAnalysis、useRetryAnalysis、
-│                         useDatasets、useRequestDatasetBuild、useRetryDatasetBuild、useDatasetExport
+│                         useDatasets、useRequestDatasetBuild、useRetryDatasetBuild、useDatasetExport、
+│                         useTraining、useModels、useRequestTraining、useRetryTraining、useModelActivation
 ├── services/             apiClient（envelope 解析、檔案下載）、systemApi、marketApi、analysisApi、datasetApi、
-│                         proxy/（伺服器端）
+│                         trainingApi、proxy/（伺服器端）
 ├── lib/                  格式化、狀態對應、查詢狀態轉換、Setup 的文字說明、把檔案交給瀏覽器儲存等函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具
@@ -186,6 +192,41 @@ scripts/                  build 之後複製靜態檔、本機啟動 standalone 
 - 匯出只能選切分；API 的 `start` / `end` 參數（依成立時間分批）畫面上沒有。
 - 沒有刪除資料集的功能（後端也沒有這個 API）。
 
+### 模型訓練頁
+
+- 建立表單送出 `POST /training/jobs`。可以選的演算法、超參數的範圍與預設值、校準方法都來自 `/training/options`；
+  資料集版本只列出建好的（`status = succeeded`）。這個環境沒有安裝的演算法不能選，並顯示後端回報的原因。
+  超參數留白就使用後端的預設值；填了的值先在瀏覽器檢查範圍，後端回 422 時原樣顯示每個欄位的錯誤。
+- 訓練工作在有工作等待或訓練中時每 2 秒更新一次，全部結束時模型清單會重新取得。
+  還沒有成功的工作可以重新執行（`POST /training/jobs/{id}/retry`）；成功的可以跳到它訓練出來的模型。
+- 模型版本的清單先列結論（與基準比較、啟用檢查、使用中），再列數字，表格比畫面寬時不用往右捲就看得到結論。
+  每個數字都是測試集上的：樣本數、模型與基準的損失、改善與 95% 信賴區間、ECE、排序能力。
+  只有後端判定「明確比基準好」（整個區間大於 0）才標示比基準好；區間包含 0 就直接寫「沒有比基準好」。
+  測試集少於啟用門檻（`/training/options` 的 `gates.min_test_samples`）的模型另外標示。
+  「使用中的模型」另外查詢 `GET /models?is_active=true`，不受清單的篩選影響。
+- 模型的輸出一律稱為停利 / 停損 / 逾時的**機率**，並標明是校準後的還是未校準的（依模型設定裡的 `calibration`）。
+- 評估報告（`GET /models/{id}/metrics`）：各切分的指標（校準前、校準後、基準排在相鄰的列）、與基準的比較、
+  校準曲線（Reliability Diagram，行內 SVG；校準前與校準後畫在一起，每一格的樣本數在圖下方的表格裡）、
+  依分數排序的結果（`selection`）。報告裡缺少的部分各自寫「沒有資料」。
+  基準寫明種類：有校準的模型是「訓練集的比例經過同樣的校準」，這時另外列出訓練集的比例；
+  ECE 旁邊列出它的抽樣雜訊（`calibration_noise_tp`）。訓練流程 1.0.0 的報告沒有這兩項，照樣可以顯示。
+- 模型解釋（`explanation`）：整體、依 Setup 定義、偏向停損 / 虧損三段，後端附的說明原樣顯示。
+  SHAP 只描述模型的輸出依據哪些特徵，不是價格變動或盈虧的原因。
+- 預測每頁 25 筆，可以換訓練 / 驗證 / 測試三段（預設測試集）；「實際結果」與「實際淨 R」標明是事後資訊。
+  展開一列可以看分數；只有測試集裡被解釋到的樣本有各特徵的貢獻。
+- 啟用與停用都要再按一次確認。後端每次啟用都重新檢查門檻，拒絕時（409 `MODEL_GATES_FAILED`）
+  列出 `error.details.checks` 裡每一項沒有通過的檢查與原因；之後模型清單與明細會重新取得。
+
+目前的限制：
+
+- 訓練工作與模型清單只取後端預設的筆數（最新的 50 個），沒有分頁；模型清單只能依種類篩選（API 另有 `name`）。
+- 沒有顯示混淆矩陣（`confusion_matrix`）與 `uncalibrated_skill`；校準曲線只畫停利機率的
+  （後端只提供這一個類別的曲線），擠在一起的樣本數標籤會與線重疊。
+- 啟用按鈕在檢查沒有通過時仍然可以按；後端會拒絕並列出原因。
+- 預測不能三段一起看，也不能排序或依定義篩選；順序是後端的（排序分數由高到低）。
+- 正在看哪一個模型、清單的篩選都不保存在網址上，重新整理頁面會回到沒有選的狀態。
+- 沒有刪除訓練工作或模型的功能（後端也沒有這個 API）。
+
 ## 視覺規範
 
 Design tokens 集中在 `src/app/globals.css` 的 `@theme`（顏色、字級、圓角、間距），元件只使用這些 token。
@@ -194,6 +235,7 @@ Design tokens 集中在 `src/app/globals.css` 的 `@theme`（顏色、字級、�
 - 綠色與紅色只用在「正常 / 異常」這類狀態；模組的實作進度使用中性色與琥珀色。
 - 時間一律以 UTC 顯示。
 - 沒有值的地方顯示「—」，不用 0 代替。
+- 比容器寬的表格在卡片裡水平捲動；放操作按鈕的最後一欄固定在右邊（`DataTable` 欄位的 `isPinned`），不會被捲到看不見。
 
 ## 測試
 

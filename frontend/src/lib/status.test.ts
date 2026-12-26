@@ -11,6 +11,7 @@ import {
   resolveSystemStatus,
   SYNC_JOB_STATUS_PRESENTATION,
   SYSTEM_STATUS_PRESENTATION,
+  TRAINING_JOB_STATUS_PRESENTATION,
 } from "./status";
 
 describe("resolveSystemStatus", () => {
@@ -81,6 +82,10 @@ describe("market status presentation", () => {
 
   test("presents dataset builds the same way as the other background jobs", () => {
     expect(DATASET_STATUS_PRESENTATION).toEqual(SYNC_JOB_STATUS_PRESENTATION);
+  });
+
+  test("presents training jobs the same way as the other background jobs", () => {
+    expect(TRAINING_JOB_STATUS_PRESENTATION).toEqual(SYNC_JOB_STATUS_PRESENTATION);
   });
 
   test("presents analysis runs the same way as the other background jobs", () => {

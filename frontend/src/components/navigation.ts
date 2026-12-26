@@ -1,4 +1,11 @@
-import { CandlesIcon, DatabaseIcon, DatasetIcon, OverviewIcon, StructureIcon } from "./icons";
+import {
+  CandlesIcon,
+  DatabaseIcon,
+  DatasetIcon,
+  ModelIcon,
+  OverviewIcon,
+  StructureIcon,
+} from "./icons";
 
 /** 側邊欄的導覽設定。新增頁面時只需要改這個檔案。 */
 
@@ -35,6 +42,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     title: "訓練資料 Training Data",
     items: [{ href: "/datasets", label: "資料集 Datasets", Icon: DatasetIcon }],
   },
+  {
+    title: "模型訓練 Model Training",
+    items: [{ href: "/training", label: "訓練與模型 Models", Icon: ModelIcon }],
+  },
 ];
 
 /** 所有導覽項目，不分區段。 */
@@ -48,6 +59,7 @@ export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   market_data: "/market",
   smc_ict_rules: "/analysis",
   setup_dataset: "/datasets",
+  ml_training: "/training",
 };
 
 const ROOT_PATH = "/";

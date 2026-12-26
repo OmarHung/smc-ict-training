@@ -1,11 +1,4 @@
-import { formatCount } from "@/lib/format";
-import type {
-  LabelOutcome,
-  SampleQuery,
-  SamplesMeta,
-  SplitRole,
-  TradeDirection,
-} from "@/types/dataset";
+import type { LabelOutcome, SampleQuery, SplitRole, TradeDirection } from "@/types/dataset";
 
 /** 樣本表格一頁的筆數（後端的上限是 1000）。 */
 export const SAMPLE_PAGE_SIZE = 25;
@@ -42,22 +35,5 @@ export function buildSampleQuery(filters: SampleFilterValues, offset: number): S
   };
 }
 
-/**
- * 這一頁是第幾筆到第幾筆、符合條件的總共幾筆。
- *
- * @param rowCount 這一頁實際回傳的筆數（最後一頁可能不滿一頁）
- */
-export function describePage(meta: SamplesMeta, rowCount: number): string {
-  const total = `共 ${formatCount(meta.total)} 筆`;
-  if (rowCount === 0) {
-    return total;
-  }
-  const first = formatCount(meta.offset + 1);
-  const last = formatCount(meta.offset + rowCount);
-  return `第 ${first}–${last} 筆，${total}`;
-}
-
-/** 這一頁之後還有沒有資料。 */
-export function hasNextPage(meta: SamplesMeta): boolean {
-  return meta.offset + meta.limit < meta.total;
-}
+/** 分頁的說明與「還有沒有下一頁」和其他分頁表格共用。 */
+export { describePage, hasNextPage } from "@/lib/pagination";

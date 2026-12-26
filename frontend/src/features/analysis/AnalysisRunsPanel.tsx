@@ -155,6 +155,7 @@ function buildActionColumn(
     id: "detail",
     header: "明細",
     align: "right",
+    isPinned: true,
     render: (run) => {
       const isExpanded = expanded.has(run.id);
       return (

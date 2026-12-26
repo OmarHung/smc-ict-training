@@ -2,68 +2,28 @@
 
 import { useState } from "react";
 
-import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
 import { DataTable } from "@/components/DataTable";
 import { ErrorState } from "@/components/ErrorState";
+import { Pagination } from "@/components/Pagination";
 import { StaleNotice } from "@/components/StaleNotice";
 import { useDatasetSamples } from "@/hooks/useDatasets";
 import { toggleMember } from "@/lib/collections";
 import { toResourceView } from "@/lib/resourceView";
-import type { DatasetVersion, Sample, SamplesMeta } from "@/types/dataset";
+import type { DatasetVersion, Sample } from "@/types/dataset";
 
 import { buildDetailColumn, SAMPLE_COLUMNS, sampleDetailId } from "./sampleColumns";
 import { SampleDetail } from "./SampleDetail";
 import { SampleFilters } from "./SampleFilters";
 import {
   buildSampleQuery,
-  describePage,
   hasActiveFilters,
-  hasNextPage,
   INITIAL_SAMPLE_FILTERS,
   SAMPLE_PAGE_SIZE,
   type SampleFilterValues,
 } from "./sampleQuery";
 
 const SKELETON_ROW_COUNT = 5;
-
-type SamplePaginationProps = {
-  meta: SamplesMeta;
-  /** 這一頁實際有幾筆。 */
-  rowCount: number;
-  /** 新的一頁還沒回來：畫面上是上一頁的內容，先不能再換頁。 */
-  isUpdating: boolean;
-  onChange: (offset: number) => void;
-};
-
-/** 表格下方：這一頁是第幾筆到第幾筆、總共幾筆，以及上一頁 / 下一頁。 */
-function SamplePagination({ meta, rowCount, isUpdating, onChange }: SamplePaginationProps) {
-  const previousOffset = Math.max(0, meta.offset - SAMPLE_PAGE_SIZE);
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-rule px-card py-3">
-      <p aria-live="polite" className="figure text-small text-muted">
-        {describePage(meta, rowCount)}
-      </p>
-      <div className="flex items-center gap-6">
-        <Button
-          disabled={isUpdating || meta.offset === 0}
-          onClick={() => onChange(previousOffset)}
-          variant="text"
-        >
-          上一頁
-        </Button>
-        <Button
-          disabled={isUpdating || !hasNextPage(meta)}
-          onClick={() => onChange(meta.offset + SAMPLE_PAGE_SIZE)}
-          variant="text"
-        >
-          下一頁
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 /** 篩選條件、目前的頁數與展開的列。換篩選條件時回到第一頁。 */
 function useSampleTable() {
@@ -129,10 +89,11 @@ export function DatasetSamplesPanel({ version }: DatasetSamplesPanelProps) {
         />
       )}
       {page !== null && (
-        <SamplePagination
+        <Pagination
           isUpdating={query.isPlaceholderData}
           meta={page.meta}
           onChange={table.setOffset}
+          pageSize={SAMPLE_PAGE_SIZE}
           rowCount={page.data.length}
         />
       )}

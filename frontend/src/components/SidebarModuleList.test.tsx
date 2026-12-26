@@ -73,6 +73,20 @@ describe("SidebarModuleList", () => {
     expect(link.getAttribute("href")).toBe("/datasets");
   });
 
+  test("links the model training module to the training page once the backend reports it available", () => {
+    const training: ModuleInfo = {
+      key: "ml_training",
+      name: "ML Training Engine",
+      phase: 5,
+      status: "available",
+    };
+
+    render(<SidebarModuleList view={{ kind: "ready", data: [training], refreshError: null }} />);
+
+    const link = screen.getByRole("link", { name: /ML Training Engine/ });
+    expect(link.getAttribute("href")).toBe("/training");
+  });
+
   test("does not link a module that has a page but is not available yet", () => {
     const planned: ModuleInfo = { ...MARKET_DATA, status: "planned" };
 

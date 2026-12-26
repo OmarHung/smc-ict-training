@@ -88,6 +88,18 @@ export function DatasetIcon({ className }: IconProps) {
   );
 }
 
+/** 模型訓練：依特徵一層一層分開的決策樹。 */
+export function ModelIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <circle cx="8" cy="3.5" r="1.5" />
+      <circle cx="4" cy="12.5" r="1.5" />
+      <circle cx="12" cy="12.5" r="1.5" />
+      <path d="M8 5v3M4 11V8h8v3" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>
