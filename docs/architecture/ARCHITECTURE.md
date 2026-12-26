@@ -3,7 +3,7 @@
 > 本文件同時包含「已實作的架構」與「後續階段的設計」。
 > 每一節標題都會標示狀態：**［已實作］** 或 **［設計，尚未實作］**。設計內容在實作時可能調整，調整後會回頭更新本文件。
 
-最後更新：2026-12-26（Phase 6）
+最後更新：2026-12-26（Phase 7）
 
 ---
 
@@ -13,7 +13,7 @@ SMC / ICT AI Trading **Research & Training** Platform：一套用來研究、驗
 
 它要回答的問題是「這個 Setup 在歷史上的統計表現如何、模型如何評估它、依據是什麼」，而不是產生一個黑箱訊號。
 
-**不在範圍內**：實盤下單。系統目前沒有任何實盤下單程式碼，`LIVE_TRADING_ENABLED=true` 會讓後端拒絕啟動。
+**不在範圍內**：實盤下單。系統目前沒有任何實盤下單程式碼，`LIVE_TRADING_ENABLED=true` 會讓後端（API、worker、排程）拒絕啟動；Docker Compose 固定傳 `false`。
 
 ### 不可妥協的原則
 
@@ -37,6 +37,7 @@ flowchart LR
         FE["frontend<br/>Next.js :3000"]
         BE["backend<br/>FastAPI :8000"]
         WK["worker<br/>Celery"]
+        SC["scheduler<br/>Celery beat"]
         MG["migrate<br/>（一次性）"]
         PG[("postgres :5432")]
         RD[("redis :6379")]
@@ -51,8 +52,9 @@ flowchart LR
     BE -->|async| PG
     BE -->|"派送工作 / 快取"| RD
     RD --> WK
+    SC -->|"每分鐘送出<br/>模擬交易的處理"| RD
     WK -->|sync| PG
-    WK -->|"下載市場資料<br/>（rate limit + 重試）"| EX
+    WK -->|"下載市場資料、更新模擬交易的行情<br/>（rate limit + 重試）"| EX
     WK -->|"訓練成功之後記錄<br/>（失敗不影響訓練）"| MF
     MG -->|"alembic upgrade head<br/>+ 初始參考資料"| PG
     PM -->|"/metrics"| BE
@@ -63,7 +65,8 @@ flowchart LR
 |---|---|---|
 | `frontend` | 管理介面；同時是瀏覽器與後端之間的 proxy | 管理金鑰只存在 server-side 環境變數 |
 | `backend` | 版本化 REST API；只做查詢與派送工作，不執行耗時運算 | async SQLAlchemy；不載入 scikit-learn、XGBoost、LightGBM、SHAP、MLflow |
-| `worker` | 所有耗時工作：資料同步、分析、資料集、訓練、回測 | sync SQLAlchemy |
+| `worker` | 所有耗時工作：資料同步、分析、資料集、訓練、回測、模擬交易的處理 | sync SQLAlchemy |
+| `scheduler` | Celery beat：每隔 `PAPER_TICK_INTERVAL_SECONDS` 把 `paper_trading.tick_all` 送進佇列 | 只送出工作，不執行任何運算、不連資料庫；只能有一個 |
 | `migrate` | 套用 migration、建立初始參考資料後結束 | `backend` / `worker` 等它成功才啟動 |
 | `postgres` | 唯一的事實來源（source of truth） | named volume |
 | `redis` | Celery broker / result backend、快取 | |
@@ -101,7 +104,7 @@ backend/app/
 
 ## 3. 模組邊界
 
-### 3.1 資料流［到 Backtest 為止已實作；Paper Trading 與 Monitoring / Retraining 為設計］
+### 3.1 資料流［到 Paper Trading 為止已實作；Monitoring / Retraining 為設計］
 
 ```mermaid
 flowchart TD
@@ -138,7 +141,7 @@ flowchart TD
 | `decision` | 6 ✅ | 把 Setup 變成 BUY / SELL / WAIT / REJECT；每一步都留下原因 | Setup、模型分數（可以沒有）、帳戶狀態 | 決策 + 核准的下單內容 | 因為模型分數高就放行沒通過規則或風險檢查的 Setup |
 | `risk_management` | 6 ✅ | 合約規格、部位大小、帳戶的風險限制 | 帳戶狀態、交易計畫、合約規格 | 允許 / 拒絕 + 下單張數 | 被 ML 預測覆寫；做任何預測 |
 | `backtesting` | 6 ✅ | 事件驅動回測、成交模擬、績效、與基準的比較 | 已收盤的 K 線、資金費率、Setup、執行假設 | 逐筆交易、權益曲線、績效報告 | 用未來資料決定成交；不計成本；用模型看過的期間下結論 |
-| `paper_trading` | 7 | 即時模擬交易 | 即時資料 + 以上所有模組 | 模擬訂單、部位、PnL | 連接實盤下單 |
+| `paper_trading` | 7 ✅ | 在最新的行情上持續執行完整流程並記錄：資料完整到哪一刻、帳本、帳戶快照、策略設定 | 最新的已收盤 K 線與資金費率 + 以上所有模組 | 訊號與決策、模擬進場單、部位、交易明細、權益、帳戶快照 | 連接實盤下單；使用還沒收盤的 K 線；改寫已經記錄的歷史；自己實作另一套撮合 |
 | `monitoring` | 8 | 漂移、績效衰退、重新訓練流程 | 預測與實際結果 | 警示、候選模型 | 自動升級未通過門檻的模型 |
 
 ### 3.3 Market Data 模組［已實作］
@@ -381,7 +384,7 @@ workers/backtest_tasks.py       Celery 工作 `backtesting.run`
 | 一根 K 線之內先後不確定的地方往不利的方向判定（同一根碰到停損與停利算停損；保本與移動停損例外，它們每根收盤才更新，見上面保本與移動停損那一列），並直接共用標籤的價位判斷 | K 線看不出一根之內的先後；回測與標籤對同一筆交易的認定一致（有測試逐筆比對） |
 | 手續費與滑價有預設值、可以調整，但不能設成 0（設成 0 的回測會被拒絕）；主要的數字同時提供「扣除成本前」與「扣除成本後」 | 規格：所有回測都要含成本，績效要標明是否已扣除成本 |
 | 模型只能否決：決策引擎先跑完規則、市場條件、風報比、停損的檢查，才看模型分數；之後還要過部位大小與風險限制 | 規格：AI 不可以僅因預測機率高就直接進場 |
-| 風險引擎是獨立的模組：沒有狀態、不 import 模型或撮合；決策引擎呼叫它，它的拒絕不能被覆寫 | 規格：風險限制由獨立的 Risk Engine 強制執行。Paper Trading 會沿用同一個引擎 |
+| 風險引擎是獨立的模組：沒有狀態、不 import 模型或撮合；決策引擎呼叫它，它的拒絕不能被覆寫 | 規格：風險限制由獨立的 Risk Engine 強制執行。Paper Trading 沿用同一個引擎 |
 | 模型只能用在與訓練時**完全相同**的 Setup 定義與規則設定上，否則拒絕回測 | 特徵是規則引擎算出來的；定義或設定不同，同一個特徵名稱代表的不是同一件事 |
 | 「AI 有沒有改善策略」的結論只用**樣本外**（模型訓練資料結束之後）的交易；只要有一筆交易落在模型看過的期間，整段期間的比較就不下結論，並寫明有幾筆 | 模型在看過的資料上一定比較準。實際資料上出現過「+220%，但 179 筆裡有 135 筆是模型看過的」 |
 | 比較的是基準策略的交易裡「模型留下的」與全部的平均 R 差距，附區塊拔靴法的信賴區間；樣本太少不下結論。「留下 / 濾掉」依**模型的分數有沒有達到門檻**判定，不看加上模型的那一次回測有沒有交易到 | 過濾之後的報表比較好看，可能只是交易變少或剛好避開一段虧損；要看的是模型有沒有挑對。加上模型之後帳戶走的路不同，模型核准的 Setup 也可能沒有交易到，那不是模型的選擇 |
@@ -392,7 +395,47 @@ workers/backtest_tasks.py       Celery 工作 `backtesting.run`
 | 進行中的回測有數量上限（預設 20），超過回 429 | 回測是最耗資源的工作；上限是軟性的（兩個同時送出的請求可能都通過） |
 | 回測工作與資料集建置、訓練共用 `job_runner.py` | 鎖、狀態、重試、時間上限、中斷的處理行為一致 |
 
-### 3.8 四個責任的分離
+### 3.8 模擬交易模組［已實作］
+
+```
+modules/paper_trading/          純領域邏輯（不碰資料庫）
+  strategy.py                   策略設定 = 回測設定去掉時間範圍；最多一個模型；設定的識別碼
+  horizon.py                    資料完整到哪一刻（as_of）：每個時間框架的 K 線與資金費率都到齊的最後一刻
+  ledger.py                     帳本：把一次重算的結果攤成資料表的列；歷史的雜湊；「上一次之後才變動的列」
+  account.py                    帳戶快照：餘額、權益、損益、當日損益、保證金、曝險、風險狀態
+modules/backtesting/simulator.py  `simulate_session`：與回測同一個事件迴圈，結束時不平倉（`is_final` 時才平倉）
+models/trading.py               trading_strategies、strategy_versions、trading_accounts、trading_signals、
+                                trading_orders、trading_positions、trading_transactions、trading_equity_points
+repositories/trading.py         寫入與查詢
+services/paper_sessions.py      輕量：帳戶的建立、狀態、開始之前的檢查（API 與 worker 共用）
+services/paper_feed.py          把這個策略用到的 K 線與資金費率補到現在（只用公開的市場資料 API）
+services/paper_tick.py          一次處理（worker 內，同步）：更新行情 → 算出 as_of → 重算 → 核對歷史 → 寫入 → 停止
+services/paper_store.py         把帳本寫進資料庫（只寫有變動的列）
+services/paper_api.py           API 用的開始、停止與查詢（非同步）
+workers/paper_tasks.py          Celery 工作 `paper_trading.tick`（單一帳戶）、`paper_trading.tick_all`（排程）
+```
+
+概念、時間的規則、留下的紀錄與限制見 [`PAPER_TRADING.md`](../backtesting/PAPER_TRADING.md)。關鍵設計：
+
+| 設計 | 原因 |
+|---|---|
+| **每次處理都從帳戶開始的那一刻重算到現在**，用的是回測的同一個事件迴圈（`simulate_session`），不在記憶體裡維持部位 | 規格：Paper Trading 的成交模型與回測使用一致的執行假設——不是另一份「盡量相同」的實作，而是同一個函式。附帶的好處：worker 重啟、漏掉幾輪、處理到一半被中斷都不需要復原程序；晚處理算出來的成交相同 |
+| 只處理到「資料完整」的那一刻（`as_of`）：那一刻以前收盤的每一根 K 線（策略用到的每個時間框架）與每一次資金費率結算都已經在資料庫裡 | 之後再重算時，已經處理過的這一段不會因為晚到的資料而改變 |
+| K 線有沒有收盤，用它的收盤時間對照現在的時間判斷，不相信資料來源的標示 | 資料來源把還在形成的 K 線標成已收盤時，系統不能把它當成確認的資料 |
+| 已經記錄的歷史有雜湊（`history_checksum`）；重算的結果與它不一致時帳戶變成 `failed`，已經記錄的內容保持原樣 | 寧可停下來讓人知道，也不默默改寫已經告訴使用者的交易紀錄 |
+| 模型的分數在 Setup 第一次出現時算一次、存在 `trading_signals.score`，之後的重算沿用 | 「當時的預測」不會因為重算而改變；也不受數值運算在不同批次大小下最後一位差異的影響 |
+| 策略設定存成不可變的策略版本（`strategy_versions`），帶著當時規則 / Setup / 特徵 / 撮合引擎的版本；任何一個版本改變之後，舊的帳戶不再處理（`failed`） | 換了版本重算出來的歷史可能不同；每一筆交易當時用的設定與版本要查得到 |
+| 每一個 Setup 與它的決策都逐筆保存（`trading_signals`），包含沒有進場的 | 規格：保留每一筆的進場條件、預測、風險參數。回測只保存各個原因的筆數，模擬交易逐筆保存 |
+| 停止時先照常處理、核對歷史，再用同樣的輸入多算一次並在最後一刻平倉（`is_final`）。平倉與取消記在 `as_of` 那一刻，即使那一刻沒有 K 線收盤 | 停止之後的帳戶與「同一段範圍的回測」完全相同，可以互相驗證。停止是 `as_of` 那一刻的事：記在更早的時刻等於改寫已經記錄的歷史，也會被「只寫之後變動的列」漏掉 |
+| 暫時的問題不馬上改變帳戶的狀態，那一次處理不留下任何內容。行情來源連不上不算失敗；處理失敗（模型載入失敗、非預期的錯誤）會累計，連續到上限（`PAPER_MAX_CONSECUTIVE_FAILURES`；正在停止或已到期的是 3 次）就變成 `failed` | 模擬交易要能長時間執行；一次失敗不應該讓帳戶停下來，也不應該留下寫了一半的紀錄。但一直失敗的帳戶不會自己結束（停止與到期都要先重算成功），留著只會佔住名額與 worker 的時間 |
+| 資金費率先把頁收齊、確認接上資料庫裡最新的一筆才一次寫入；不合理的費率不存，它之後的也不存 | 資料來源由新到舊分頁：只寫要到的那幾頁，中間會留下不會再補的洞，帳戶會越過沒有紀錄的結算。存下來的資金費率不會被覆寫，寧可等也不存錯的 |
+| 還持有部位時，績效的期末權益、淨損益與報酬率含未實現損益；交易統計只算已經出場的交易 | 只算餘額的話，浮虧中的帳戶在績效報告裡看起來沒有虧損，也與帳戶的權益對不起來 |
+| 開始模擬交易的請求以一把 advisory lock 排隊（到交易結束為止）；開始時就預估到期限時一次重算要讀的 K 線數 | 名額與名稱都是「先查、再寫」，同時送出的請求會各自通過檢查。一定會超過上限的設定跑到一半才每次都失敗，不如開始時就拒絕 |
+| 同一個帳戶同時只有一個執行者（advisory lock）；排程的那一輪依序處理每個帳戶，一個帳戶出問題不影響其他帳戶 | 排程與 API 派送的工作會撞在一起；多開排程不會造成重複成交 |
+| `trading_accounts.mode` 在資料庫層只能是 `paper`；整個系統沒有下單的程式碼 | 規格：預設禁止實盤下單，實盤功能必須獨立隔離 |
+| 帳戶有期限（預設 30 天、最多 90 天）、同時進行的數量有上限（預設 3 個） | 每次處理都從頭重算，成本隨帳戶進行的時間增加 |
+
+### 3.9 四個責任的分離
 
 ```
 Rule Engine   辨識市場結構、產生 Setup            → 確定性、可重現
@@ -402,7 +445,7 @@ Execution     下單與成交模擬                      → 回測與 Paper Tra
 ```
 
 Decision Engine 把前三者接起來：它只會讓一筆單**更難**成立，不會讓它更容易成立。
-目前「回測與 Paper Trading 共用同一套假設」只完成回測這一半；Paper Trading 尚未實作。
+回測與 Paper Trading 共用的不只是假設，而是同一段撮合程式（`modules/backtesting/simulator.py` 與 `broker.py`）：有測試確認停止之後的模擬帳戶與同一段範圍的回測，交易與權益完全相同。
 
 LLM 只能用於解釋分析結果與產生報告，不能取代以上任何一個確定性模組。
 
@@ -432,8 +475,8 @@ SmcEngine.on_bar(closed_bar) -> 這根 K 線產生的事件
 - 引擎永遠只收到已收盤的 K 線，**結構上**無法取得未來資料。
 - 每根 K 線處理完後自我檢查：這根產生的每一筆結果，`confirmed_at` 必須落在
   「前一根的收盤時間（不含）到這一根的收盤時間（含）」之間，否則丟出 `LookAheadError`。
-- 目前使用引擎的是分析流程（`services/analysis_run.py`）與資料集建置（`modules/datasets/builder.py`）。
-  之後的回測與 Paper Trading 會使用同一份引擎程式碼，結果才能互相驗證［設計］。
+- 使用引擎的是分析流程（`services/analysis_run.py`）與資料集建置（`modules/datasets/builder.py`）；
+  回測與 Paper Trading 經由資料集的偵測（`detect_setups`）使用同一份引擎程式碼，所以結果可以互相驗證。
 - 資料洩漏測試（`backend/tests/leakage/`）以通用形式撰寫：
   - **確認時間**：每筆結果都在產生它的那根 K 線內確認，而且結果裡沒有任何時間欄位晚於確認時間。
     以五個時間框架的合成 K 線（含有缺漏的序列）、三組不同的規則設定、以及 repo 內附的真實 OKX K 線（15m / 1H / 4H / 1D，預設設定）檢查。
@@ -479,7 +522,7 @@ SmcEngine.on_bar(closed_bar) -> 這根 K 線產生的事件
 
 ## 5. 核心資料模型
 
-### 5.1 已實作（Phase 1–6）
+### 5.1 已實作（Phase 1–7）
 
 ```mermaid
 erDiagram
@@ -518,6 +561,42 @@ erDiagram
     backtest_results ||--o{ backtest_trades : "逐筆交易"
     backtest_results ||--o{ backtest_equity_curves : "權益曲線"
     backtest_results ||--o{ backtest_metrics : "分組績效"
+    trading_strategies ||--o{ strategy_versions : "每一個版本"
+    model_registry ||--o{ strategy_versions : "策略用的模型"
+    strategy_versions ||--o{ trading_accounts : "模擬帳戶"
+    trading_accounts ||--o{ trading_signals : "每個 Setup 與決策"
+    trading_accounts ||--o{ trading_orders : "模擬進場單"
+    trading_accounts ||--o{ trading_positions : "部位"
+    trading_accounts ||--o{ trading_transactions : "餘額的每一筆變動"
+    trading_accounts ||--o{ trading_equity_points : "權益"
+    strategy_versions {
+        uuid id PK
+        int version
+        jsonb spec "完整的策略設定"
+        string fingerprint "設定的識別碼"
+        string engine_version "撮合引擎的版本"
+        uuid model_id FK
+        float threshold
+    }
+    trading_accounts {
+        uuid id PK
+        string mode "只能是 paper"
+        string status "running / stopping / stopped / failed"
+        timestamptz started_at
+        timestamptz as_of "已經處理到的時刻"
+        float balance
+        float equity
+        string history_checksum "到 as_of 為止所有紀錄的雜湊"
+    }
+    trading_signals {
+        bigint id PK
+        string setup_id
+        string action "buy / sell / wait / reject"
+        string reason
+        float score "模型當時的分數"
+        jsonb checks
+        jsonb setup "進場條件"
+    }
     backtest_jobs {
         uuid id PK
         string status
@@ -708,7 +787,7 @@ erDiagram
 
 完整欄位、索引與約束見 [DATABASE_DESIGN.md](DATABASE_DESIGN.md)。
 
-### 5.2 後續階段的資料表分組［設計，尚未實作］
+### 5.2 各階段的資料表與後續階段的分組［Phase 8 的部分為設計，尚未實作］
 
 每個階段會新增一支 migration；資料表在該階段實作時才建立，避免出現沒有程式碼使用的空表。
 Market Data 的六張表（`market_candles`、`funding_rates`、`open_interest`、`order_book_snapshots`、`data_sync_jobs`、`data_quality_reports`）已在 Phase 2 建立。
@@ -720,9 +799,10 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 回測的五張表已在 Phase 6 建立：`backtest_jobs`、`backtest_results`、`backtest_trades`、`backtest_equity_curves`、`backtest_metrics`。
 回測的策略就是「Setup 定義 + 規則設定 + 執行假設」，完整存在 `backtest_jobs.spec`，所以 Phase 6 沒有建立 `trading_strategies` / `strategy_versions`。
 
+模擬交易的八張表已在 Phase 7 建立：`trading_strategies`、`strategy_versions`、`trading_accounts`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`，以及比原本的規劃多的一張 `trading_equity_points`（每個時刻的餘額與權益）。
+
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| Trading | `trading_strategies`、`strategy_versions`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`、`trading_accounts` | 7 |
 | Monitoring | `model_monitoring`（`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
 
 設計準則：
@@ -733,8 +813,9 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 - 每一個 Setup、特徵與標籤都屬於某一個資料集版本（`dataset_versions`）；版本記錄了完整的配方、各模組的版本與輸入資料的雜湊。［已實作］
 - 每一個模型都屬於某一個訓練工作與資料集版本；模型記錄了完整的訓練設定、特徵清單、資料集的內容檢查碼、套件版本與模型檔的檢查碼。每一筆預測都連到模型與那一筆 Setup。［已實作］
 - 每一筆回測交易都屬於某一個策略的結果與某一次回測；回測記錄了完整的設定、各模組的版本與所用市場資料的雜湊，交易記錄了它來自哪一個 Setup（成立當下的條件與依據）、模型的分數與每一筆成交。［已實作］
+- 每一個模擬交易的訊號、進場單、部位與交易明細都屬於某一個模擬帳戶；帳戶連到不可變的策略版本（完整的設定、各模組的版本、模型與門檻）。訊號記錄了 Setup 成立當下的條件、特徵、模型分數與每一項檢查的結果。［已實作］
 
-### 5.3 可追溯鏈［到回測的交易為止已實作；其餘為設計］
+### 5.3 可追溯鏈［已實作］
 
 ```
 market_candles
@@ -748,8 +829,13 @@ market_candles
       → prediction_records（連到 detected_setups）
   → backtest_jobs（完整設定、設定的識別碼、各模組版本、市場資料的雜湊）
       → backtest_results（每個策略：模型與門檻、績效、與基準的比較、結果的檢查碼）
-          → backtest_trades（Setup 的識別碼、條件與依據、模型分數、每一筆成交、出場原因）   ← 目前實作到這裡
-  → trading_signals（風險決策） → trading_orders → trading_positions（最終結果）
+          → backtest_trades（Setup 的識別碼、條件與依據、模型分數、每一筆成交、出場原因）
+  → strategy_versions（完整的策略設定、設定的識別碼、各模組版本、模型與門檻）
+      → trading_accounts（模擬帳戶：處理到哪一刻、歷史的雜湊）
+          → trading_signals（Setup 的識別碼、條件與依據、特徵、模型分數、每一項檢查與風險限制的結果、決策）
+              → trading_orders（模擬進場單與它的結局）
+              → trading_positions（部位、每一次成交、損益拆分、出場原因）
+              → trading_transactions（餘額的每一筆變動）
 ```
 
 每一段都以外鍵或版本欄位連到前一段，任何一筆交易訊號都能一路回溯到原始 K 線。
@@ -761,11 +847,14 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
 
 模型這一段：`model_registry` 以外鍵連到訓練工作與資料集版本，並複製一份當時的內容檢查碼（`dataset_checksum`）；
 `prediction_records` 以外鍵連到模型與 Setup（`setup_ref`），再由 Setup 連到當時的特徵與標籤。
-預測是訓練當下對資料集裡的 Setup 做的；**還沒有即時預測**，所以鏈的最後一段（交易訊號）尚未存在。
+`prediction_records` 是訓練當下對資料集裡的 Setup 做的預測；模擬交易對新的 Setup 做的預測存在 `trading_signals.score`（連同當時的特徵）。
 
 回測這一段：`backtest_jobs` 與 `dataset_versions` 一樣是**從 K 線出發**的路徑——回測以同一份規則引擎重新偵測 Setup，不讀取資料集裡的 `detected_setups`。兩邊的 Setup 用同一個識別碼（定義、定義版本、商品、時間框架、方向與型態的錨點的雜湊），所以 `backtest_trades.setup_id` 可以在同樣定義與範圍的資料集版本裡找到對應的那一筆，但兩者之間沒有外鍵。
 `backtest_results.model_id` 以外鍵連到模型；模型算的分數存在該筆交易的 `scores` 欄位。
 **沒有成交的 Setup 與它被拒絕的原因不逐筆保存**，只保存各個原因的筆數（`metrics.decisions`）。
+
+模擬交易這一段：也是**從 K 線出發**的路徑——每次處理都以同一份規則引擎重新偵測 Setup。`trading_accounts` 以外鍵連到 `strategy_versions`，`strategy_versions.model_id` 以外鍵連到模型；訊號、進場單、部位、交易明細以 `(account_id, setup_id)` 互相對應（沒有彼此的外鍵），`setup_id` 與資料集、回測用的是同一個識別碼。與回測不同的是**沒有成交的 Setup 與它被拒絕的原因逐筆保存**（`trading_signals`）。
+市場資料的版本雜湊只記錄最近一次重算的（`trading_accounts.source_data`）；「歷史沒有變」由 `history_checksum` 驗證。
 
 分析這一段：偵測結果以外鍵連到分析（`run_id`）；分析記錄標的、時間框架、範圍與所用 K 線的檢查碼。
 結果與個別 K 線之間沒有外鍵，而是以「標的 × 時間框架 × `candle_time`」對應到 `market_candles` 的主鍵——已收盤的 K 線不可覆寫，所以這個對應是穩定的。
@@ -783,13 +872,13 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
 | Host 標頭 | 後端只接受 `ALLOWED_HOSTS` 列出的主機名稱（預設 `localhost`、`127.0.0.1`、`backend`），其餘回 400 `INVALID_HOST`（`core/host_guard.py`，最外層的 middleware）。擋的是 DNS rebinding：惡意網頁把自己的網域指到 `127.0.0.1` 之後，瀏覽器送來的 Host 會是那個網域。前端的 API proxy 有同樣的檢查（`FRONTEND_ALLOWED_HOSTS`，預設 `localhost`、`127.0.0.1`；`services/proxy/hostGuard.ts`），讀取與寫入都擋：proxy 會替寫入請求附上管理金鑰，而被改解析的網域在瀏覽器眼中是同源，同源檢查擋不住 |
 | 網路暴露 | 所有對外連接埠只綁定 `127.0.0.1` |
 | 交易所 | 只使用公開市場資料 API，不需要、也不儲存任何交易所金鑰 |
-| 實盤下單 | 未實作；設定為啟用時拒絕啟動 |
-| 稽核 | 建立同步工作（`market.sync.request`）、檔案匯入（`market.import_candles`，含檔案 SHA-256）、建立與重新執行分析（`analysis.run.request` / `analysis.run.retry`）、建立與重新建置資料集（`dataset.build.request` / `dataset.build.retry`）、建立與重新執行訓練（`training.job.request` / `training.job.retry`）、啟用與停用模型（`model.activate` / `model.deactivate`；被拒絕的啟用記為 `model.activate.refused`，含沒通過的檢查）、建立與重新執行回測（`backtest.job.request` / `backtest.job.retry`）都會寫入 `audit_logs`，與業務操作在同一個交易內；啟停 Paper Trading 等操作在對應階段加入。限制：操作者一律記為 `admin`（只有一把金鑰）；`request_ip` 是直接連進後端的那一端，經過前端 proxy 的請求記到的是 proxy 的位址；被拒絕的請求（驗證失敗、超過上限）不留稽核紀錄 |
+| 實盤下單 | 未實作：沒有任何下單、讀取帳戶或使用交易所私密憑證的程式碼；設定為啟用時 API、worker、排程都拒絕啟動（Compose 固定傳 `false`）。模擬交易的帳戶在資料庫層只能是 `paper`（CHECK 限制） |
+| 稽核 | 建立同步工作（`market.sync.request`）、檔案匯入（`market.import_candles`，含檔案 SHA-256）、建立與重新執行分析（`analysis.run.request` / `analysis.run.retry`）、建立與重新建置資料集（`dataset.build.request` / `dataset.build.retry`）、建立與重新執行訓練（`training.job.request` / `training.job.retry`）、啟用與停用模型（`model.activate` / `model.deactivate`；被拒絕的啟用記為 `model.activate.refused`，含沒通過的檢查）、建立與重新執行回測（`backtest.job.request` / `backtest.job.retry`）、開始與停止模擬交易（`paper.session.start` / `paper.session.stop`）都會寫入 `audit_logs`，與業務操作在同一個交易內。限制：操作者一律記為 `admin`（只有一把金鑰）；`request_ip` 是直接連進後端的那一端，經過前端 proxy 的請求記到的是 proxy 的位址；被拒絕的請求（驗證失敗、超過上限）不留稽核紀錄 |
 | 模型的啟用 | 只有管理員可以啟用；啟用時重新執行所有檢查，沒有略過的參數；訓練不會改變使用中的模型 |
 | 模型檔 | joblib（pickle）載入時會執行程式碼：模型檔只由訓練 worker 產生、只存在資料庫，沒有上傳模型的 API；載入前核對 SHA-256 與套件版本。檢查碼防的是損壞與拿錯檔案，不是能改寫資料庫的人 |
 | MLflow | 沒有登入機制，只綁定 `127.0.0.1`，並限制可接受的 Host 標頭。它只是副本，系統不會從它載入模型。追蹤網址在設定物件中是 `SecretStr`；錯誤訊息裡網址的帳號密碼會先遮掉才寫進日誌，存進資料庫的只有錯誤的類型 |
 | Rate limit | 行程內滑動視窗（依來源 IP）；多行程部署時需改為 Redis 後端 |
-| 耗資源的工作 | 回測：K 線總數（`BACKTEST_MAX_BARS`）、執行時間（`BACKTEST_TIME_LIMIT_SECONDS`）與同時進行的數量（`BACKTEST_MAX_ACTIVE_JOBS`，超過回 429）都有上限。數量上限是軟性的：兩個同時送出的請求可能都通過 |
+| 耗資源的工作 | 回測：K 線總數（`BACKTEST_MAX_BARS`）、執行時間（`BACKTEST_TIME_LIMIT_SECONDS`）與同時進行的數量（`BACKTEST_MAX_ACTIVE_JOBS`，超過回 429）都有上限。模擬交易：同時進行的數量（`PAPER_MAX_RUNNING_SESSIONS`，超過回 429）、每個帳戶的期限（`PAPER_MAX_SESSION_DAYS`）、一次重算的 K 線數（與回測共用）、一輪處理的時間（`PAPER_TICK_TIME_LIMIT_SECONDS`）、連續失敗的次數（`PAPER_MAX_CONSECUTIVE_FAILURES`）都有上限。回測的數量上限是軟性的：兩個同時送出的請求可能都通過；模擬交易的開始請求會排隊檢查 |
 | 請求大小 | 請求內容最多 1,000,000 bytes：有 `Content-Length` 時不讀內容就回 413，串流的內容讀到上限就停（`core/body_limit.py`）。這一層在驗證金鑰之前，沒有金鑰的請求也不能用很大的內容占用記憶體 |
 | 輸入的界線 | 來自外部的設定（規則設定、Setup 定義、資料集配方）先檢查形狀再驗證內容：巢狀最多 16 層、字串最多 256 個字元、不可含 NUL 或不成對的代理字元。時間參數一律要帶時區，而且介於 2000 年與 2100 年之間。不合的輸入回 422，不會到資料庫才出錯 |
 | worker 的資料庫連線 | Celery 的子行程啟動時丟掉從父行程繼承的連線池（`worker_process_init`），各自建立自己的連線 |
@@ -809,4 +898,7 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
 - 資料集建置：每個版本的狀態、嘗試次數、錯誤訊息、品質檢查結果都在 `dataset_versions`，可由 `/api/v1/datasets` 查詢。
 - 模型訓練：每個工作的狀態、目前的階段、嘗試次數與錯誤訊息都在 `training_jobs`，可由 `/api/v1/training/jobs` 查詢；MLflow 記錄失敗的原因在 `model_registry.tracking_error`。
 - 回測：每個工作的狀態、目前的階段、嘗試次數、錯誤訊息與警告都在 `backtest_jobs`，可由 `/api/v1/backtests` 查詢。
-- **尚未實作**：同步失敗或品質異常的主動告警、模型表現的監控、Grafana 儀表板（Phase 8）。
+- 模擬交易：每個帳戶的狀態、處理到哪一刻（`as_of`）、在等哪一筆資料（`waiting_for`）、處理的次數、最近一次處理的時間、
+  連續失敗的次數與錯誤訊息都在 `trading_accounts`，可由 `/api/v1/paper-trading/sessions` 查詢；每一輪排程的結果
+  （各帳戶的結果與花費的時間）在 worker 的日誌裡。
+- **尚未實作**：同步失敗或品質異常的主動告警、模擬交易失敗或長時間沒有前進的告警、模型表現的監控、Grafana 儀表板（Phase 8）。

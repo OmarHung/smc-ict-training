@@ -6,6 +6,7 @@ import type {
   BacktestDefinitionOption,
   BacktestOptions,
   BacktestRequest,
+  StrategySpecRequest,
 } from "@/types/backtest";
 import type { MarketSymbol } from "@/types/market";
 import type { Model } from "@/types/training";
@@ -46,33 +47,42 @@ const FIXED_FRACTIONAL = "fixed_fractional";
 /** 吃單成交多付半個點差（backend 的 `ExecutionConfig.taker_slip`）。 */
 const SPREAD_SHARE = 2;
 
-/** 表單目前的內容。數值欄位保留使用者輸入的文字。 */
-export interface BacktestFormValues extends Record<NumberField, string> {
+/**
+ * 策略設定的表單內容：回測與模擬交易共用的部分（沒有時間範圍）。
+ * 數值欄位保留使用者輸入的文字。
+ */
+export interface StrategyFormValues extends Record<NumberField, string> {
   name: string;
   /** 勾選的 Setup 定義（名稱）。 */
   definitions: readonly string[];
   /** 勾選的標的（`symbolKey`）。 */
   symbolKeys: readonly string[];
-  /** `<input type="datetime-local">` 的值，一律視為 UTC。 */
-  start: string;
-  end: string;
   /** 用哪個時間框架的 K 線撮合。 */
   executionTimeframe: string;
   entryOrder: string;
   aiFilters: readonly AiFilterValues[];
 }
 
-export type BacktestFormField =
+/** 回測表單目前的內容：策略設定加上時間範圍。 */
+export interface BacktestFormValues extends StrategyFormValues {
+  /** `<input type="datetime-local">` 的值，一律視為 UTC。 */
+  start: string;
+  end: string;
+}
+
+export type StrategyFormField =
   | "name"
   | "definitions"
   | "symbols"
-  | "start"
-  | "end"
   | "executionTimeframe"
   | "entryOrder"
   | NumberField
   | "aiFilters"
   | AiFilterField;
+
+export type BacktestFormField = StrategyFormField | "start" | "end";
+
+export type StrategyFormErrors = FieldErrors<StrategyFormField>;
 
 export type BacktestFormErrors = FieldErrors<BacktestFormField>;
 
@@ -82,18 +92,16 @@ function toText(value: number | null): string {
 }
 
 /**
- * 表單一開始的內容。名稱、定義、標的與範圍由使用者自己決定；
- * 撮合、成本、帳戶與風險限制的每一個值都來自 `GET /backtests/options` 的 `defaults`。
+ * 策略設定一開始的內容。名稱、定義與標的由使用者自己決定；
+ * 撮合、成本、帳戶與風險限制的每一個值都來自後端選項的 `defaults`。
  */
-export function initialBacktestFormValues(options: BacktestOptions): BacktestFormValues {
+export function initialStrategyFormValues(options: BacktestOptions): StrategyFormValues {
   const { execution, account, risk } = options.defaults;
 
   return {
     name: "",
     definitions: [],
     symbolKeys: [],
-    start: "",
-    end: "",
     executionTimeframe: execution.timeframe,
     entryOrder: execution.entry_order,
     makerFeePct: toText(execution.maker_fee_pct),
@@ -113,8 +121,16 @@ export function initialBacktestFormValues(options: BacktestOptions): BacktestFor
   };
 }
 
+/**
+ * 回測表單一開始的內容：策略設定的預設值（`GET /backtests/options` 的 `defaults`），
+ * 範圍由使用者自己決定。
+ */
+export function initialBacktestFormValues(options: BacktestOptions): BacktestFormValues {
+  return { ...initialStrategyFormValues(options), start: "", end: "" };
+}
+
 function selectSymbols(
-  values: BacktestFormValues,
+  values: StrategyFormValues,
   symbols: readonly MarketSymbol[],
 ): MarketSymbol[] {
   return symbols.filter((symbol) => values.symbolKeys.includes(symbolKey(symbol)));
@@ -122,7 +138,7 @@ function selectSymbols(
 
 /** 勾選的定義，依後端清單的順序；已經不在清單裡的名稱不算。 */
 function selectDefinitions(
-  values: BacktestFormValues,
+  values: StrategyFormValues,
   options: BacktestOptions,
 ): BacktestDefinitionOption[] {
   return options.definitions.filter((definition) => values.definitions.includes(definition.name));
@@ -130,7 +146,7 @@ function selectDefinitions(
 
 /** 勾選的定義裡，Setup 所在的時間框架最小的那一份；還沒有勾選時是 null。 */
 export function findSmallestDefinition(
-  values: BacktestFormValues,
+  values: StrategyFormValues,
   options: BacktestOptions,
 ): BacktestDefinitionOption | null {
   const selected = selectDefinitions(values, options);
@@ -216,7 +232,7 @@ function validateRange(values: BacktestFormValues): BacktestFormErrors {
  * 還沒有勾選定義時只檢查有沒有選。
  */
 function validateExecutionTimeframe(
-  values: BacktestFormValues,
+  values: StrategyFormValues,
   options: BacktestOptions,
 ): string | undefined {
   const timeframe = values.executionTimeframe;
@@ -234,16 +250,16 @@ function validateExecutionTimeframe(
   );
 }
 
-function validateNumbers(values: BacktestFormValues): BacktestFormErrors {
+function validateNumbers(values: StrategyFormValues): StrategyFormErrors {
   const entries = NUMBER_FIELDS.map((spec) => [
     spec.field,
     validateNumberField(values[spec.field], spec),
   ]);
-  return compactErrors<BacktestFormField>(Object.fromEntries(entries));
+  return compactErrors<StrategyFormField>(Object.fromEntries(entries));
 }
 
 /** 欄位的數值；留白或不合規則時是 null。 */
-function readNumber(values: BacktestFormValues, field: NumberField): number | null {
+function readNumber(values: StrategyFormValues, field: NumberField): number | null {
   return parseNumberField(values[field], NUMBER_FIELD_SPECS[field]) ?? null;
 }
 
@@ -251,7 +267,7 @@ function readNumber(values: BacktestFormValues, field: NumberField): number | nu
  * 跨欄位的規則（各欄位本身都合規時才檢查）：
  * 滑價加上半個點差必須大於 0（回測必須包含滑價），帳戶的槓桿不可以超過最大槓桿。
  */
-function validateCombinations(values: BacktestFormValues): BacktestFormErrors {
+function validateCombinations(values: StrategyFormValues): StrategyFormErrors {
   const slippage = readNumber(values, "slippagePct");
   const spread = readNumber(values, "spreadPct");
   const leverage = readNumber(values, "leverage");
@@ -260,7 +276,7 @@ function validateCombinations(values: BacktestFormValues): BacktestFormErrors {
     slippage !== null && spread !== null && slippage + spread / SPREAD_SHARE <= 0;
   const isOverLeveraged = leverage !== null && maxLeverage !== null && leverage > maxLeverage;
 
-  return compactErrors<BacktestFormField>({
+  return compactErrors<StrategyFormField>({
     slippagePct: hasNoSlippage ? "滑價與點差不可以都是 0：回測必須包含滑價。" : undefined,
     leverage: isOverLeveraged
       ? `槓桿（${leverage}）超過最大槓桿（${maxLeverage}）：請調低槓桿，或在進階設定調高最大槓桿。`
@@ -269,7 +285,31 @@ function validateCombinations(values: BacktestFormValues): BacktestFormErrors {
 }
 
 /**
- * 送出之前的檢查，規則與後端一致，讓使用者不必等後端回 422 才知道哪裡填錯。
+ * 策略設定送出之前的檢查（時間範圍以外的每一項），規則與後端一致，
+ * 讓使用者不必等後端回 422 才知道哪裡填錯。
+ *
+ * @param models AI 過濾可以選的模型；清單還沒有取得時傳空陣列
+ */
+export function validateStrategyForm(
+  values: StrategyFormValues,
+  options: BacktestOptions,
+  symbols: readonly MarketSymbol[],
+  models: readonly Model[],
+): StrategyFormErrors {
+  return compactErrors<StrategyFormField>({
+    name: validateName(values.name),
+    definitions: validateDefinitions(selectDefinitions(values, options), options),
+    symbols: validateSymbols(selectSymbols(values, symbols), options),
+    executionTimeframe: validateExecutionTimeframe(values, options),
+    entryOrder: options.entry_orders.includes(values.entryOrder) ? undefined : "請選擇進場方式。",
+    ...validateNumbers(values),
+    ...validateCombinations(values),
+    ...validateAiFilters(values.aiFilters, models, options.limits.max_ai_filters),
+  });
+}
+
+/**
+ * 回測表單送出之前的檢查：策略設定加上時間範圍。
  *
  * @param models AI 過濾可以選的模型；清單還沒有取得時傳空陣列
  */
@@ -279,17 +319,10 @@ export function validateBacktestForm(
   symbols: readonly MarketSymbol[],
   models: readonly Model[],
 ): BacktestFormErrors {
-  return compactErrors<BacktestFormField>({
-    name: validateName(values.name),
-    definitions: validateDefinitions(selectDefinitions(values, options), options),
-    symbols: validateSymbols(selectSymbols(values, symbols), options),
+  return {
+    ...validateStrategyForm(values, options, symbols, models),
     ...validateRange(values),
-    executionTimeframe: validateExecutionTimeframe(values, options),
-    entryOrder: options.entry_orders.includes(values.entryOrder) ? undefined : "請選擇進場方式。",
-    ...validateNumbers(values),
-    ...validateCombinations(values),
-    ...validateAiFilters(values.aiFilters, models, options.limits.max_ai_filters),
-  });
+  };
 }
 
 function invalidField(label: string): Error {
@@ -297,7 +330,7 @@ function invalidField(label: string): Error {
 }
 
 /** 可以留白的欄位：留白是 null（不限制）。 */
-function readLimit(values: BacktestFormValues, field: NumberField): number | null {
+function readLimit(values: StrategyFormValues, field: NumberField): number | null {
   const spec = NUMBER_FIELD_SPECS[field];
   const value = parseNumberField(values[field], spec);
   if (value === undefined) {
@@ -307,7 +340,7 @@ function readLimit(values: BacktestFormValues, field: NumberField): number | nul
 }
 
 /** 一定要有值的欄位。 */
-function requireNumber(values: BacktestFormValues, field: NumberField): number {
+function requireNumber(values: StrategyFormValues, field: NumberField): number {
   const value = readNumber(values, field);
   if (value === null) {
     throw invalidField(NUMBER_FIELD_SPECS[field].label);
@@ -327,9 +360,51 @@ function buildAiFilters(filters: readonly AiFilterValues[]): AiFilterRequest[] {
 }
 
 /**
- * 把表單內容轉成 `POST /api/v1/backtests` 的 body。
+ * 把策略設定轉成後端的策略規格（沒有時間範圍）。
  * 標的與定義依後端清單的順序排列，與勾選的先後無關；數值一律是數字（後端以嚴格模式解析），
  * 留白的風險限制送出 null（不限制）；沒有 AI 過濾時不送 `ai_filters`。
+ *
+ * @throws 內容沒有通過 `validateStrategyForm` 時（送出之前應該先檢查）
+ */
+export function buildStrategySpec(
+  values: StrategyFormValues,
+  options: BacktestOptions,
+  symbols: readonly MarketSymbol[],
+): StrategySpecRequest {
+  const selected = selectSymbols(values, symbols);
+  const aiFilters = buildAiFilters(values.aiFilters);
+
+  return {
+    exchange: selected[0]?.exchange,
+    symbols: selected.map((symbol) => symbol.symbol),
+    definitions: selectDefinitions(values, options).map((definition) => definition.name),
+    execution: {
+      timeframe: values.executionTimeframe,
+      entry_order: values.entryOrder,
+      maker_fee_pct: requireNumber(values, "makerFeePct"),
+      taker_fee_pct: requireNumber(values, "takerFeePct"),
+      slippage_pct: requireNumber(values, "slippagePct"),
+      spread_pct: requireNumber(values, "spreadPct"),
+    },
+    account: {
+      initial_equity: requireNumber(values, "initialEquity"),
+      leverage: requireNumber(values, "leverage"),
+      sizing: { method: FIXED_FRACTIONAL, risk_pct: requireNumber(values, "riskPct") },
+    },
+    risk: {
+      max_leverage: requireNumber(values, "maxLeverage"),
+      max_daily_loss_pct: readLimit(values, "maxDailyLossPct"),
+      max_drawdown_pct: readLimit(values, "maxDrawdownPct"),
+      max_open_positions: readLimit(values, "maxOpenPositions"),
+      max_total_exposure_pct: readLimit(values, "maxTotalExposurePct"),
+      max_consecutive_losses: readLimit(values, "maxConsecutiveLosses"),
+    },
+    ...(aiFilters.length === 0 ? {} : { ai_filters: aiFilters }),
+  };
+}
+
+/**
+ * 把表單內容轉成 `POST /api/v1/backtests` 的 body：策略規格加上時間範圍。
  *
  * @throws 內容沒有通過 `validateBacktestForm` 時（送出之前應該先檢查）
  */
@@ -343,39 +418,8 @@ export function buildBacktestRequest(
   if (start === null || end === null) {
     throw new Error("沒有完整的時間範圍，無法建立回測請求。");
   }
-  const selected = selectSymbols(values, symbols);
-  const aiFilters = buildAiFilters(values.aiFilters);
-
   return {
     name: values.name.trim(),
-    spec: {
-      exchange: selected[0]?.exchange,
-      symbols: selected.map((symbol) => symbol.symbol),
-      start,
-      end,
-      definitions: selectDefinitions(values, options).map((definition) => definition.name),
-      execution: {
-        timeframe: values.executionTimeframe,
-        entry_order: values.entryOrder,
-        maker_fee_pct: requireNumber(values, "makerFeePct"),
-        taker_fee_pct: requireNumber(values, "takerFeePct"),
-        slippage_pct: requireNumber(values, "slippagePct"),
-        spread_pct: requireNumber(values, "spreadPct"),
-      },
-      account: {
-        initial_equity: requireNumber(values, "initialEquity"),
-        leverage: requireNumber(values, "leverage"),
-        sizing: { method: FIXED_FRACTIONAL, risk_pct: requireNumber(values, "riskPct") },
-      },
-      risk: {
-        max_leverage: requireNumber(values, "maxLeverage"),
-        max_daily_loss_pct: readLimit(values, "maxDailyLossPct"),
-        max_drawdown_pct: readLimit(values, "maxDrawdownPct"),
-        max_open_positions: readLimit(values, "maxOpenPositions"),
-        max_total_exposure_pct: readLimit(values, "maxTotalExposurePct"),
-        max_consecutive_losses: readLimit(values, "maxConsecutiveLosses"),
-      },
-      ...(aiFilters.length === 0 ? {} : { ai_filters: aiFilters }),
-    },
+    spec: { ...buildStrategySpec(values, options, symbols), start, end },
   };
 }

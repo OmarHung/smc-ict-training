@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createRef } from "react";
 import { describe, expect, test, vi } from "vitest";
 
 import { Button } from "./Button";
@@ -31,6 +32,15 @@ describe("Button", () => {
     await user.click(screen.getByRole("button", { name: "送出" }));
 
     expect(onSubmit).toHaveBeenCalledOnce();
+  });
+
+  test("hands its button element to a ref, so the caller can move the focus to it", () => {
+    const ref = createRef<HTMLButtonElement>();
+    render(<Button ref={ref}>取消</Button>);
+
+    ref.current?.focus();
+
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "取消" }));
   });
 
   test("ignores clicks while disabled", async () => {

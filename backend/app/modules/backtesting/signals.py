@@ -10,6 +10,7 @@
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import timedelta
 
 from app.core.timeframes import Timeframe
 from app.modules.backtesting.config import BacktestSpec
@@ -17,6 +18,8 @@ from app.modules.backtesting.types import Invalidation, Signal
 from app.modules.datasets.builder import detect_setups
 from app.modules.features.extractor import FundingRates
 from app.modules.smc.types import Bar
+
+_INSTANT = timedelta(microseconds=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,12 +39,15 @@ def generate_signals(
     spec: BacktestSpec,
     funding: FundingRates = (),
     tick: Callable[[], None] | None = None,
+    includes_end: bool = False,
 ) -> SymbolSignals:
     """對一個商品執行規則引擎，產生回測的訊號與失效事件。
 
     `series`：規則引擎與市場狀態要用的每個時間框架的 K 線（已收盤、依時間排序），
     應該包含 `spec.start` 之前的暖機資料。`spec.end` 之後才收盤的 K 線不會被使用。
     `funding`：（結算時間, 費率），只用來計算特徵；每個 Setup 只會用到成立當下已經公布的費率。
+    `includes_end`：剛好在 `spec.end` 成立的 Setup 也算（模擬交易用：它處理到那一刻為止，
+    這個 Setup 的進場單留給之後的 K 線成交）。回測不算，因為之後已經沒有 K 線可以成交。
     """
     closed = {
         timeframe: [bar for bar in bars if bar.close_time <= spec.end]
@@ -54,7 +60,7 @@ def generate_signals(
         configs=spec.smc_configs,
         regime=spec.regime,
         start=spec.start,
-        end=spec.end,
+        end=spec.end + _INSTANT if includes_end else spec.end,
         funding=funding,
         tick=tick,
     )

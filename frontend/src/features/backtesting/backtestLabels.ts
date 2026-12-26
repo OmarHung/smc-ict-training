@@ -200,6 +200,11 @@ export function describeGroupKey(dimension: string, key: string): string {
   return GROUP_KEY_LABELS[dimension]?.(key) ?? key;
 }
 
+/** 決策引擎的一項檢查、或一條風險限制的名稱（沒有下單的原因）。 */
+export function describeDecisionReason(code: string): string {
+  return labelFor(DECISION_REASON_LABELS, code);
+}
+
 /**
  * 決策結果的名稱。後端的代碼是「動作」或「動作:原因:細項」（例如 `wait:risk_limits:correlated_risk`）：
  * 動作與每一段原因各自翻譯，用冒號接起來。

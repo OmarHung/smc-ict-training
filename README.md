@@ -4,7 +4,7 @@
 
 > **重要聲明**
 >
-> - 本系統是研究工具，**不包含實盤下單功能**。`LIVE_TRADING_ENABLED=true` 會讓後端拒絕啟動。
+> - 本系統是研究工具，**不包含實盤下單功能**：程式裡沒有任何下單的呼叫。`LIVE_TRADING_ENABLED=true` 會讓後端（API、worker、排程）拒絕啟動；用 Docker Compose 啟動時這個值固定是 `false`。
 > - 歷史回測績效不代表未來獲利。
 > - 系統只使用交易所的公開市場資料 API，不需要任何交易所金鑰。
 
@@ -20,7 +20,7 @@
 | 4 | Setup & Dataset Engine | ✅ 已完成並驗證（Setup 引擎與六個模型、特徵、標籤、資料集、資料集頁、K 線圖的 Setup 圖層） |
 | 5 | ML Training | ✅ 已完成並驗證（訓練流程、評估與校準、SHAP、模型登錄與啟用檢查、MLflow、模型訓練頁）；真實資料上沒有模型通過啟用檢查 |
 | 6 | Backtesting | ✅ 已完成並驗證（事件驅動回測、決策引擎、風險引擎、績效報告、純規則與 AI 過濾的比較、回測頁）；真實資料上純規則策略扣除成本後是虧損的，沒有模型被證明能改善它 |
-| 7 | Paper Trading | ⬜ 尚未開始 |
+| 7 | Paper Trading | ✅ 已完成並驗證（行情更新、在最新行情上執行規則 / 模型 / 決策 / 風險、模擬下單與成交、部位與損益、每一筆的追溯紀錄、排程、模擬交易頁）；**只有模擬，沒有實盤**；成交在已收盤的 K 線上決定，不是逐筆即時撮合 |
 | 8 | Continuous Learning & Monitoring | ⬜ 尚未開始 |
 
 **目前可以做的事**：
@@ -59,9 +59,17 @@
 - 比較**純規則策略**與**規則 + AI 過濾**：結論只根據模型沒看過的期間（樣本外），附信賴區間；
   包含樣本內交易的績效會被明確標示為高估，不會被呈現成成果。
 - 在前端建立回測、看進度、並排比較各策略、切換策略查看報告 / 權益曲線 / 交易明細 / 分組績效。
+- 開始**模擬交易（Paper Trading）**：排程每分鐘把最新的 K 線與資金費率補進資料庫（只用公開的市場資料 API），
+  在已收盤的 K 線上執行同一套規則引擎、模型門檻、決策引擎、風險引擎與撮合，模擬下單、成交、停損 / 停利、
+  資金費率與損益。**成交模型就是回測的那一份程式**：同一份策略設定、同一段行情，模擬交易與回測的結果相同（有測試）。
+- 每一個訊號（含沒有進場的）、進場單、部位、每一筆成交都留下紀錄，並記下當時的策略版本、規則 / Setup / 特徵 / 引擎版本、
+  模型與門檻、進場條件、預測分數、風險檢查與執行假設。已經記錄的歷史不會被改寫：重算的結果與紀錄不一致時帳戶會停下來。
+- 在前端的「模擬交易」頁開始與停止模擬交易，查看帳戶餘額、權益、未實現 / 已實現 / 當日損益、曝險、持倉、
+  已出場的交易、訊號與決策、使用中的策略與模型。
 
-**目前還不能做的事**：Paper Trading 與持續學習（Phase 7–8）；即時的 Setup 偵測與即時預測
-（「使用中的模型」目前只是標記，還沒有流程使用它）；超參數搜尋、Deep Learning；
+**目前還不能做的事**：持續學習與監控（Phase 8：漂移偵測、重新訓練、模型升級與 Rollback、告警）；
+逐筆即時的撮合與 WebSocket 行情（模擬交易是每分鐘輪詢已收盤的 K 線）；手動下單 / 平倉；
+超參數搜尋、Deep Learning；
 SMT Divergence、Power of Three、Turtle Soup 等其餘的 ICT 模型；回測的參數最佳化與強制平倉模擬。
 **資料集的統計是標籤的出現頻率，不是策略績效**：在目前的真實資料上，六個內建定義扣除成本後的平均結果都是負的
 （見 [LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md) 第 8 節）。它們是研究的起點，**沒有經過獲利能力的驗證**。
@@ -71,6 +79,8 @@ SMT Divergence、Power of Three、Turtle Soup 等其餘的 ICT 模型；回測�
 報酬率 −13.98%（未扣成本 +4.09%），並在四月底觸發最大回撤限制；在模型沒看過的期間，三個模型的挑選都
 「看不出差別」（見 [BACKTESTING.md](docs/backtesting/BACKTESTING.md) 第 12 節）。
 回測引擎交付的是可以如實量測策略的工具，**不是有效的策略**。
+**模擬交易也一樣**：它交付的是「在最新的行情上持續執行完整流程並如實記錄」的機制。幾天的模擬交易幾乎一定是小樣本，
+不能當作策略有效或無效的證據（見 [PAPER_TRADING.md](docs/backtesting/PAPER_TRADING.md)）。
 **永遠不會做的事**：實盤下單。系統沒有任何下單程式碼，也不需要交易所的 API Key。
 
 詳細任務、驗收標準與驗證紀錄見 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)。
@@ -167,6 +177,46 @@ curl -X POST -H "X-API-Key: $KEY" "http://127.0.0.1:8000/api/v1/models/$MODEL_ID
 同樣的操作也可以在前端的「模型訓練」頁進行；每一次訓練的紀錄另存一份在 MLflow（http://127.0.0.1:5001）。
 指標的定義、啟用檢查與限制見 [docs/training/ML_TRAINING.md](docs/training/ML_TRAINING.md)。
 
+### 回測
+
+撮合預設用 5 分鐘 K 線：要先下載回測範圍的 `5m` K 線（上面的範例只下載了 1H / 4H / 1D），
+或在設定裡用 `execution.timeframe` 指定其他時間框架。缺少資料時回測會失敗，錯誤訊息會說明缺的是哪一個
+（模擬交易則是開始時就回 `409 MARKET_DATA_NOT_READY`）。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/backtests \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"name":"rule-only-1h","spec":{"exchange":"okx","symbols":["BTC-USDT-SWAP"],
+       "start":"2026-06-01T00:00:00Z","end":"2026-12-01T00:00:00Z",
+       "definitions":["order_block_retest_1h","ote_entry_1h"]}}'
+
+curl "http://127.0.0.1:8000/api/v1/backtests/$BACKTEST_ID"                   # 進度與各策略的摘要
+curl "http://127.0.0.1:8000/api/v1/backtests/$BACKTEST_ID/metrics"           # 績效報告
+```
+
+同樣的操作也可以在前端的「回測」頁進行。撮合規則、成本與限制見 [docs/backtesting/BACKTESTING.md](docs/backtesting/BACKTESTING.md)。
+
+### 模擬交易（Paper Trading）
+
+策略設定就是回測設定去掉 `start` 與 `end`。需要 `worker` 與 `scheduler` 兩個服務都在執行（`docker compose up -d` 會一起啟動）。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/start \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"name":"paper-1h","spec":{"exchange":"okx","symbols":["BTC-USDT-SWAP"],
+       "definitions":["order_block_retest_1h","ote_entry_1h"]}}'
+
+curl http://127.0.0.1:8000/api/v1/paper-trading/performance                   # 帳戶快照與績效（最近的那一個帳戶）
+curl http://127.0.0.1:8000/api/v1/paper-trading/positions                     # 還持有的部位
+curl http://127.0.0.1:8000/api/v1/paper-trading/trades                        # 已經出場的交易
+curl http://127.0.0.1:8000/api/v1/paper-trading/signals                       # 每一個 Setup 與當時的決策
+curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" -d '{}' \
+  http://127.0.0.1:8000/api/v1/paper-trading/stop                             # 停止（部位以最後一根的收盤價平倉）
+```
+
+同樣的操作也可以在前端的「模擬交易」頁進行。運作方式、留下的紀錄與限制見
+[docs/backtesting/PAPER_TRADING.md](docs/backtesting/PAPER_TRADING.md)。
+
 ### 沒有網路時
 
 可以改匯入 repo 內附的真實資料（[`data/raw/demo/`](data/raw/demo/README.md)）：
@@ -186,7 +236,7 @@ docker compose exec backend python -m scripts.import_candles \
 | 層 | 技術 |
 |---|---|
 | Backend | Python 3.12、FastAPI、SQLAlchemy 2.x（API 為 async、worker 為 sync）、Alembic、Polars（檔案匯入 / 匯出） |
-| 背景工作 | Celery + Redis |
+| 背景工作 | Celery + Redis（worker；模擬交易的排程由 Celery beat 的 `scheduler` 服務送出） |
 | 資料庫 | PostgreSQL 16 |
 | 機器學習 | scikit-learn、XGBoost、LightGBM、SHAP；MLflow（實驗追蹤，模型的正本在 PostgreSQL） |
 | Frontend | Next.js（App Router）、TypeScript、Tailwind CSS、Lightweight Charts |
@@ -211,8 +261,9 @@ backend/
     repositories/  資料存取
     adapters/      外部系統實作（交易所…）
     modules/       領域邏輯：market_data（資料驗證與同步策略）、smc（規則引擎）、setups（Setup 引擎與模型）、
-                   features（特徵）、labels（標籤）、datasets（資料集）、training（訓練、校準、評估、解釋、啟用檢查）；
-                   其餘各階段陸續加入
+                   features（特徵）、labels（標籤）、datasets（資料集）、training（訓練、校準、評估、解釋、啟用檢查）、
+                   backtesting（回測引擎與報告）、decision（決策引擎）、risk_management（風險引擎與部位大小）、
+                   paper_trading（資料完整到哪裡、帳本、帳戶快照、策略設定）
     workers/       Celery 工作
   alembic/         資料庫 migration
   scripts/         維運腳本
@@ -258,6 +309,10 @@ make frontend-check  # 前端：lint + 測試 + 建置
 - 模型訓練的測試：以「特徵與結果的關係已知」的合成資料驗證模型學得到真的關係、在沒有訊號的資料上不會被報告成有效；
   `tests/leakage/` 驗證測試集的答案不影響模型與校準器、標籤欄位進不了模型的輸入、有時間重疊的切分會被拒絕；
   另驗證訓練是確定性的、失敗不留下半成品、沒通過檢查的模型不能啟用。
+- 回測的測試：每一種進出場與成本以手算的情境驗證；`tests/leakage/` 驗證之後的 K 線、資金費率與模型分數不改變之前的交易。
+- 模擬交易的測試：用假的資料來源一段一段放出行情，逐欄比對資料庫的內容與直接計算的結果；分很多次處理與一次處理到底相同；
+  停止之後與同一段範圍的回測相同；`tests/leakage/` 驗證現在之後的資料不被使用、未收盤的 K 線不被信任、
+  之後的行情不改變已經記錄的歷史。
 - macOS 上請用 `make` 的指令執行後端測試：LightGBM 需要 libomp，`make` 會自動處理
   （見 [ML_TRAINING.md](docs/training/ML_TRAINING.md) 第 12 節）。
 
@@ -278,7 +333,6 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [ML_TRAINING.md](docs/training/ML_TRAINING.md) | 模型、校準、評估指標與基準、SHAP、啟用檢查、MLflow、真實資料上的結果、限制 |
 | [BACKTESTING.md](docs/backtesting/BACKTESTING.md) | 回測的流程、事件順序、撮合規則、成本、績效指標、與基準的比較、真實資料上的結果、限制 |
 | [RISK_MANAGEMENT.md](docs/backtesting/RISK_MANAGEMENT.md) | 決策流程、合約規格、部位大小、風險限制、限制 |
+| [PAPER_TRADING.md](docs/backtesting/PAPER_TRADING.md) | 模擬交易的運作方式、時間與資料完整性、留下的紀錄與追溯、停止與失敗、API、排程、安全、限制 |
 | [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) | 安裝、設定、操作、備份 |
 
-以下文件會在對應功能實作時建立（**目前不存在**，不建立空白文件）：
-`PAPER_TRADING.md`。

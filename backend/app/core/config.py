@@ -5,9 +5,9 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 APP_VERSION = "0.1.0"
@@ -96,6 +96,22 @@ class Settings(BaseSettings):
     # 等待中與執行中的回測合計最多幾個；達到上限時不再接受新的回測
     backtest_max_active_jobs: int = Field(default=20, ge=1)
 
+    # ---- 模擬交易 ----
+    # 同時進行的模擬交易最多幾個；每個帳戶每次處理都要從頭重算，太多會拖慢其他背景工作
+    paper_max_running_sessions: int = Field(default=3, ge=1)
+    # 一個模擬交易預設、以及最多可以進行幾天；到期自動停止（每次重算的成本隨時間變長而增加）
+    paper_default_session_days: int = Field(default=30, ge=1)
+    paper_max_session_days: int = Field(default=90, ge=1)
+    # 排程每隔幾秒處理一次所有進行中的模擬交易
+    paper_tick_interval_seconds: int = Field(default=60, ge=10)
+    # 更新行情時，每個商品的每個時間框架一次最多向資料來源要幾段；落後太多時分幾次補完
+    paper_feed_max_pages: int = Field(default=20, ge=1)
+    # 一輪處理（所有帳戶）最多可以執行幾秒；超過時由 worker 強制結束，下一輪重新開始
+    paper_tick_time_limit_seconds: int = Field(default=600, ge=30)
+    # 一個帳戶連續幾次處理失敗（重算或寫入出錯）就標記為 failed，不再佔用名額與 worker 的時間；
+    # 行情來源暫時連不上不算失敗。正在停止或已經到期的帳戶最多只再試 3 次
+    paper_max_consecutive_failures: int = Field(default=30, ge=1)
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 
@@ -109,6 +125,12 @@ class Settings(BaseSettings):
     @classmethod
     def _parse_csv(cls, value: object) -> object:
         return _split_csv(value)
+
+    @model_validator(mode="after")
+    def _check_paper_session_days(self) -> Self:
+        if self.paper_default_session_days > self.paper_max_session_days:
+            raise ValueError("PAPER_DEFAULT_SESSION_DAYS 不可以大於 PAPER_MAX_SESSION_DAYS")
+        return self
 
     @property
     def database_url(self) -> str:

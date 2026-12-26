@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 type ButtonVariant = "outline" | "text";
 
@@ -15,6 +15,8 @@ type ButtonProps = {
   type?: "button" | "submit";
   disabled?: boolean;
   onClick?: () => void;
+  /** 需要把鍵盤焦點移到這個按鈕上時用（例如確認流程）。 */
+  ref?: Ref<HTMLButtonElement>;
   children: ReactNode;
 };
 
@@ -23,6 +25,7 @@ export function Button({
   type = "button",
   disabled = false,
   onClick,
+  ref,
   children,
 }: ButtonProps) {
   return (
@@ -30,6 +33,7 @@ export function Button({
       className={`inline-flex flex-none cursor-pointer items-center gap-2 text-body font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:text-muted ${VARIANT_CLASSES[variant]}`}
       disabled={disabled}
       onClick={onClick}
+      ref={ref}
       type={type}
     >
       {children}

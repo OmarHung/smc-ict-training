@@ -113,6 +113,8 @@ type AiFilterFieldsProps = {
   modelsView: ResourceView<readonly Model[]>;
   /** 最多幾個（`GET /backtests/options` 的 `limits.max_ai_filters`）。 */
   maxFilters: number;
+  /** 這一區的說明；沒有給時是回測的說明（每個模型各自與純規則策略比較）。 */
+  hint?: string;
   errors: AiFilterErrors;
   onAdd: () => void;
   onRemove: (key: string) => void;
@@ -128,6 +130,7 @@ export function AiFilterFields({
   filters,
   modelsView,
   maxFilters,
+  hint = describeFilters(maxFilters),
   errors,
   onAdd,
   onRemove,
@@ -138,7 +141,7 @@ export function AiFilterFields({
   const isFull = filters.length >= maxFilters;
 
   return (
-    <Field error={errors.aiFilters} hint={describeFilters(maxFilters)} legend={LEGEND}>
+    <Field error={errors.aiFilters} hint={hint} legend={LEGEND}>
       {filters.map((filter, index) => (
         <FilterRow
           errors={errors}

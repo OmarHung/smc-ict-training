@@ -10,13 +10,12 @@ import pytest
 
 from app.core.trading import TradeDirection
 from app.modules.backtesting.config import MIN_TRADES_FOR_STATISTICS
+from app.modules.backtesting.curve import MAX_CURVE_POINTS, equity_curve
 from app.modules.backtesting.report import (
-    MAX_CURVE_POINTS,
     MIN_GROUP_FOR_VERDICT,
     Verdict,
     breakdowns,
     compare_with_baseline,
-    equity_curve,
     result_checksum,
     selection_lift,
 )

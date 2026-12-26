@@ -161,7 +161,7 @@ def _parse_spec(request: BacktestRequest) -> BacktestSpec:
         raise AppError("VALIDATION_ERROR", str(exc), status_code=UNPROCESSABLE) from exc
 
 
-async def _require_symbols(db: AsyncSession, spec: BacktestSpec) -> None:
+async def require_symbols(db: AsyncSession, spec: BacktestSpec) -> None:
     for name in spec.symbols:
         if await db.scalar(symbol_stmt(spec.exchange, name)) is None:
             raise AppError(
@@ -171,7 +171,7 @@ async def _require_symbols(db: AsyncSession, spec: BacktestSpec) -> None:
             )
 
 
-async def _require_models(db: AsyncSession, spec: BacktestSpec) -> None:
+async def require_models(db: AsyncSession, spec: BacktestSpec) -> None:
     """要用來過濾的模型：必須存在，而且可以用在這次回測的設定上。
 
     建立時就檢查，讓不能用的模型馬上被拒絕；worker 執行時還會再檢查一次（期間模型可能被刪除，
@@ -217,8 +217,8 @@ async def request_backtest(
 ) -> BacktestJobOut:
     """驗證 → 建立回測工作並寫入稽核紀錄（同一個交易）→ 派送給 worker。"""
     spec = _parse_spec(request)
-    await _require_symbols(db, spec)
-    await _require_models(db, spec)
+    await require_symbols(db, spec)
+    await require_models(db, spec)
     await _require_capacity(db, max_active_jobs)
     try:
         job = await db.run_sync(

@@ -50,7 +50,7 @@ function EquityNotes({ result }: ResultProps) {
 }
 
 /** 三條線各是什麼，以及曲線是怎麼壓縮的。 */
-function EquityLegend() {
+export function EquityLegend() {
   return (
     <div className="flex flex-col gap-1 text-small text-muted">
       <p>

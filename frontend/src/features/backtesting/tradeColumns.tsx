@@ -82,7 +82,10 @@ const IDENTITY_COLUMNS: readonly DataTableColumn<BacktestTrade>[] = [
 ];
 
 /** 結果：已扣成本的損益與 R、這筆付出的成本，以及怎麼出場的。 */
-function buildResultColumns(isOverstated: boolean): DataTableColumn<BacktestTrade>[] {
+function buildResultColumns(
+  isOverstated: boolean,
+  describeExit: (code: string) => string,
+): DataTableColumn<BacktestTrade>[] {
   return [
     {
       id: "net_pnl",
@@ -101,7 +104,7 @@ function buildResultColumns(isOverstated: boolean): DataTableColumn<BacktestTrad
     {
       id: "exit_reason",
       header: "出場原因",
-      render: (trade) => label(describeExitReason(trade.exit_reason)),
+      render: (trade) => label(describeExit(trade.exit_reason)),
     },
   ];
 }
@@ -118,21 +121,29 @@ type TradeColumnOptions = {
   trades: readonly BacktestTrade[] | null;
   /** 這個策略包含樣本內的交易：損益不用獲利的顏色。 */
   isOverstated: boolean;
+  /** 出場原因怎麼稱呼；沒有給時用回測的名稱。 */
+  describeExit?: (code: string) => string;
 };
 
 /** 交易表格的欄位。模型分數的欄位只有這一頁的交易帶有分數時才出現。 */
 export function buildTradeColumns({
   trades,
   isOverstated,
+  describeExit = describeExitReason,
 }: TradeColumnOptions): DataTableColumn<BacktestTrade>[] {
   return [
     ...IDENTITY_COLUMNS,
-    ...buildResultColumns(isOverstated),
+    ...buildResultColumns(isOverstated, describeExit),
     ...buildScoreColumns(listScoreNames(trades ?? [])),
   ];
 }
 
-/** 最後一欄：展開 / 收合這筆交易的明細。 */
+/** 展開 / 收合按鈕給輔助科技的名稱：帶上是第幾筆交易，各列的按鈕才分得出來。 */
+function describeToggle(isExpanded: boolean, sequence: number): string {
+  return `${isExpanded ? "收合" : "展開"}第 ${formatCount(sequence)} 筆交易`;
+}
+
+/** 最後一欄：展開 / 收合這筆交易的明細。看得到的文字只有「展開 / 收合」。 */
 export function buildTradeDetailColumn(
   expanded: ReadonlySet<number>,
   onToggle: (sequence: number) => void,
@@ -148,6 +159,7 @@ export function buildTradeDetailColumn(
         <button
           aria-controls={isExpanded ? tradeDetailId(trade) : undefined}
           aria-expanded={isExpanded}
+          aria-label={describeToggle(isExpanded, trade.sequence)}
           className="cursor-pointer whitespace-nowrap text-ink underline decoration-control underline-offset-4 hover:decoration-ink"
           onClick={() => onToggle(trade.sequence)}
           type="button"

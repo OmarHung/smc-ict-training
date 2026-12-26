@@ -36,6 +36,8 @@ PERCENT = 100.0
 _INSTANT = timedelta(microseconds=1)
 
 REASON_NO_TRADES = "沒有交易"
+REASON_NO_CLOSED_TRADES = "沒有已經出場的交易"
+"""可能還持有部位時（模擬交易）用這個說法：帳戶不是沒有交易，是還沒有交易出場。"""
 REASON_NO_LOSSES = "沒有虧損的交易，比值沒有定義"
 REASON_NO_WINS = "沒有獲利的交易"
 REASON_TOO_SHORT = f"回測不到 {MIN_DAYS_FOR_RATIOS} 天，年化的比率沒有意義"
@@ -43,6 +45,12 @@ REASON_FLAT = "每日權益沒有波動，比值沒有定義"
 REASON_NO_DOWNSIDE = "沒有任何一天是虧損的，比值沒有定義"
 REASON_NO_DRAWDOWN = "沒有回撤，比值沒有定義"
 REASON_WIPED_OUT = "帳戶權益曾經歸零或變成負數，報酬率沒有定義"
+
+NO_TRADES_NOTE = "這次回測沒有任何交易：所有績效指標都沒有意義。"
+NO_CLOSED_TRADES_NOTE = (
+    "這次回測沒有任何已經出場的交易：以交易計算的績效指標（勝率、獲利因子、平均 R 等）都沒有意義。"
+)
+"""可能還持有部位時（模擬交易）用這個說法：權益可能已經在變動，不能說「沒有任何交易」。"""
 
 
 def _ratio(numerator: float, denominator: float) -> float | None:
@@ -264,10 +272,10 @@ def cost_contribution(trades: Sequence[Trade], initial_equity: float) -> dict[st
     }
 
 
-def _reasons(statistics: dict[str, Any]) -> dict[str, str]:
-    """是 None 的比值為什麼算不出來。"""
+def _reasons(statistics: dict[str, Any], no_trades: str) -> dict[str, str]:
+    """是 None 的比值為什麼算不出來。`no_trades`：一筆交易都沒有時的說法。"""
     if statistics["trades"] == 0:
-        return {"win_rate": REASON_NO_TRADES, "profit_factor": REASON_NO_TRADES}
+        return {"win_rate": no_trades, "profit_factor": no_trades}
     reasons: dict[str, str] = {}
     if statistics["profit_factor"] is None:
         reasons["profit_factor"] = REASON_NO_LOSSES
@@ -276,11 +284,11 @@ def _reasons(statistics: dict[str, Any]) -> dict[str, str]:
     return reasons
 
 
-def _warnings(result: SimulationResult, forced: int) -> list[str]:
+def _warnings(result: SimulationResult, forced: int, no_trades: str) -> list[str]:
     count = len(result.trades)
     notes: list[str] = []
     if count == 0:
-        notes.append("這次回測沒有任何交易：所有績效指標都沒有意義。")
+        notes.append(no_trades)
     elif count < MIN_TRADES_FOR_STATISTICS:
         notes.append(
             f"只有 {count} 筆交易（不到 {MIN_TRADES_FOR_STATISTICS} 筆）：勝率、平均 R 等統計量的"
@@ -316,12 +324,25 @@ def _warnings(result: SimulationResult, forced: int) -> list[str]:
 
 
 def compute_metrics(
-    result: SimulationResult, *, initial_equity: float, start: datetime, end: datetime
+    result: SimulationResult,
+    *,
+    initial_equity: float,
+    start: datetime,
+    end: datetime,
+    final_equity: float | None = None,
 ) -> dict[str, Any]:
-    """一次回測的完整績效。時間都是帶時區的 datetime，由呼叫端決定怎麼序列化。"""
+    """一次回測的完整績效。時間都是帶時區的 datetime，由呼叫端決定怎麼序列化。
+
+    `final_equity`：期末的權益；沒有給就是期末的餘額。回測結束時部位都已經平倉，兩者相同；
+    模擬交易進行中可能還持有部位，這時要給含未實現損益的權益——期末權益、淨損益、總報酬率與
+    年化的比率都用它計算，已經出場的交易的淨損益另外放在 `closed_net_profit`。
+    交易統計（勝率、獲利因子、成本拆分等）不受影響，只算已經出場的交易；一筆都還沒出場時，
+    說法是「沒有已經出場的交易」而不是「沒有任何交易」。
+    """
     trades = result.trades
     statistics = trade_statistics(trades)
-    final = result.final_balance
+    final = result.final_balance if final_equity is None else final_equity
+    may_hold_positions = final_equity is not None
     days = (end - start) / timedelta(days=1)
     worst = drawdown(result.equity, initial_equity, start)
     holding = [trade.holding_seconds for trade in trades]
@@ -330,6 +351,13 @@ def compute_metrics(
         direction.value: trade_statistics([t for t in trades if t.direction is direction])
         for direction in TradeDirection
     }
+    # 交易統計裡的 `net_profit` 是已經出場的交易的淨損益：回測裡它就是期末權益減起始資金；
+    # 還持有部位時兩者不同，淨損益以權益為準
+    open_view = (
+        {}
+        if final_equity is None
+        else {"net_profit": final - initial_equity, "closed_net_profit": statistics["net_profit"]}
+    )
     return {
         "costs_included": True,
         "initial_equity": initial_equity,
@@ -341,6 +369,7 @@ def compute_metrics(
         * PERCENT,
         "days": days,
         **statistics,
+        **open_view,
         "average_r_interval": average_r_interval(trades),
         "best_trade_r": max((trade.r_net for trade in trades), default=None),
         "worst_trade_r": min((trade.r_net for trade in trades), default=None),
@@ -367,6 +396,10 @@ def compute_metrics(
         "stop_moves_retraced": result.stop_moves_retraced,
         "halted_at": result.halted_at,
         "depleted_at": result.depleted_at,
-        "unavailable": _reasons(statistics),
-        "warnings": _warnings(result, forced),
+        "unavailable": _reasons(
+            statistics, REASON_NO_CLOSED_TRADES if may_hold_positions else REASON_NO_TRADES
+        ),
+        "warnings": _warnings(
+            result, forced, NO_CLOSED_TRADES_NOTE if may_hold_positions else NO_TRADES_NOTE
+        ),
     }

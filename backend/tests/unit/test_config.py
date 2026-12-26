@@ -143,3 +143,34 @@ class TestTrackingServer:
     def test_training_limits_must_be_positive(self, invalid: dict[str, object]) -> None:
         with pytest.raises(ValueError):
             make_settings(**invalid)
+
+
+class TestPaperTrading:
+    def test_paper_trading_has_conservative_defaults(self) -> None:
+        settings = make_settings()
+
+        assert settings.paper_max_running_sessions == 3
+        assert settings.paper_default_session_days == 30
+        assert settings.paper_max_session_days == 90
+        assert settings.paper_tick_interval_seconds == 60
+        assert settings.paper_max_consecutive_failures == 30
+
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"paper_max_running_sessions": 0},
+            {"paper_default_session_days": 0},
+            {"paper_max_session_days": 0},
+            {"paper_tick_interval_seconds": 5},
+            {"paper_feed_max_pages": 0},
+            {"paper_tick_time_limit_seconds": 0},
+            {"paper_max_consecutive_failures": 0},
+        ],
+    )
+    def test_paper_trading_limits_must_be_positive(self, invalid: dict[str, object]) -> None:
+        with pytest.raises(ValueError):
+            make_settings(**invalid)
+
+    def test_default_session_length_cannot_exceed_the_maximum(self) -> None:
+        with pytest.raises(ValueError, match="PAPER_DEFAULT_SESSION_DAYS"):
+            make_settings(paper_default_session_days=10, paper_max_session_days=5)

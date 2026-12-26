@@ -26,12 +26,29 @@ x-backend-env: &backend-env
   BACKTEST_MAX_BARS: ${BACKTEST_MAX_BARS:-1500000}
   BACKTEST_TIME_LIMIT_SECONDS: ${BACKTEST_TIME_LIMIT_SECONDS:-1800}
   BACKTEST_MAX_ACTIVE_JOBS: ${BACKTEST_MAX_ACTIVE_JOBS:-20}
+  PAPER_MAX_RUNNING_SESSIONS: ${PAPER_MAX_RUNNING_SESSIONS:-3}
+  PAPER_DEFAULT_SESSION_DAYS: ${PAPER_DEFAULT_SESSION_DAYS:-30}
+  PAPER_MAX_SESSION_DAYS: ${PAPER_MAX_SESSION_DAYS:-90}
+  PAPER_TICK_INTERVAL_SECONDS: ${PAPER_TICK_INTERVAL_SECONDS:-60}
+  PAPER_FEED_MAX_PAGES: ${PAPER_FEED_MAX_PAGES:-20}
+  PAPER_TICK_TIME_LIMIT_SECONDS: ${PAPER_TICK_TIME_LIMIT_SECONDS:-600}
+  PAPER_MAX_CONSECUTIVE_FAILURES: ${PAPER_MAX_CONSECUTIVE_FAILURES:-30}
   # 容器之間一律用服務名稱連線；.env 裡的 MLFLOW_TRACKING_URI 是給「本機直接執行後端」用的
   MLFLOW_TRACKING_URI: http://mlflow:5000
   MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-smc-ict-training}
+  # 固定為 false，不讀 .env：用 Compose 啟動時這個開關打不開
   LIVE_TRADING_ENABLED: "false"
   DATA_DIR: /workspace/data
   ML_DIR: /workspace/ml
+
+# 排程（celery beat）只把「該處理模擬交易了」的訊息送進 Redis：它不連資料庫、不呼叫 API，
+# 所以拿不到資料庫密碼與管理金鑰。
+x-scheduler-env: &scheduler-env
+  ENVIRONMENT: ${ENVIRONMENT:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  REDIS_URL: redis://redis:6379/0
+  PAPER_TICK_INTERVAL_SECONDS: ${PAPER_TICK_INTERVAL_SECONDS:-60}
+  LIVE_TRADING_ENABLED: "false"
 
 x-backend-build: &backend-build
   build:
@@ -145,6 +162,18 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # 排程（Celery beat）：每隔 PAPER_TICK_INTERVAL_SECONDS 秒請 worker 處理所有進行中的模擬交易。
+  # 它只把訊息送進佇列，不連資料庫、不碰市場資料。只能有一個：多開會讓每一輪被送出好幾次
+  # （不會造成重複成交——同一個帳戶同時只有一個執行者——只是浪費）。
+  scheduler:
+    <<: *backend-build
+    restart: unless-stopped
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment: *scheduler-env
+    depends_on:
       redis:
         condition: service_healthy
 

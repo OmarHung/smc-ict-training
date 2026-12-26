@@ -3,7 +3,7 @@
 > 本文件描述目前可實際執行的部署方式：**單機 Docker Compose**（研究用途）。
 > 尚未提供、也未驗證過任何雲端或多節點部署方式。
 
-最後更新：2026-12-26（Phase 6）
+最後更新：2026-12-26（Phase 7）
 
 ---
 
@@ -41,7 +41,8 @@ curl http://127.0.0.1:8000/api/v1/health
 預期結果：
 
 - `migrate` 顯示 `Exited (0)`（它是一次性工作：套用 migration、建立預設交易所與標的）。
-- `postgres`、`redis`、`mlflow`、`backend` 為 `healthy`，`worker`、`frontend` 為 `Up`。
+- `postgres`、`redis`、`mlflow`、`backend` 為 `healthy`，`worker`、`scheduler`、`frontend` 為 `Up`。
+  `scheduler` 是 Celery beat：每分鐘把模擬交易的處理送進佇列，本身不執行運算、不連資料庫（它的容器沒有資料庫密碼與管理員金鑰）。
 - health check 的 `status` 為 `ok`。
 
 | 服務 | 位址 |
@@ -82,21 +83,27 @@ curl http://127.0.0.1:8000/api/v1/health
 | `DATASET_TIME_LIMIT_SECONDS` | | `3600` | 單次資料集建置最多執行幾秒；超過時停止並標記為 `failed`，不留下內容。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
 | `TRAINING_MAX_SAMPLES` | | `200000` | 單次訓練最多讀取幾筆樣本；資料集版本超過時訓練會失敗並說明 |
 | `TRAINING_TIME_LIMIT_SECONDS` | | `1800` | 單次訓練最多執行幾秒；超過時停止並標記為 `failed`，不留下任何模型。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
-| `BACKTEST_MAX_BARS` | | `1500000` | 單次回測最多讀取幾根 K 線（所有商品、所有時間框架合計，含暖機）；超過時回測會失敗並說明 |
+| `BACKTEST_MAX_BARS` | | `1500000` | 單次回測最多讀取幾根 K 線（所有商品、所有時間框架合計，含暖機）；超過時回測會失敗並說明。模擬交易的每一次重算也用這個上限：開始時會用「暖機 + 期限」預估，超過就回 422 |
 | `BACKTEST_TIME_LIMIT_SECONDS` | | `1800` | 單次回測最多執行幾秒；超過時停止並標記為 `failed`，不留下任何結果。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
 | `BACKTEST_MAX_ACTIVE_JOBS` | | `20` | 同時最多有幾個還沒結束（`pending` / `running`）的回測；超過時建立與重新執行會回 429 `TOO_MANY_ACTIVE_BACKTESTS`。這是軟性上限：兩個同時送出的請求可能都通過 |
+| `PAPER_MAX_RUNNING_SESSIONS` | | `3` | 同時進行（`running` / `stopping`）的模擬交易最多幾個；超過時開始會回 429 `TOO_MANY_PAPER_SESSIONS`。同時送出的開始請求會排隊檢查，不會超過 |
+| `PAPER_DEFAULT_SESSION_DAYS` / `PAPER_MAX_SESSION_DAYS` | | `30` / `90` | 模擬交易預設、以及最多可以進行幾天（到期自動停止）。每次處理都從帳戶開始的那一刻重算，所以期限也是運算量的上限。預設不可以大於上限 |
+| `PAPER_TICK_INTERVAL_SECONDS` | | `60` | `scheduler` 每隔幾秒送出一輪模擬交易的處理（最小 10）。改了之後要重新建立 `scheduler` |
+| `PAPER_FEED_MAX_PAGES` | | `20` | 模擬交易更新行情時，每個序列一次最多向交易所補幾段；落後很多時分幾輪補完 |
+| `PAPER_TICK_TIME_LIMIT_SECONDS` | | `600` | 一輪處理最多可以執行幾秒；時間用完時剩下的帳戶留給下一輪（下一輪從最久沒處理的開始）。worker 另有兩道防線（多 60 秒中止這一輪，多 120 秒強制結束子行程） |
+| `PAPER_MAX_CONSECUTIVE_FAILURES` | | `30` | 一個模擬交易連續幾次處理失敗就標記為 `failed`（最小 1）。行情來源連不上不算失敗；正在停止或已經過了期限的帳戶固定是 3 次 |
 | `ALLOWED_HOSTS` | | `localhost,127.0.0.1,backend` | 後端接受的 Host 標頭（逗號分隔的主機名稱，不含連接埠）；其他的回 400 `INVALID_HOST`。`backend` 是前端容器連後端用的名稱。要用其他網域名稱連後端時把它加進來；`*` 代表全部接受（等於關掉這項檢查，不建議） |
 | `FRONTEND_ALLOWED_HOSTS` | | `localhost,127.0.0.1` | 前端的 API proxy 接受的 Host 標頭（逗號分隔的主機名稱，不含連接埠）；其他的回 400 `INVALID_HOST`，請求不會送到後端。要用其他主機名稱開啟前端時把它加進來；`*` 代表全部接受（不建議：proxy 會替寫入請求附上管理金鑰） |
 | `MLFLOW_TRACKING_URI` | | （空） | **只給本機直接執行後端時使用**：留空 = 不記錄到 MLflow；要記錄到 Compose 啟動的 MLflow 請填 `http://localhost:5001`。Compose 內的容器固定連 `http://mlflow:5000`，不讀這個值。網址若帶帳號密碼，只寫在 `.env` |
 | `MLFLOW_EXPERIMENT_NAME` | | `smc-ict-training` | MLflow 裡的實驗名稱 |
-| `LIVE_TRADING_ENABLED` | | `false` | **設為 `true` 會讓後端拒絕啟動**（本版本未實作實盤下單） |
+| `LIVE_TRADING_ENABLED` | | `false` | 本版本未實作實盤下單。**只在本機直接執行後端時讀取**：設為 `true` 時 API、worker、排程都拒絕啟動。Compose 內的容器固定是 `false`，不讀這個值 |
 
 ### 啟動前檢查
 
-後端啟動時會驗證設定，不符合就直接中止並說明原因：
+API 啟動時會驗證設定，不符合就直接中止並說明原因：
 
 - 未設定資料庫密碼。
-- `LIVE_TRADING_ENABLED=true`。
+- `LIVE_TRADING_ENABLED=true`（worker 與排程也會檢查這一項並拒絕啟動）。
 - `ENVIRONMENT=production` 但未設定 `ADMIN_API_KEY`，或 `CORS_ORIGINS` 含 `*`。
 
 ### 交易所金鑰
@@ -144,7 +151,8 @@ curl  http://127.0.0.1:8000/api/v1/market/quality-reports
 
 - 實測（2026-12-25）：兩個標的 × 5 個時間框架共 10 個工作、343,014 根 K 線，從送出到全部完成 2 分 26 秒（worker 併發數 2）。
 - 資料量參考：1 年的 1m K 線約 52 萬根 / 標的；5m 約 10 萬根。
-- **增量同步目前需要手動觸發**（或自行以 cron 呼叫上面的 API）；自動排程會在 Phase 7 與即時資料流程一起實作。
+- **增量同步目前需要手動觸發**（或自行以 cron 呼叫上面的 API）。唯一的例外是模擬交易：進行中的模擬交易會自動把
+  **它用到的**商品與時間框架的 K 線與資金費率補到最新（見「模擬交易」一節）；其他的資料不會自動更新。
 - 工作失敗時 `status=failed` 並帶有 `error_message`；重新送出相同的請求即可，已寫入的資料不會重複。
 
 ### 執行 SMC / ICT 分析
@@ -357,6 +365,79 @@ curl "http://127.0.0.1:8000/api/v1/backtests/$JOB_ID/metrics?dimension=definitio
 - 回測與資料同步、分析、資料集、訓練共用同一組 worker。
 - **回測不會自動清除**，也沒有刪除的 API。被回測用過的模型不能從資料庫刪除。
 
+### 模擬交易（Paper Trading）
+
+模擬交易在最新的行情上持續執行完整的流程（規則引擎 → 模型 → 決策與風險 → 模擬撮合），**只有模擬，沒有實盤**。
+它需要 `worker` 與 `scheduler` 兩個服務都在執行：`scheduler` 每分鐘送出一輪處理，`worker` 執行它。
+
+開始之前要先同步資料：策略用到的每一個時間框架（撮合用的 5m、Setup 的時間框架、判斷方向的較大時間框架）
+都要有歷史 K 線，暖機才有結構可看；之後的新資料由模擬交易自己補。
+
+```bash
+# 可以選的內容、上限、排程的間隔
+curl http://127.0.0.1:8000/api/v1/paper-trading/options
+
+# 開始（策略設定 = 回測設定去掉 start 與 end；最多一個模型）
+curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/start \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "name": "live-rule-v1",
+    "spec": {
+      "exchange": "okx",
+      "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+      "definitions": ["sweep_mss_fvg_15m", "order_block_retest_1h"]
+    },
+    "max_days": 30
+  }'
+
+# 帳戶清單與單一帳戶（狀態、處理到哪一刻、在等什麼、錯誤訊息）
+curl "http://127.0.0.1:8000/api/v1/paper-trading/sessions"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/sessions/$SESSION_ID"
+
+# 帳戶快照與績效、持倉、已出場的交易、訊號與決策、進場單、餘額的每一筆變動、權益曲線
+# （省略 session_id 時是最近建立的那一個）
+curl "http://127.0.0.1:8000/api/v1/paper-trading/performance?session_id=$SESSION_ID"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/positions?session_id=$SESSION_ID"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/trades?session_id=$SESSION_ID"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/signals?session_id=$SESSION_ID&action=reject"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/orders?session_id=$SESSION_ID"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/transactions?session_id=$SESSION_ID"
+curl "http://127.0.0.1:8000/api/v1/paper-trading/equity?session_id=$SESSION_ID"
+
+# 停止：部位以最後一根的收盤價平倉、還沒成交的進場單取消
+curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"session_id": "'"$SESSION_ID"'"}'
+```
+
+也可以在前端的「模擬交易」頁操作。運作方式、留下的紀錄與限制見 [`PAPER_TRADING.md`](../backtesting/PAPER_TRADING.md)。
+
+- **成交只發生在已經收盤的撮合 K 線上**，加上每分鐘輪詢一次，所以帳戶的數字是「處理到 `as_of`」那一刻的，
+  比實際的時間晚（最多約一根撮合 K 線加一分鐘）。這不是逐筆即時的撮合。
+- 帳戶只會處理到「資料完整」的那一刻：某個時間框架的 K 線或資金費率還沒到時，`waiting_for` 會寫明在等什麼。
+  交易所晚幾秒才提供剛收盤的 K 線是正常的，下一輪就會補上。
+- **不怕重啟**：`worker`、`scheduler` 或整台機器重啟之後，下一輪處理會補齊行情並算到同樣的狀態，不需要任何復原動作。
+  停機期間的行情會被補回來並照樣撮合（成交是由已收盤的 K 線決定的）。
+- **已經記錄的歷史不會被改寫**：重算的結果與已經記錄的內容不一致時（那段期間的市場資料之後被修改或補上、
+  或程式的行為改變），帳戶變成 `failed` 並保持原樣。要繼續請用同一份設定開始新的模擬交易。
+  **進行中的模擬交易用到的期間（含暖機的那一段），不要手動匯入、回補或覆寫那些商品的 K 線與資金費率**；
+  要補資料請先停止帳戶。
+- **升級程式之後**：規則、Setup、特徵或撮合引擎的版本改變時，進行中的帳戶會在下一輪變成 `failed`（訊息是「版本不符」）。
+  升級之前先停止它們（`POST /paper-trading/stop`），升級之後重新開始。
+- 資料來源連不上不會讓帳戶停下來，也不算失敗：`error_message` 寫「更新行情失敗」，帳戶用已經有的資料等到連得上為止。
+- 處理本身失敗（模型載入失敗、合約規格不見、非預期的錯誤）時 `consecutive_failures` 加一，下一輪再試；
+  **連續 `PAPER_MAX_CONSECUTIVE_FAILURES` 次（預設 30）就變成 `failed`**。`consecutive_failures` 在增加時
+  請看 `error_message` 與 `docker compose logs worker`。
+- 正在停止（`stopping`）或已經過了期限的帳戶連續失敗 3 次也會變成 `failed`：這時平倉與取消**沒有完成**，
+  部位與進場單停在最後一次記錄的樣子（`error_message` 會寫明）。
+- 模擬交易與資料同步、分析、資料集、訓練、回測**共用同一組 worker**（預設同時 2 個工作）。兩個位置都被長時間的工作
+  占住時，模擬交易的處理會延後——結果不受影響，只是 `as_of` 比較舊。
+- `scheduler` 只需要一個。多開不會造成重複成交（同一個帳戶同時只有一個執行者），只是浪費。
+- 使用沒有通過啟用檢查的模型不會被拒絕，但帳戶的 `warnings` 會明白標示。**目前沒有任何模型通過啟用檢查。**
+- **模擬交易不會自動清除**，也沒有刪除的 API。沒有主動通知：進場、出場、帳戶失敗都要看頁面或 API。
+
+實測（2026-12-26，Apple M4 Pro 上的 Docker，預設設定）見 PAPER_TRADING.md 第 16 節。
+
 ### 匯入與匯出 K 線檔案
 
 支援 CSV（含 TradingView 匯出）與 Parquet。目前只提供命令列工具，沒有上傳檔案的 API。
@@ -415,7 +496,8 @@ docker compose up -d
 docker compose up -d --build
 ```
 
-`migrate` 會在 `backend` / `worker` 啟動前自動套用新的 migration。
+`migrate` 會在 `backend` / `worker` / `scheduler` 啟動前自動套用新的 migration。
+有進行中的模擬交易時，先看上面「模擬交易」一節的「升級程式之後」。
 
 ### 監控（選用）
 
@@ -520,6 +602,15 @@ make frontend-check   # 前端 lint + 測試 + 建置
 | 回測失敗，訊息是「超過時間上限」或 K 線太多 | 縮小時間範圍、減少商品或定義、改用較大的撮合時間框架，或調高 `.env` 的 `BACKTEST_TIME_LIMIT_SECONDS` / `BACKTEST_MAX_BARS` 後重新建立 `worker` |
 | 回測成功但交易很少，`warnings` 提到最大回撤 | 帳戶的回撤到了 `risk.max_drawdown_pct` 之後就不再開新倉（這是風險限制，不是錯誤）。要看整段期間的訊號，可以把起點往後移或調整風險設定——但調整之後的結果不能當成原本策略的績效 |
 | AI 過濾的結論是「資料不足」 | 樣本外的交易不到 30 筆（或留下、濾掉的不到各 10 筆），或有交易落在模型看過的期間：把回測的起點設在模型訓練資料結束之後、拉長期間。這是如實呈現，不是故障 |
+| 開始模擬交易得到 409 `MARKET_DATA_NOT_READY` | 商品沒有合約規格，或某個要用到的時間框架完全沒有已收盤的 K 線（訊息會指出是哪一個）：先用 `POST /market/sync` 同步那個時間框架 |
+| 開始模擬交易得到 429 `TOO_MANY_PAPER_SESSIONS` | 進行中的模擬交易已經到上限：先停止不需要的，或調高 `.env` 的 `PAPER_MAX_RUNNING_SESSIONS` 後重新建立 `backend` |
+| 模擬交易的 `as_of` 一直沒有前進 | 依序檢查：`docker compose ps` 的 `worker` 與 `scheduler` 是不是都在執行；帳戶的 `waiting_for`（在等哪一筆資料）與 `error_message`；`docker compose logs worker` 裡 `paper_trading.tick_all` 的結果。worker 正忙於長時間的工作時也會延後 |
+| 模擬交易停在 `stopping` | 停止是由 worker 執行的：確認 `worker` 與 `scheduler` 在執行，下一輪就會處理。處理一直失敗時看 `error_message`；連續失敗 3 次後帳戶會變成 `failed`（平倉沒有完成） |
+| 模擬交易變成 `failed`，訊息提到與已經記錄的歷史不一致 | 那段期間的市場資料在記錄之後被修改或補上了，或程式的行為改變了。已經記錄的內容保持原樣；要繼續請開始新的模擬交易 |
+| 模擬交易變成 `failed`，訊息提到「版本不符」 | 程式升級之後規則 / Setup / 特徵 / 撮合引擎的版本改變了：用同一份設定開始新的模擬交易 |
+| 模擬交易的 `error_message` 是「更新行情失敗」 | 連不上交易所的公開 API（網路、被限流）：帳戶留在 `running`，下一輪會再試，不計入連續失敗的次數。訊息提到「資金費率不合理」時是資料來源給了不能用的費率：帳戶停在那一次結算之前，等資料來源給出正確的值 |
+| 模擬交易變成 `failed`，訊息是「連續 N 次處理失敗」 | 訊息的後半是最後一次失敗的原因（例如合約規格不見、模型載不進來、一次重算要讀的 K 線超過上限）。排除原因之後用同一份設定開始新的模擬交易；已經記錄的內容保持原樣 |
+| 開始模擬交易得到 422，訊息是「一次重算要讀取約 N 根 K 線，超過上限」 | 這份設定跑到期限以前一定會超過 `BACKTEST_MAX_BARS`：縮短 `max_days`、減少商品，或改用較大的撮合時間框架 |
 | API 回 400 `INVALID_HOST` | 用了 `ALLOWED_HOSTS` 沒有列出的主機名稱連後端：改用 `localhost` / `127.0.0.1`，或把那個名稱加進 `.env` 的 `ALLOWED_HOSTS` 後重新建立 `backend` |
 | 前端的清單或明細顯示 `INVALID_RESPONSE`（後端的回應不符合前端預期的格式） | 前端與後端的版本不一致，通常是只重建了其中一個（例如前端要求回測摘要有 `is_small_sample`，舊的後端沒有這個欄位）：`docker compose up -d --build backend worker frontend` 三個一起重建 |
 | 前端每個頁面都顯示無法取得資料，`/api/v1/*` 回 400 `INVALID_HOST` | 用了 `FRONTEND_ALLOWED_HOSTS` 沒有列出的主機名稱開啟前端（例如區網 IP 或自訂網域）：改用 `http://localhost:3000`，或把那個名稱加進 `.env` 的 `FRONTEND_ALLOWED_HOSTS` 後重新建立 `frontend` |
@@ -541,5 +632,7 @@ make frontend-check   # 前端 lint + 測試 + 建置
 - 經過前端 proxy 的請求在後端的 rate limit 中會被視為同一個來源；稽核紀錄的 `request_ip` 也是 proxy 的位址，不是使用者的。
 - 稽核紀錄的操作者一律是 `admin`（只有一把金鑰）；被拒絕的請求不留稽核紀錄。
 - 回測的同時數量上限是軟性的，而且沒有「每個使用者」的配額；回測結果沒有清除機制。
+- 模擬交易：成交在已收盤的 K 線上決定，不是逐筆即時撮合；每次處理從頭重算，所以帳戶有期限、數量有上限；
+  與其他背景工作共用 worker；沒有主動通知、沒有清除機制；`failed` 的帳戶不能修復後繼續。完整的清單見 PAPER_TRADING.md 第 14 節。
 - 前端 proxy 不跟隨後端的重新導向（避免金鑰被帶到其他主機）；API 路徑結尾多一個 `/` 會得到 `502 BACKEND_REDIRECT_BLOCKED`。
 - 前端的 Content-Security-Policy 是靜態的，`script-src` 含 `'unsafe-inline'`（改用 nonce 會讓所有頁面變成動態渲染，目前未採用）。

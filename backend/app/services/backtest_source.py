@@ -140,7 +140,8 @@ def _warmed_timeframes(spec: BacktestSpec) -> frozenset[Timeframe]:
     return frozenset({*spec.engine_timeframes, spec.regime.timeframe})
 
 
-def _load_start(spec: BacktestSpec, timeframe: Timeframe) -> datetime:
+def load_start(spec: BacktestSpec, timeframe: Timeframe) -> datetime:
+    """這個時間框架要從哪一刻開始讀取：需要暖機的往前多讀暖機的那一段。"""
     return spec.warmup_start if timeframe in _warmed_timeframes(spec) else spec.start
 
 
@@ -159,7 +160,7 @@ def require_bar_budget(
 ) -> None:
     total = sum(
         session.scalar(
-            closed_candle_count_stmt(symbol.id, timeframe, _load_start(spec, timeframe), spec.end)
+            closed_candle_count_stmt(symbol.id, timeframe, load_start(spec, timeframe), spec.end)
         )
         or 0
         for symbol in symbols
@@ -183,13 +184,23 @@ def _require_in_range(
     )
 
 
-def load_market_source(session: Session, spec: BacktestSpec, symbol: TradingSymbol) -> MarketSource:
-    """讀取一個商品回測所需的全部資料；任何一個時間框架沒有資料就丟出 `BacktestSourceError`。"""
+def load_market_source(
+    session: Session,
+    spec: BacktestSpec,
+    symbol: TradingSymbol,
+    *,
+    requires_bars_in_range: bool = True,
+) -> MarketSource:
+    """讀取一個商品回測所需的全部資料；任何一個時間框架沒有資料就丟出 `BacktestSourceError`。
+
+    `requires_bars_in_range`：Setup 所在的時間框架與撮合用的時間框架，在 `start` 之後必須有 K 線。
+    回測一定要（否則整段範圍沒有東西可以算）；模擬交易剛開始時還沒有，所以不檢查。
+    """
     contract = contract_spec(symbol)
     series: dict[Timeframe, Sequence[Bar]] = {}
     info: dict[Timeframe, SeriesInfo] = {}
     for timeframe in spec.data_timeframes:
-        start = _load_start(spec, timeframe)
+        start = load_start(spec, timeframe)
         try:
             bars, loaded = load_series(
                 session, symbol, timeframe, start, spec.end, closed_by=spec.end
@@ -203,8 +214,9 @@ def load_market_source(session: Session, spec: BacktestSpec, symbol: TradingSymb
                 "（撮合用的時間框架沒有資料時，可以改用較大的 execution.timeframe）"
             )
         series[timeframe], info[timeframe] = bars, loaded
-    for timeframe in {*spec.trigger_timeframes, spec.execution.timeframe}:
-        _require_in_range(spec, symbol.symbol, timeframe, series[timeframe])
+    if requires_bars_in_range:
+        for timeframe in {*spec.trigger_timeframes, spec.execution.timeframe}:
+            _require_in_range(spec, symbol.symbol, timeframe, series[timeframe])
     # 結算時間剛好在 `end` 的那一次也要讀到：持倉到最後一刻的部位要付這一次
     until = spec.end + _INSTANT
     funding, funding_checksum = load_funding(session, symbol, spec.warmup_start, until)
@@ -296,9 +308,24 @@ def _coverage_warning(spec: BacktestSpec, sources: Sequence[MarketSource]) -> st
     )
 
 
+def _settlement_was_due(spec: BacktestSpec, recorded: Sequence[datetime]) -> bool:
+    """範圍內沒有任何資金費率紀錄時：照平常的間隔，範圍結束以前是不是早就該結算了。
+
+    能參考的只有範圍之前的紀錄。不到兩筆時看不出間隔，當作該有（寧可多提醒）。
+    """
+    intervals = [later - earlier for earlier, later in pairwise(recorded)]
+    if not intervals:
+        return True
+    return recorded[-1] + median(intervals) <= spec.end
+
+
 def _funding_problems(spec: BacktestSpec, source: MarketSource) -> list[str]:
-    moments = [moment for moment, _ in source.data.funding if moment > spec.start]
+    recorded = [moment for moment, _ in source.data.funding]
+    moments = [moment for moment in recorded if moment > spec.start]
     if not moments:
+        # 範圍比結算的間隔短（例如剛開始的模擬交易）時，沒有紀錄不代表缺資料
+        if not _settlement_was_due(spec, recorded):
+            return []
         return [f"{source.symbol} 在回測範圍內沒有資金費率資料"]
     intervals = [later - earlier for earlier, later in pairwise(moments)]
     if not intervals:

@@ -19,8 +19,9 @@ from app.models import (
     BacktestTrade,
 )
 from app.modules.backtesting.config import BacktestSpec
+from app.modules.backtesting.curve import equity_curve
 from app.modules.backtesting.metrics import compute_metrics, trade_statistics
-from app.modules.backtesting.report import breakdowns, equity_curve, result_checksum
+from app.modules.backtesting.report import breakdowns, result_checksum
 from app.modules.backtesting.simulator import SimulationResult
 from app.modules.backtesting.types import Trade
 from app.modules.setups.types import DetectedSetup

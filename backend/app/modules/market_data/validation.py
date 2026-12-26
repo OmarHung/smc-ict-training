@@ -1,4 +1,4 @@
-"""K 線資料驗證：格式合理性、排序、重複、缺漏。全部是純函式。"""
+"""市場資料驗證：K 線的格式合理性、排序、重複、缺漏；資金費率的合理性。全部是純函式。"""
 
 import math
 from collections.abc import Iterable, Iterator
@@ -9,7 +9,7 @@ from itertools import pairwise
 from typing import Literal
 
 from app.core.timeframes import Timeframe
-from app.modules.market_data.types import Candle
+from app.modules.market_data.types import Candle, FundingRate
 
 QualityStatus = Literal["pass", "warn", "fail"]
 
@@ -17,6 +17,8 @@ QualityStatus = Literal["pass", "warn", "fail"]
 MAX_STORABLE_VALUE = 1e18
 # 品質摘要中最多列出幾根「早該收盤卻仍未確認」的 K 線
 MAX_LISTED_STALE_UNCLOSED = 50
+# 單次結算的資金費率絕對值上限（1 = 100%）。真實的費率在百分之幾以內；超過代表資料有問題
+MAX_ABS_FUNDING_RATE = 1.0
 
 
 class IssueCode(StrEnum):
@@ -205,3 +207,27 @@ def summarize_stored(
         stale_unclosed=tuple(stale),
         gaps=gaps,
     )
+
+
+# ---- 資金費率 ----
+def _is_usable_rate(value: float) -> bool:
+    return math.isfinite(value) and abs(value) <= MAX_ABS_FUNDING_RATE
+
+
+def usable_funding_rates(rates: Iterable[FundingRate]) -> tuple[list[FundingRate], int]:
+    """剔除不能用的資金費率；回傳（可以用的, 剔除的筆數）。
+
+    不是有限的數值（NaN、無限大）或大到不合理的費率不可以進資料庫：它會直接算進持倉的損益與
+    模型的特徵，而且存下來之後不會被覆寫。實際結算的費率有問題時整筆都不收。
+    """
+    usable: list[FundingRate] = []
+    rejected = 0
+    for rate in rates:
+        values = [rate.funding_rate]
+        if rate.realized_rate is not None:
+            values.append(rate.realized_rate)
+        if all(_is_usable_rate(value) for value in values):
+            usable.append(rate)
+        else:
+            rejected += 1
+    return usable, rejected

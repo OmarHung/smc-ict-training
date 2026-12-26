@@ -2,6 +2,7 @@ import type { AnalysisRunStatus } from "@/types/analysis";
 import type { BacktestJobStatus } from "@/types/backtest";
 import type { DatasetStatus } from "@/types/dataset";
 import type { QualityStatus, SyncJobStatus } from "@/types/market";
+import type { PaperStatus } from "@/types/paperTrading";
 import type {
   ComponentStatus,
   HealthReport,
@@ -75,6 +76,17 @@ export const TRAINING_JOB_STATUS_PRESENTATION: Record<TrainingJobStatus, StatusP
 /** 回測也是同一種背景工作，狀態的呈現方式相同。 */
 export const BACKTEST_JOB_STATUS_PRESENTATION: Record<BacktestJobStatus, StatusPresentation> =
   SYNC_JOB_STATUS_PRESENTATION;
+
+/**
+ * 模擬交易帳戶：還在進行的用琥珀色，已經停止的是中性色（停止不是成果也不是異常），
+ * 紅色只留給不能繼續的帳戶。這裡不用綠色：進行中不代表策略有賺錢。
+ */
+export const PAPER_STATUS_PRESENTATION: Record<PaperStatus, StatusPresentation> = {
+  running: { label: "進行中", tone: "warning" },
+  stopping: { label: "停止中", tone: "warning" },
+  stopped: { label: "已停止", tone: "neutral" },
+  failed: { label: "失敗", tone: "negative" },
+};
 
 /** 連不上後端時一律視為離線，不沿用上一次成功的結果。 */
 export function resolveSystemStatus(view: ResourceView<HealthReport>): SystemStatus {

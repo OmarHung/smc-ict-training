@@ -3,15 +3,15 @@ import type { BacktestOptions } from "@/types/backtest";
 
 import {
   findSmallestDefinition,
-  type BacktestFormErrors,
-  type BacktestFormValues,
+  type StrategyFormErrors,
+  type StrategyFormValues,
 } from "./backtestFormValues";
 import { describeEntryOrder, describeEntryOrderPurpose } from "./backtestLabels";
 
 const TIMEFRAME_RULE = "用哪個時間框架的 K 線撮合；不可以大於所選 Setup 定義裡最小的時間框架。";
 
 /** 撮合時間框架的說明：選了定義之後，直接說最大可以選到哪一個。 */
-function describeTimeframeLimit(values: BacktestFormValues, options: BacktestOptions): string {
+function describeTimeframeLimit(values: StrategyFormValues, options: BacktestOptions): string {
   const smallest = findSmallestDefinition(values, options);
   if (smallest === null) {
     return TIMEFRAME_RULE;
@@ -30,9 +30,9 @@ function describeEntryOrders(options: BacktestOptions): string | undefined {
 
 type ExecutionFieldsProps = {
   options: BacktestOptions;
-  values: BacktestFormValues;
-  errors: BacktestFormErrors;
-  onChange: (patch: Partial<BacktestFormValues>) => void;
+  values: StrategyFormValues;
+  errors: StrategyFormErrors;
+  onChange: (patch: Partial<StrategyFormValues>) => void;
 };
 
 /** 撮合的方式：用哪個時間框架的 K 線，以及進場單怎麼下。選項都來自後端。 */

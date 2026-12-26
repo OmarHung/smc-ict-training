@@ -10,7 +10,10 @@ from app.core.bootstrap import block_length, bootstrap_mean
 from app.core.trading import TradeDirection
 from app.modules.backtesting.metrics import (
     MIN_TRADES_FOR_STATISTICS,
+    NO_CLOSED_TRADES_NOTE,
+    NO_TRADES_NOTE,
     REASON_FLAT,
+    REASON_NO_CLOSED_TRADES,
     REASON_NO_DOWNSIDE,
     REASON_NO_DRAWDOWN,
     REASON_NO_LOSSES,
@@ -423,6 +426,53 @@ class TestComputeMetrics:
         assert metrics["monthly_returns"][0]["return_pct"] == pytest.approx(4.0)
         assert metrics["days"] == 2
 
+    def test_headline_numbers_follow_the_final_equity_when_positions_are_still_open(self) -> None:
+        # 模擬交易還持有部位時：期末權益含未實現損益，交易統計仍然只算已經出場的交易
+        trades = [make_trade(200, hours=1, lasts=1)]
+        result = result_of(trades, curve(10_200, 10_050))
+
+        metrics = compute_metrics(
+            result,
+            initial_equity=INITIAL,
+            start=START,
+            end=START + timedelta(days=2),
+            final_equity=10_050,
+        )
+
+        assert metrics["final_equity"] == 10_050
+        assert metrics["net_profit"] == pytest.approx(50.0)
+        assert metrics["closed_net_profit"] == pytest.approx(200.0)
+        assert metrics["total_return_pct"] == pytest.approx(0.5)
+        assert (metrics["trades"], metrics["wins"], metrics["win_rate"]) == (1, 1, 1.0)
+
+    def test_account_that_only_holds_a_position_is_not_described_as_having_no_trades(self) -> None:
+        # 模擬交易持有部位、還沒有任何一筆出場：權益已經在變動，不能說「沒有任何交易」
+        result = result_of([], curve(9_990))
+
+        metrics = compute_metrics(
+            result,
+            initial_equity=INITIAL,
+            start=START,
+            end=START + timedelta(days=1),
+            final_equity=9_990,
+        )
+
+        assert metrics["net_profit"] == pytest.approx(-10.0)
+        assert metrics["warnings"] == [NO_CLOSED_TRADES_NOTE]
+        assert metrics["unavailable"] == {
+            "win_rate": REASON_NO_CLOSED_TRADES,
+            "profit_factor": REASON_NO_CLOSED_TRADES,
+        }
+        assert "已經出場的交易" in NO_CLOSED_TRADES_NOTE
+        assert "所有績效指標" not in NO_CLOSED_TRADES_NOTE
+
+    def test_backtest_report_has_no_separate_figure_for_closed_trades(self) -> None:
+        # 回測結束時部位都已經平倉：淨損益只有一個
+        metrics = self.metrics(result_of([make_trade(200, hours=1, lasts=1)], curve(10_200)))
+
+        assert metrics["net_profit"] == 200
+        assert "closed_net_profit" not in metrics
+
     def test_backtest_without_trades_reports_nothing_as_a_number(self) -> None:
         metrics = self.metrics(run([QUIET, QUIET], []))
 
@@ -435,7 +485,8 @@ class TestComputeMetrics:
             "profit_factor": REASON_NO_TRADES,
         }
         assert metrics["sharpe"]["value"] is None
-        assert any("沒有任何交易" in note for note in metrics["warnings"])
+        assert metrics["warnings"] == [NO_TRADES_NOTE]
+        assert "沒有任何交易" in NO_TRADES_NOTE
 
     def test_undefined_profit_factor_comes_with_a_reason(self) -> None:
         metrics = self.metrics(result_of([make_trade(200)], curve(10_200)))

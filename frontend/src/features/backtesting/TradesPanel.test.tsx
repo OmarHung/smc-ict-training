@@ -40,6 +40,9 @@ const SECOND_PAGE = tradesPath(RULE_ID, "variant=rule&limit=25&offset=25");
 const AI_QUERY = `variant=${encodeURIComponent(EXPECTED_R_VARIANT)}&limit=25&offset=0`;
 const COST_NOTE = "以下績效皆已扣除交易成本（手續費、滑價與點差、資金費率）。";
 const FIRST_PAGE_TEXT = "第 1–3 筆，共 130 筆";
+/** 展開 / 收合按鈕的可及名稱帶著是第幾筆交易。 */
+const EXPAND = /^展開第 \d+ 筆交易$/;
+const COLLAPSE = /^收合第 \d+ 筆交易$/;
 
 const [WINNING_TRADE, , BTC_TRADE] = RAW_TRADES_PAGE.data;
 
@@ -329,7 +332,7 @@ describe("TradesPanel", () => {
     });
     await screen.findByText(FIRST_PAGE_TEXT);
 
-    await user.click(within(table()).getAllByRole("button", { name: "展開" })[0]);
+    await user.click(within(table()).getAllByRole("button", { name: EXPAND })[0]);
 
     const detail = within(document.getElementById("backtest-trade-1")!);
     expect(detail.getByText("損益（未扣成本）").nextElementSibling?.textContent).toBe("+161.43");
@@ -344,11 +347,11 @@ describe("TradesPanel", () => {
     const user = userEvent.setup();
     renderPanel({ [FIRST_PAGE]: RULE_PAGE, [tradePath(RULE_ID, 1)]: successResponse(RAW_TRADE_DETAIL) });
     await screen.findByText(FIRST_PAGE_TEXT);
-    const toggle = within(table()).getAllByRole("button", { name: "展開" })[0];
+    const toggle = within(table()).getAllByRole("button", { name: EXPAND })[0];
     expect(toggle.getAttribute("aria-controls")).toBeNull();
 
     await user.click(toggle);
-    const collapse = within(table()).getByRole("button", { name: "收合" });
+    const collapse = within(table()).getByRole("button", { name: COLLAPSE });
     expect(document.getElementById(collapse.getAttribute("aria-controls")!)).not.toBeNull();
     await user.click(collapse);
 
@@ -365,7 +368,7 @@ describe("TradesPanel", () => {
       [filtered]: pageOf([WINNING_TRADE], 46),
     });
     await screen.findByText(FIRST_PAGE_TEXT);
-    await user.click(within(table()).getAllByRole("button", { name: "展開" })[0]);
+    await user.click(within(table()).getAllByRole("button", { name: EXPAND })[0]);
     expect(document.getElementById("backtest-trade-1")).not.toBeNull();
 
     await user.selectOptions(screen.getByLabelText("損益"), "win");
@@ -373,7 +376,7 @@ describe("TradesPanel", () => {
     await screen.findByText("第 1–1 筆，共 46 筆");
     expect(rows().map((row) => row[0])).toEqual(["1"]);
     expect(document.getElementById("backtest-trade-1")).toBeNull();
-    expect(within(table()).queryByRole("button", { name: "收合" })).toBeNull();
+    expect(within(table()).queryByRole("button", { name: COLLAPSE })).toBeNull();
   });
 
   test("shows the score of the model for the trades of an AI strategy", async () => {
@@ -396,7 +399,7 @@ describe("TradesPanel", () => {
       ["-99.98", "-1.11 R", "9.87", "停損 Stop loss", "0.5268"],
       ["+206.22", "+2.21 R", "2.34", "停利 Take profit", "0.1499"],
     ]);
-    await user.click(within(table()).getAllByRole("button", { name: "展開" })[0]);
+    await user.click(within(table()).getAllByRole("button", { name: EXPAND })[0]);
     const detail = within(document.getElementById("backtest-trade-1")!);
     expect(detail.getByText("expected-r-lgbm v4").nextElementSibling?.textContent).toBe("0.5268");
     await detail.findByText("後端沒有回報這筆交易的任何成交。");
@@ -522,13 +525,13 @@ describe("TradesPanel", () => {
     await screen.findByText("第 1–3 筆，共 106 筆");
     await user.selectOptions(screen.getByLabelText("標的"), "ETH-USDT-SWAP");
     await screen.findByText("第 1–2 筆，共 2 筆");
-    await user.click(within(table()).getAllByRole("button", { name: "展開" })[0]);
+    await user.click(within(table()).getAllByRole("button", { name: EXPAND })[0]);
 
     rerender(<TradesPanel job={job} result={OUT_OF_SAMPLE_RESULT} />);
 
     expect(await screen.findByText("第 1–2 筆，共 43 筆")).toBeTruthy();
     expect(countRequests(fetchMock, aiPage)).toBe(1);
     expect(selectValue("標的")).toBe("");
-    expect(within(table()).queryByRole("button", { name: "收合" })).toBeNull();
+    expect(within(table()).queryByRole("button", { name: COLLAPSE })).toBeNull();
   });
 });

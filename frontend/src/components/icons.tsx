@@ -110,6 +110,16 @@ export function BacktestIcon({ className }: IconProps) {
   );
 }
 
+/** 模擬交易：一張帳本，上面有幾筆紀錄。 */
+export function PaperTradingIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M4 2.5h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" />
+      <path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

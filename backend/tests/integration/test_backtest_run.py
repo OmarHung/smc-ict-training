@@ -498,6 +498,33 @@ class TestFunding:
         assert f"{BTC} 在回測範圍內沒有資金費率資料" in warning
         assert "不會計入資金費率" in warning
 
+    def test_range_with_no_settlement_due_is_not_reported_as_missing_funding(
+        self, db_session: Session, bitcoin: TradingSymbol
+    ) -> None:
+        # 範圍夾在兩次結算之間：範圍裡沒有資金費率的紀錄，是因為本來就沒有結算
+        start = RANGE_START + timedelta(hours=1)
+        spec = make_backtest_spec(start=start, end=start + timedelta(hours=6))
+
+        job = execute(db_session, new_backtest(db_session, spec))
+
+        assert not [warning for warning in job.warnings or [] if "資金費率" in warning]
+
+    def test_settlement_that_was_due_but_is_not_stored_is_reported(
+        self, db_session: Session, bitcoin: TradingSymbol
+    ) -> None:
+        # 範圍之前有紀錄、範圍之內卻一筆都沒有：照平常的間隔早就該結算了
+        db_session.execute(
+            delete(FundingRateRecord).where(
+                FundingRateRecord.symbol_id == bitcoin.id,
+                FundingRateRecord.funding_time > RANGE_START,
+            )
+        )
+
+        job = execute(db_session, new_backtest(db_session))
+
+        (warning,) = job.warnings or []
+        assert f"{BTC} 在回測範圍內沒有資金費率資料" in warning
+
     def test_funding_that_starts_late_or_has_holes_is_reported(
         self, db_session: Session, bitcoin: TradingSymbol
     ) -> None:

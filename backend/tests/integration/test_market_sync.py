@@ -19,6 +19,7 @@ from app.models import (
     TradingSymbol,
 )
 from app.modules.market_data.errors import ProviderUnavailableError
+from app.modules.market_data.types import FundingRate
 from app.repositories.market_data import find_symbol, load_candles, upsert_candles
 from app.services import market_sync
 from app.services.bootstrap import ensure_reference_data
@@ -273,6 +274,38 @@ def test_funding_rate_backfill_stores_rates_without_duplicates(
         )
     )
     assert times == [T0 + timedelta(hours=8 * i) for i in range(6)]
+
+
+def test_funding_rates_that_cannot_be_used_are_rejected_and_counted(
+    db_session: Session, symbol: TradingSymbol
+) -> None:
+    # 交易所回傳不是有限的數值或大到不合理的費率時：不可以存下來（存了就不會被覆寫）
+    provider = FakeProvider()
+    broken = {1: float("nan"), 3: float("inf"), 4: 5.0}
+    provider.funding = [
+        FundingRate(rate.funding_time, broken.get(index, rate.funding_rate), rate.realized_rate)
+        for index, rate in enumerate(provider.funding)
+    ]
+    job = create_sync_job(
+        db_session,
+        symbol_id=symbol.id,
+        data_type=SyncDataType.FUNDING_RATE,
+        mode=SyncMode.BACKFILL,
+        range_start=T0,
+        range_end=NOW,
+        requested_by="test",
+    )
+
+    run_sync_job(db_session, provider, job.id, now=NOW)
+
+    times = list(
+        db_session.scalars(
+            select(FundingRateRecord.funding_time).order_by(FundingRateRecord.funding_time)
+        )
+    )
+    assert times == [T0 + timedelta(hours=8 * i) for i in (0, 2, 5)]
+    db_session.refresh(job)
+    assert (job.status, job.rows_inserted, job.rows_rejected) == ("succeeded", 3, 3)
 
 
 def test_snapshot_jobs_store_open_interest_and_order_book(

@@ -101,6 +101,20 @@ describe("SidebarModuleList", () => {
     expect(link.getAttribute("href")).toBe("/backtests");
   });
 
+  test("links the paper trading module to the paper trading page once the backend reports it available", () => {
+    const paperTrading: ModuleInfo = {
+      key: "paper_trading",
+      name: "Paper Trading",
+      phase: 7,
+      status: "available",
+    };
+
+    render(<SidebarModuleList view={{ kind: "ready", data: [paperTrading], refreshError: null }} />);
+
+    const link = screen.getByRole("link", { name: /Paper Trading/ });
+    expect(link.getAttribute("href")).toBe("/paper-trading");
+  });
+
   test("does not link a module that has a page but is not available yet", () => {
     const planned: ModuleInfo = { ...MARKET_DATA, status: "planned" };
 

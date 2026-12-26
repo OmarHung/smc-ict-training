@@ -552,15 +552,12 @@ export interface AiFilterRequest {
 }
 
 /**
- * 回測設定裡由表單決定的部分。其餘的欄位不送，由後端使用預設值；
- * 後端以嚴格模式解析，數值一定要是 JSON 的數字，整數欄位一定要是整數。
+ * 策略設定裡由表單決定的部分（回測與模擬交易共用，沒有時間範圍）。其餘的欄位不送，
+ * 由後端使用預設值；後端以嚴格模式解析，數值一定要是 JSON 的數字，整數欄位一定要是整數。
  */
-export interface BacktestSpecRequest {
+export interface StrategySpecRequest {
   exchange: string | undefined;
   symbols: string[];
-  /** 帶時區的 ISO 8601 時間。 */
-  start: string;
-  end: string;
   /** 內建 Setup 定義的名稱。 */
   definitions: string[];
   execution: {
@@ -586,6 +583,13 @@ export interface BacktestSpecRequest {
     max_consecutive_losses: number | null;
   };
   ai_filters?: AiFilterRequest[];
+}
+
+/** 回測設定裡由表單決定的部分：策略設定加上時間範圍。 */
+export interface BacktestSpecRequest extends StrategySpecRequest {
+  /** 帶時區的 ISO 8601 時間。 */
+  start: string;
+  end: string;
 }
 
 /** `POST /api/v1/backtests` 的 body。 */

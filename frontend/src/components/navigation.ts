@@ -5,6 +5,7 @@ import {
   DatasetIcon,
   ModelIcon,
   OverviewIcon,
+  PaperTradingIcon,
   StructureIcon,
 } from "./icons";
 
@@ -51,6 +52,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     title: "回測 Backtesting",
     items: [{ href: "/backtests", label: "回測與績效 Backtests", Icon: BacktestIcon }],
   },
+  {
+    title: "模擬交易 Paper Trading",
+    items: [{ href: "/paper-trading", label: "模擬交易帳戶 Paper Trading", Icon: PaperTradingIcon }],
+  },
 ];
 
 /** 所有導覽項目，不分區段。 */
@@ -66,6 +71,7 @@ export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   setup_dataset: "/datasets",
   ml_training: "/training",
   backtesting: "/backtests",
+  paper_trading: "/paper-trading",
 };
 
 const ROOT_PATH = "/";

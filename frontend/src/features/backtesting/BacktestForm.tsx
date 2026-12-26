@@ -36,6 +36,8 @@ import {
   validateBacktestForm,
   type BacktestFormErrors,
   type BacktestFormValues,
+  type StrategyFormErrors,
+  type StrategyFormValues,
 } from "./backtestFormValues";
 import { backtestHref } from "./backtests";
 import { CostFields } from "./CostFields";
@@ -53,13 +55,15 @@ type FieldGroupProps = {
   onChange: (patch: Partial<BacktestFormValues>) => void;
 };
 
-/** Setup 定義：選項來自後端，名稱後面是 Setup 所在的時間框架。 */
-function DefinitionsField({
-  options,
-  values,
-  errors,
-  onChange,
-}: FieldGroupProps & { options: BacktestOptions }) {
+type DefinitionsFieldProps = {
+  options: BacktestOptions;
+  values: StrategyFormValues;
+  errors: StrategyFormErrors;
+  onChange: (patch: Partial<StrategyFormValues>) => void;
+};
+
+/** Setup 定義：選項來自後端，名稱後面是 Setup 所在的時間框架。回測與模擬交易的表單共用。 */
+export function DefinitionsField({ options, values, errors, onChange }: DefinitionsFieldProps) {
   return (
     <ChoiceField
       error={errors.definitions}

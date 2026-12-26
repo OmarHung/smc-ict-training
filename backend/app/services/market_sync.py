@@ -22,7 +22,12 @@ from app.modules.market_data.backfill import iter_candle_pages, iter_candle_page
 from app.modules.market_data.errors import MarketDataError, ProviderProtocolError
 from app.modules.market_data.provider import MarketDataProvider
 from app.modules.market_data.types import Candle
-from app.modules.market_data.validation import CandleIssue, confirm_closed, normalize_candles
+from app.modules.market_data.validation import (
+    CandleIssue,
+    confirm_closed,
+    normalize_candles,
+    usable_funding_rates,
+)
 from app.repositories.market_data import (
     apply_instrument_spec,
     insert_order_book_snapshot,
@@ -332,9 +337,13 @@ def _sync_funding(
         if not page:
             break
         in_range = [rate for rate in page if (start is None or rate.funding_time >= start)]
+        usable, rejected = usable_funding_rates(in_range)
+        if rejected:
+            logger.warning("剔除了 %d 筆不能用的資金費率 symbol=%s", rejected, symbol.symbol)
         job.rows_fetched += len(page)
+        job.rows_rejected += rejected
         job.rows_inserted += upsert_funding_rates(
-            session, job.symbol_id, in_range, source=provider.code
+            session, job.symbol_id, usable, source=provider.code
         )
         oldest = page[0].funding_time
         if oldest >= cursor:

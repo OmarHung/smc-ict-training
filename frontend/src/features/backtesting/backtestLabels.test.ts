@@ -5,6 +5,7 @@ import { BACKTEST_OPTIONS, GROUP_METRICS, IN_SAMPLE_RESULT } from "@/test/backte
 import {
   describeBacktestStage,
   describeDecision,
+  describeDecisionReason,
   describeDimension,
   describeEntryOrder,
   describeEntryOrderPurpose,
@@ -39,6 +40,7 @@ describe("codes the backend may add later", () => {
     ["describeSession", describeSession],
     ["describeDimension", describeDimension],
     ["describeDecision", describeDecision],
+    ["describeDecisionReason", describeDecisionReason],
   ])("%s shows a code it does not know as it is", (_name, describeCode) => {
     expect(describeCode(UNKNOWN_CODE)).toBe(UNKNOWN_CODE);
   });
@@ -112,6 +114,13 @@ describe("exit reasons and fills", () => {
     for (const outcome of outcomes) {
       expect(describeOrderOutcome(outcome)).not.toBe(outcome);
     }
+  });
+});
+
+describe("describeDecisionReason", () => {
+  test("names the check or the risk limit that stopped an order", () => {
+    expect(describeDecisionReason("model_filter")).toBe("模型分數沒有達到門檻");
+    expect(describeDecisionReason("max_daily_loss")).toBe("當日虧損達到上限");
   });
 });
 

@@ -148,11 +148,12 @@ describe("buildTradeDetailColumn", () => {
     const onToggle = vi.fn();
     const column = buildTradeDetailColumn(new Set(), onToggle);
     render(<div>{column.render(WINNING_TRADE)}</div>);
-    const toggle = screen.getByRole("button", { name: "展開" });
+    const toggle = screen.getByRole("button", { name: "展開第 1 筆交易" });
 
     await user.click(toggle);
 
     expect(column.header).toBe("明細");
+    expect(toggle.textContent).toBe("展開");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("aria-controls")).toBeNull();
     expect(onToggle).toHaveBeenCalledExactlyOnceWith(WINNING_TRADE.sequence);
@@ -163,8 +164,17 @@ describe("buildTradeDetailColumn", () => {
 
     render(<div>{column.render(WINNING_TRADE)}</div>);
 
-    const toggle = screen.getByRole("button", { name: "收合" });
+    const toggle = screen.getByRole("button", { name: "收合第 1 筆交易" });
+    expect(toggle.textContent).toBe("收合");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(toggle.getAttribute("aria-controls")).toBe("backtest-trade-1");
+  });
+
+  test("names the toggle after the trade it opens, so the rows can be told apart", () => {
+    const column = buildTradeDetailColumn(new Set(), vi.fn());
+
+    render(<div>{column.render({ ...WINNING_TRADE, sequence: 12 })}</div>);
+
+    expect(screen.getByRole("button", { name: "展開第 12 筆交易" })).toBeTruthy();
   });
 });

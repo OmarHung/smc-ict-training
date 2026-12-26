@@ -115,6 +115,7 @@ describe("AppShell", () => {
       "資料集 Datasets",
       "訓練與模型 Models",
       "回測與績效 Backtests",
+      "模擬交易帳戶 Paper Trading",
     ]);
   });
 

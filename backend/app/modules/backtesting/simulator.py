@@ -16,6 +16,11 @@
 Setup 的偵測不受帳戶狀態影響，可以事先算好再依時間送進來（見 `signals.py`），結果與逐根偵測相同。
 
 權益以撮合 K 線的收盤價計算，每一個有 K 線收盤的時刻記一個點。
+
+`simulate` 是回測：到 `spec.end` 為止，還持有的部位強制平倉。`simulate_session` 給模擬交易用：
+同一個事件迴圈、同一個撮合器，但結束時不平倉，並把每一個決策、每一張進場單的結局、
+每一次資金費率的收付逐筆留下來。因為任何時刻的結果都只取決於那一刻之前的資料，
+把同一段時間從頭再算一次（後面多了新的 K 線），已經發生的部分會完全相同。
 """
 
 from collections import Counter
@@ -26,7 +31,7 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any
 
-from app.modules.backtesting.broker import Broker, OrderTicket
+from app.modules.backtesting.broker import Broker, OpenPosition, OrderTicket
 from app.modules.backtesting.config import BacktestSpec, EntryOrderType, ExecutionConfig
 from app.modules.backtesting.types import (
     EquityPoint,
@@ -46,7 +51,7 @@ from app.modules.decision.engine import (
 from app.modules.features.extractor import FundingRates
 from app.modules.labels.candles import Levels, require_ordered
 from app.modules.risk_management.contract import ContractSpec
-from app.modules.risk_management.engine import RiskEngine
+from app.modules.risk_management.engine import Exposure, RiskEngine
 from app.modules.risk_management.state import RiskState
 from app.modules.setups.types import DetectedSetup
 from app.modules.smc.types import Bar
@@ -112,6 +117,61 @@ class SimulationResult:
     final_balance: float
 
 
+@dataclass(frozen=True, slots=True)
+class DecisionRecord:
+    """決策引擎對一個 Setup 的決定，以及決定當下用的價位與模型分數。"""
+
+    time: datetime
+    signal: Signal
+    decision: Decision
+    entry_price: float
+    """預計的進場價（限價單是掛單價，市價單是當下的價格，觸價單是觸發價）。"""
+    stop_loss: float
+    take_profit: float
+    scores: tuple[ModelScore, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OrderEvent:
+    """一張進場單在 `time` 有了結局：成交、取消或過期。"""
+
+    time: datetime
+    setup_id: str
+    symbol: str
+    outcome: OrderOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class FundingEvent:
+    """一個部位在 `time` 的資金費率結算。"""
+
+    time: datetime
+    setup_id: str
+    symbol: str
+    rate: float
+    payment: float
+    """支付的金額；收到的是負數。"""
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSimulation:
+    """模擬到 `as_of` 為止的帳戶：已經了結的（`result`）、還沒了結的，以及逐筆的紀錄。"""
+
+    as_of: datetime
+    result: SimulationResult
+    decisions: tuple[DecisionRecord, ...]
+    """每一個送進決策引擎的 Setup，依時間先後。"""
+    order_events: tuple[OrderEvent, ...]
+    funding_events: tuple[FundingEvent, ...]
+    open_positions: tuple[OpenPosition, ...]
+    pending_orders: tuple[OrderTicket, ...]
+    balance: float
+    equity: float
+    used_margin: float
+    exposures: tuple[Exposure, ...]
+    risk_state: RiskState
+
+
 def _check_market(spec: BacktestSpec, symbol: str, market: SymbolMarket) -> None:
     require_ordered(market.bars, f"{symbol} 的撮合 K 線")
     delta = spec.execution.timeframe.delta
@@ -128,7 +188,11 @@ def _events(
     markets: Mapping[str, SymbolMarket],
     signals: Iterable[Signal],
     invalidations: Iterable[Invalidation],
+    *,
+    is_session: bool = False,
 ) -> list[Event]:
+    """`is_session`：剛好在 `spec.end` 成立的 Setup 也算（它的進場單留給之後的 K 線成交），
+    而在那之後才成立的 Setup 不應該存在——有的話代表偵測用到了還沒發生的資料。"""
     events: list[Event] = []
     for symbol, market in markets.items():
         _check_market(spec, symbol, market)
@@ -147,7 +211,13 @@ def _events(
         setup = signal.setup
         if setup.symbol not in markets:
             raise ValueError(f"Setup {setup.setup_id} 的商品 {setup.symbol} 沒有市場資料")
-        if spec.start <= setup.detected_at < spec.end:
+        if is_session and setup.detected_at > spec.end:
+            raise ValueError(
+                f"Setup {setup.setup_id} 在 {setup.detected_at.isoformat()} 才成立，"
+                f"是模擬的時刻（{spec.end.isoformat()}）之後才成立的"
+            )
+        is_last_moment = is_session and setup.detected_at == spec.end
+        if spec.start <= setup.detected_at < spec.end or is_last_moment:
             events.append((setup.detected_at, _SIGNAL, setup.symbol, setup.setup_id, signal))
     events.extend(
         (item.at, _INVALIDATION, item.symbol, item.setup_id, item)
@@ -200,9 +270,25 @@ class _Run:
         self.decisions: Counter[str] = Counter()
         self.signals = 0
         self.depleted_at: datetime | None = None
+        self.decision_log: list[DecisionRecord] = []
+        self.order_log: list[OrderEvent] = []
+        self.funding_log: list[FundingEvent] = []
 
     # ---- 事件 ----
-    def run(self, events: Sequence[Event], tick: Callable[[], None] | None) -> None:
+    def run(
+        self,
+        events: Sequence[Event],
+        tick: Callable[[], None] | None,
+        *,
+        closes_at_end: bool = True,
+        closes_at: datetime | None = None,
+    ) -> None:
+        """`closes_at_end`：結束時取消進場單、把部位平倉。帳戶權益歸零時一律這麼做。
+
+        `closes_at`：了結記在哪一刻；沒有給就是最後一個事件的時刻（回測）。模擬交易給的是
+        `spec.end`——停止是那一刻的事，即使那一刻沒有任何 K 線收盤；價格仍然是最後一根的收盤價。
+        權益歸零時一律記在歸零的那一刻。
+        """
         last = self.spec.start
         for count, (moment, group) in enumerate(groupby(events, key=itemgetter(0))):
             if tick is not None and count % TICK_EVERY_MOMENTS == 0:
@@ -212,11 +298,15 @@ class _Run:
             if self.broker.equity() <= 0:
                 self.depleted_at = moment
                 break
-        for trade in self.broker.close_all(last):
+        if not closes_at_end and self.depleted_at is None:
+            return
+        moment = last if self.depleted_at is not None or closes_at is None else closes_at
+        for trade in self.broker.close_all(moment):
             self._record(trade)
-        if self.equity and self.equity[-1].time == last:
+        self._collect(moment)
+        if self.equity and self.equity[-1].time == moment:
             self.equity.pop()
-        self.equity.append(EquityPoint(last, self.broker.balance, self.broker.equity()))
+        self.equity.append(EquityPoint(moment, self.broker.balance, self.broker.equity()))
 
     def _step(self, moment: datetime, group: Iterable[Event]) -> None:
         has_market_event = False
@@ -240,8 +330,20 @@ class _Run:
                 self.broker.cancel(symbol, setup_id, OrderOutcome.INVALIDATED)
             else:
                 self._decide(moment, payload)
+        self._collect(moment)
         if has_market_event:
             self.equity.append(EquityPoint(moment, self.broker.balance, self.broker.equity()))
+
+    def _collect(self, moment: datetime) -> None:
+        """把撮合器在這一刻產生的事件記下來：進場單的結局與資金費率的收付。"""
+        self.order_log.extend(
+            OrderEvent(moment, setup_id, symbol, outcome)
+            for setup_id, symbol, outcome in self.broker.take_order_closures()
+        )
+        self.funding_log.extend(
+            FundingEvent(moment, setup_id, symbol, rate, payment)
+            for setup_id, symbol, rate, payment in self.broker.take_funding_payments()
+        )
 
     def _observe(self, moment: datetime) -> None:
         """用這一刻的權益更新風險狀態，並把不該再留著的進場單清掉。"""
@@ -292,6 +394,9 @@ class _Run:
         )
         self.signals += 1
         self.decisions[_decision_key(decision)] += 1
+        self.decision_log.append(
+            DecisionRecord(moment, signal, decision, entry, stop, target, scores)
+        )
         if not decision.is_order or decision.size is None:
             return
         levels = Levels(
@@ -350,6 +455,10 @@ def simulate(
     """
     run = _Run(spec, markets, model_filter)
     run.run(_events(spec, markets, signals, invalidations), tick)
+    return _result(run)
+
+
+def _result(run: _Run) -> SimulationResult:
     broker = run.broker
     return SimulationResult(
         trades=tuple(run.trades),
@@ -365,4 +474,47 @@ def simulate(
         halted_at=run.risk_state.halted_at,
         depleted_at=run.depleted_at,
         final_balance=broker.balance,
+    )
+
+
+def simulate_session(
+    spec: BacktestSpec,
+    markets: Mapping[str, SymbolMarket],
+    signals: Sequence[Signal],
+    invalidations: Sequence[Invalidation] = (),
+    *,
+    model_filter: ModelFilter | None = None,
+    tick: Callable[[], None] | None = None,
+    is_final: bool = False,
+) -> SessionSimulation:
+    """模擬到 `spec.end` 為止，不強制平倉：模擬交易每次用它從頭重算到最新的時刻。
+
+    與 `simulate` 的差別：
+
+    - 結束時還持有的部位與還沒成交的進場單保留下來，放在 `open_positions` / `pending_orders`。
+      `is_final`（模擬交易停止）或帳戶權益歸零時，才像回測一樣取消進場單、把部位平倉。
+    - 剛好在 `spec.end` 成立的 Setup 也會做決策；在那之後才成立的 Setup 會被拒絕（`ValueError`）。
+    - 每一個決策、每一張進場單的結局、每一次資金費率的收付都逐筆回傳。
+
+    撮合、成本、決策與風險限制完全相同；`is_final` 時的交易與權益和同一段範圍的回測一樣。
+    唯一的例外是了結的時刻：`is_final` 的平倉與取消記在 `spec.end`，回測記在最後一根 K 線收盤的
+    時刻——兩者只有在 `spec.end` 那一刻沒有任何 K 線收盤（資料有缺漏）時才不同。
+    """
+    run = _Run(spec, markets, model_filter)
+    events = _events(spec, markets, signals, invalidations, is_session=True)
+    run.run(events, tick, closes_at_end=is_final, closes_at=spec.end)
+    broker = run.broker
+    return SessionSimulation(
+        as_of=spec.end,
+        result=_result(run),
+        decisions=tuple(run.decision_log),
+        order_events=tuple(run.order_log),
+        funding_events=tuple(run.funding_log),
+        open_positions=broker.open_positions(),
+        pending_orders=broker.pending_orders(),
+        balance=broker.balance,
+        equity=broker.equity(),
+        used_margin=broker.used_margin(),
+        exposures=broker.exposures(),
+        risk_state=run.risk_state,
     )

@@ -164,6 +164,32 @@ def test_only_setups_detected_inside_the_range_become_signals() -> None:
     assert before.signals == ()
 
 
+def test_setup_detected_exactly_at_the_end_is_included_only_when_asked() -> None:
+    # 模擬交易處理到 Setup 成立的那一刻：這個 Setup 要做決策，它的進場單留給之後的 K 線
+    end = close_time(8).isoformat()
+
+    backtest_view = generate_signals(BTC, {M15: ohlc_bars(ROWS)}, spec=spec_for(end=end))
+    session_view = generate_signals(
+        BTC, {M15: ohlc_bars(ROWS)}, spec=spec_for(end=end), includes_end=True
+    )
+
+    assert backtest_view.signals == ()
+    assert session_view.signals == (sweep_signal(signals_for()),)
+
+
+def test_including_the_end_still_ignores_bars_closing_after_it() -> None:
+    end = close_time(8).isoformat()
+
+    cut = generate_signals(
+        BTC, {M15: ohlc_bars(ROWS[:9])}, spec=spec_for(end=end), includes_end=True
+    )
+    full = generate_signals(BTC, {M15: ohlc_bars(ROWS)}, spec=spec_for(end=end), includes_end=True)
+
+    assert cut == full
+    assert full.bars_processed == {M15: 9}
+    assert full.invalidations == ()
+
+
 def test_bars_closing_after_the_end_are_not_processed() -> None:
     end = close_time(9)
 

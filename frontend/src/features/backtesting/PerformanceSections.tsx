@@ -3,6 +3,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import type { BacktestMetrics, BacktestResult } from "@/types/backtest";
 
 import { BEFORE_COSTS_LABEL } from "./backtests";
+import { SMALL_SAMPLE_TRADES } from "./groupMetricRows";
 import { NetProfitFigure, ReturnFigure } from "./HonestyNotices";
 import {
   listBeforeCostFacts,
@@ -13,9 +14,6 @@ import {
   listRatioFacts,
 } from "./performanceFacts";
 import { PerformanceFactItem, PerformanceFactList } from "./PerformanceFactList";
-
-/** 後端判定「樣本太少」的門檻（backend/app/modules/backtesting/metrics.py 的 MIN_TRADES_FOR_STATISTICS）。 */
-const SMALL_SAMPLE_TRADES = 30;
 
 type MetricsProps = {
   metrics: BacktestMetrics;
@@ -35,7 +33,7 @@ function SmallSampleNote({ metrics }: MetricsProps) {
 }
 
 /** 後端說算不出來、但上面的清單沒有對應項目的指標：代碼與原因原樣列出。 */
-function OtherUnavailable({ metrics }: MetricsProps) {
+export function OtherUnavailable({ metrics }: MetricsProps) {
   const others = listOtherUnavailable(metrics);
   if (others.length === 0) {
     return null;

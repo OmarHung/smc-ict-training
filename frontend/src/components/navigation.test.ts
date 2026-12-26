@@ -97,6 +97,14 @@ describe("navigation config", () => {
     ]);
   });
 
+  test("lists the paper trading page under the paper trading section", () => {
+    const paper = NAV_SECTIONS.find((section) => section.title === "模擬交易 Paper Trading");
+
+    expect(paper?.items.map(({ href, label }) => [href, label])).toEqual([
+      ["/paper-trading", "模擬交易帳戶 Paper Trading"],
+    ]);
+  });
+
   test("lists every page exactly once", () => {
     const hrefs = NAV_ITEMS.map((item) => item.href);
 
@@ -108,6 +116,7 @@ describe("navigation config", () => {
       "/datasets",
       "/training",
       "/backtests",
+      "/paper-trading",
     ]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
@@ -135,5 +144,10 @@ describe("navigation config", () => {
   test("sends the backtesting module to the backtests page", () => {
     expect(MODULE_ROUTES.backtesting).toBe("/backtests");
     expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.backtesting);
+  });
+
+  test("sends the paper trading module to the paper trading page", () => {
+    expect(MODULE_ROUTES.paper_trading).toBe("/paper-trading");
+    expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.paper_trading);
   });
 });

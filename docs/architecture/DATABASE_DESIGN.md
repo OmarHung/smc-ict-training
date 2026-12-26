@@ -3,7 +3,7 @@
 > 只描述**已經存在於 migration 中**的資料表。後續階段的資料表在實作時才會加入本文件。
 > 規劃中的資料表分組見 [ARCHITECTURE.md §5.2](ARCHITECTURE.md)。
 
-最後更新：2026-12-26（migration head：`0006`）
+最後更新：2026-12-26（migration head：`0007`）
 
 ---
 
@@ -367,10 +367,100 @@ erDiagram
         int trades
         float average_r
     }
+    trading_strategies ||--o{ strategy_versions : "strategy_id"
+    model_registry ||--o{ strategy_versions : "model_id"
+    strategy_versions ||--o{ trading_accounts : "strategy_version_id"
+    trading_accounts ||--o{ trading_signals : "account_id"
+    trading_accounts ||--o{ trading_orders : "account_id"
+    trading_accounts ||--o{ trading_positions : "account_id"
+    trading_accounts ||--o{ trading_transactions : "account_id"
+    trading_accounts ||--o{ trading_equity_points : "account_id"
+    trading_strategies {
+        uuid id PK
+        varchar name UK
+    }
+    strategy_versions {
+        uuid id PK
+        uuid strategy_id FK
+        int version
+        jsonb spec
+        varchar fingerprint
+        varchar rule_version
+        varchar setup_version
+        varchar feature_version
+        varchar engine_version
+        uuid model_id FK
+        float threshold
+    }
+    trading_accounts {
+        uuid id PK
+        varchar name
+        varchar mode
+        uuid strategy_version_id FK
+        varchar status
+        varchar stop_reason
+        timestamptz started_at
+        timestamptz expires_at
+        timestamptz as_of
+        float balance
+        float equity
+        jsonb snapshot
+        jsonb performance
+        varchar history_checksum
+    }
+    trading_signals {
+        bigint id PK
+        uuid account_id FK
+        varchar setup_id
+        varchar action
+        varchar reason
+        float score
+        jsonb checks
+        jsonb risk_checks
+        jsonb setup
+        jsonb features
+    }
+    trading_orders {
+        bigint id PK
+        uuid account_id FK
+        varchar setup_id
+        varchar order_type
+        float price
+        float contracts
+        varchar status
+    }
+    trading_positions {
+        bigint id PK
+        uuid account_id FK
+        varchar setup_id
+        varchar status
+        int sequence
+        float entry_price
+        float unrealized_pnl
+        float net_pnl
+        varchar exit_reason
+        jsonb fills
+    }
+    trading_transactions {
+        bigint id PK
+        uuid account_id FK
+        int sequence
+        timestamptz time
+        varchar kind
+        float fee
+        float amount
+    }
+    trading_equity_points {
+        bigint id PK
+        uuid account_id FK
+        timestamptz time
+        float balance
+        float equity
+    }
 ```
 
 分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。資料集的五張表見 3.16–3.20，
-模型訓練的五張表見 3.21–3.25，回測的五張表見 3.26–3.30。
+模型訓練的五張表見 3.21–3.25，回測的五張表見 3.26–3.30，模擬交易的八張表見 3.31–3.38。
 
 ---
 
@@ -525,7 +615,7 @@ K 線。Phase 3 之後的所有分析、特徵、標籤、回測都以這張表�
 | `source` | varchar(32) | NOT NULL | |
 
 索引：`ix_order_book_snapshots_symbol_time (symbol_id, captured_at)`。
-目前只有「手動觸發時抓一筆」；連續收集要等 Phase 7 的即時資料流程。
+目前只有「手動觸發時抓一筆」；**連續收集沒有實作**（Phase 7 的模擬交易在已收盤的 K 線上撮合，不使用委託簿）。
 
 ### 3.9 `data_sync_jobs`
 
@@ -1151,6 +1241,193 @@ CHECK：`contracts > 0`、`initial_risk > 0`、`exit_time >= entry_time`、`entr
 | `profit_factor` / `expectancy` / `average_r` / `average_r_before_costs` / `average_win_r` / `average_loss_r` / `average_holding_seconds` | float | NULL | 算不出來時是 NULL |
 | `is_small_sample` | bool | NOT NULL | 不到 30 筆 |
 
+### 3.31 `trading_strategies`
+
+模擬交易的策略，以名稱識別（就是模擬交易的名稱）。實際的內容在它的版本裡。
+概念見 [PAPER_TRADING.md](../backtesting/PAPER_TRADING.md)。
+
+模擬交易的八張表與回測一樣，**價格、數量與金額用 `double precision`**：它們是同一個引擎的浮點運算結果，
+要能位元完全相同地讀回來，`history_checksum` 才驗證得了「歷史沒有變」。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `name` | varchar(64) | NOT NULL，唯一（`uq_trading_strategies_name`） | |
+| `created_by` | varchar(64) | NOT NULL | |
+| `created_at` | timestamptz | NOT NULL | |
+
+### 3.32 `strategy_versions`
+
+策略的一個版本：完整的設定。**建立之後不再更動**；同一個策略的設定不同就是新的版本，
+設定完全相同（`fingerprint` 相同）就沿用既有的版本。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `strategy_id` | uuid | NOT NULL, FK → `trading_strategies.id`（RESTRICT） | `(strategy_id, version)` 與 `(strategy_id, fingerprint)` 各自唯一 |
+| `version` | int | NOT NULL, ≥ 1 | 從 1 開始 |
+| `spec` | jsonb | NOT NULL | 完整的策略設定（回測設定去掉時間範圍，含補上的預設值與當時各模組的版本）：商品、Setup 定義、規則設定、撮合與成本、部位管理、帳戶、風險限制、決策規則、模型與門檻 |
+| `fingerprint` | varchar(64) | NOT NULL | 設定的雜湊 |
+| `rule_version` / `setup_version` / `feature_version` / `engine_version` | varchar(16) | NOT NULL | 當時規則引擎、Setup 引擎、特徵、撮合引擎（與回測同一個）的版本 |
+| `model_id` | uuid | NULL, FK → `model_registry.id`（**RESTRICT**） | 模擬交易用過的模型不可以刪除 |
+| `threshold` | float | NULL | 模型分數的下限 |
+| `created_by` | varchar(64) | NOT NULL | |
+| `created_at` | timestamptz | NOT NULL | |
+
+CHECK：`version >= 1`、`(model_id IS NULL) = (threshold IS NULL)`（有模型就一定有門檻）。
+
+### 3.33 `trading_accounts`
+
+一個模擬帳戶，就是一次模擬交易。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | API 裡的 `session_id` |
+| `name` | varchar(64) | NOT NULL | 同名的帳戶同時只能有一個在進行中（由應用層檢查） |
+| `mode` | varchar(8) | NOT NULL，預設 `paper` | **CHECK `mode = 'paper'`**：這個系統沒有實盤，資料庫不接受其他值 |
+| `strategy_version_id` | uuid | NOT NULL, FK → `strategy_versions.id`（RESTRICT） | |
+| `status` | varchar(16) | NOT NULL，預設 `running` | `running` / `stopping` / `stopped` / `failed` |
+| `stop_reason` | varchar(16) | NULL | `requested` / `expired` / `depleted` |
+| `exchange` | varchar(32) | NOT NULL | |
+| `symbols` | jsonb | NOT NULL | 商品清單 |
+| `execution_timeframe` | varchar(8) | NOT NULL | 撮合用的時間框架 |
+| `initial_equity` | float | NOT NULL, > 0 | 起始資金 |
+| `started_at` | timestamptz | NOT NULL | 從這一刻開始交易（啟動之後第一根撮合 K 線的開盤時間） |
+| `expires_at` | timestamptz | NOT NULL, > `started_at` | 處理到這一刻就自動停止 |
+| `as_of` | timestamptz | NULL | 已經處理到的時刻；還沒處理過任何一根時是 NULL |
+| `waiting_for` | text | NULL | 已經該有、但還沒進資料庫的市場資料 |
+| `balance` / `equity` | float | NOT NULL | `as_of` 那一刻的餘額與權益（已含成本） |
+| `snapshot` | jsonb | NULL | 完整的帳戶快照：損益、當日損益、保證金、曝險、風險狀態 |
+| `performance` | jsonb | NULL | 已經出場的交易的績效（與回測報告相同的算法） |
+| `history_checksum` | varchar(64) | NULL | 到 `as_of` 為止所有紀錄的雜湊。下一次重算必須得到同一個值，否則帳戶變成 `failed` |
+| `source_data` | jsonb | NULL | 最近一次重算實際讀了哪些市場資料 |
+| `warnings` | jsonb | NULL | 對市場資料與模型的提醒 |
+| `ticks` | int | NOT NULL，預設 0 | 處理過幾次 |
+| `last_tick_at` / `last_advanced_at` | timestamptz | NULL | 最近一次處理、最近一次 `as_of` 往前推進的時間 |
+| `consecutive_failures` | int | NOT NULL，預設 0 | 連續幾次處理失敗（重算或寫入出錯；行情來源暫時連不上不算）。成功一次就歸零；到上限時帳戶變成 `failed` |
+| `error_message` | text | NULL | 最近一次的問題，或 `failed` 的原因（可以直接給使用者看的文字） |
+| `requested_by` | varchar(64) | NOT NULL | |
+| `stop_requested_by` / `stop_requested_at` | varchar(64) / timestamptz | NULL | 誰、何時要求停止 |
+| `created_at` / `stopped_at` | timestamptz | | |
+
+索引：`ix_trading_accounts_status_created (status, created_at)`。
+CHECK：`mode = 'paper'`、`initial_equity > 0`、`expires_at > started_at`。
+
+### 3.34 `trading_signals`
+
+規則引擎提出的每一個 Setup，以及決策引擎對它的決定。**進場的、被拒絕的、因為帳戶狀態而沒有進場的都在裡面。**
+寫下之後不再更動。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `account_id` | uuid | NOT NULL, FK → `trading_accounts.id`（CASCADE） | `(account_id, setup_id)` 唯一 |
+| `setup_id` | varchar(32) | NOT NULL | Setup 的識別碼：同一個 Setup 在資料集、回測與模擬交易裡是同一個值 |
+| `symbol` | varchar(64) | NOT NULL | |
+| `definition` / `definition_version` / `model` | varchar | NOT NULL | Setup 定義的名稱與版本、進場模型 |
+| `timeframe` / `direction` | varchar(8) | NOT NULL | |
+| `setup_status` | varchar(16) | NOT NULL | 規則引擎的判定：`valid` / `rejected` / `excluded` |
+| `detected_at` / `expires_at` | timestamptz | NOT NULL | Setup 成立、過期的時間 |
+| `action` | varchar(8) | NOT NULL | `buy` / `sell` / `wait`（帳戶目前的狀態不允許）/ `reject`（這筆交易本身沒有通過檢查） |
+| `reason` | varchar(64) | NULL | 沒有通過的那一項檢查；下單時是 NULL |
+| `checks` | jsonb | NOT NULL | 依序做過的檢查（名稱、有沒有通過、說明） |
+| `risk_checks` | jsonb | NOT NULL | 風險引擎的每一項限制（走到那一步才有） |
+| `entry_price` / `stop_loss` / `take_profit` | float | NOT NULL | 決策當下的價位 |
+| `contracts` / `notional` / `margin` / `risk_amount` / `risk_budget` | float | NULL | 算得出部位大小時才有 |
+| `score` / `threshold` / `scored_by` | float / float / varchar(128) | NULL | 模型的分數、當時的門檻、模型的名稱與版本；策略沒有模型時都是 NULL。分數在 Setup 第一次出現時算一次，之後沿用 |
+| `sessions` | jsonb | NOT NULL | 成立時所在的交易時段 |
+| `trend` / `volatility` | varchar(24) | NULL | 成立時的市場狀態 |
+| `setup` | jsonb | NOT NULL | 規則引擎的輸出（條件、依據的結構）：進場條件 |
+| `features` | jsonb | NULL | 成立當下的特徵（模型看到的輸入）；規則引擎判定不成立的 Setup 沒有 |
+
+索引：`ix_trading_signals_account_detected (account_id, detected_at)`。
+
+### 3.35 `trading_orders`
+
+一張模擬的進場單（連同成交之後要掛的停損與停利）。每一個核准的決策一張。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `account_id` | uuid | NOT NULL, FK（CASCADE） | `(account_id, setup_id)` 唯一 |
+| `setup_id` | varchar(32) | NOT NULL | |
+| `symbol` / `direction` | varchar | NOT NULL | |
+| `order_type` | varchar(8) | NOT NULL | `limit` / `market` / `stop` |
+| `price` | float | NOT NULL | 限價單的掛單價、觸價單的觸發價；市價單是下單當下的價格 |
+| `stop_loss` / `take_profit` | float | NOT NULL | |
+| `contracts` | float | NOT NULL, > 0 | |
+| `risk_amount` | float | NOT NULL | |
+| `submitted_at` / `deadline` | timestamptz | NOT NULL | 下單的時間；只有在 `deadline` 之前（含）收盤的 K 線可以成交 |
+| `status` | varchar(24) | NOT NULL | `pending`，或它的結局：`filled` / `partially_filled` / `expired` / `invalidated` / `risk_limit` / `target_before_entry` / `stop_before_entry` / `price_moved` / `insufficient_margin` / `session_end`（模擬交易停止時取消） |
+| `closed_at` | timestamptz | NULL | 有結局的時間 |
+
+索引：`ix_trading_orders_account_submitted (account_id, submitted_at)`。
+CHECK：`contracts > 0`、`(status = 'pending') = (closed_at IS NULL)`。
+
+### 3.36 `trading_positions`
+
+成交之後的部位。還持有的（`open`）有市價與未實現損益；已經出場的（`closed`）有完整的損益拆分，
+欄位的意義與 `backtest_trades` 相同。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `account_id` | uuid | NOT NULL, FK（CASCADE） | `(account_id, setup_id)` 唯一 |
+| `setup_id` | varchar(32) | NOT NULL | |
+| `symbol` / `definition` / `model` / `timeframe` / `direction` | varchar | NOT NULL | |
+| `status` | varchar(8) | NOT NULL | `open` / `closed` |
+| `sequence` | int | NULL | 依出場的先後編號，從 1 開始；還持有時是 NULL |
+| `detected_at` / `entry_time` | timestamptz | NOT NULL | |
+| `entry_price` | float | NOT NULL | 實際的進場成交價 |
+| `initial_contracts` / `contracts` | float | NOT NULL | 進場的張數（> 0）、還沒出場的張數（已經出場的是 0） |
+| `notional` | float | NOT NULL | 以進場成交價、進場的張數計算的名目價值 |
+| `initial_stop_loss` / `stop_loss` / `take_profit` | float | NOT NULL | 最初的停損、目前的停損（保本或移動停損可能移動過）、停利 |
+| `initial_risk` | float | NOT NULL | 1R 的金額 |
+| `mark_price` / `unrealized_pnl` | float | NULL | 還持有時：最後一根撮合 K 線的收盤價與用它算的未實現損益（不含之後出場的成本） |
+| `holding_deadline` | timestamptz | NULL | 持有到這個時刻還沒出場，就以當時的收盤價出場 |
+| `fees` / `funding` | float | NOT NULL | 到目前為止的手續費與資金費率淨支出（還持有時也有） |
+| `exit_time` / `exit_price` | timestamptz / float | NULL | 最後一次出場的時間、依張數加權的出場均價 |
+| `gross_pnl` / `slippage_cost` / `net_pnl` / `r_gross` / `r_net` | float | NULL | 出場之後才有；`net_pnl = gross_pnl − fees − slippage_cost − funding` |
+| `exit_reason` | varchar(24) | NULL | 最後一次出場的原因；`session_end` 是模擬交易停止時的強制平倉，不是策略自己的出場 |
+| `sessions` / `scores` / `fills` / `notes` | jsonb | NOT NULL | 交易時段、模型名稱 → 進場決策當下的分數、每一次成交、撮合時的註記 |
+| `trend` / `volatility` | varchar(24) | NULL | |
+
+索引：`ix_trading_positions_account_status (account_id, status, entry_time)`。
+CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NOT NULL)`、
+`(status = 'closed') = (sequence IS NOT NULL)`、`initial_contracts > 0`。
+
+### 3.37 `trading_transactions`
+
+每一筆讓餘額改變的事：一次成交，或一次資金費率結算。**`amount` 全部加起來就是「餘額 − 起始資金」。**
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `account_id` | uuid | NOT NULL, FK（CASCADE） | `(account_id, sequence)` 唯一 |
+| `sequence` | int | NOT NULL, ≥ 1 | 依時間先後編號 |
+| `time` | timestamptz | NOT NULL | 那一根撮合 K 線的收盤時間（K 線之內的確切時刻不知道），或資金費率的結算時間 |
+| `kind` | varchar(24) | NOT NULL | `entry`、出場的原因（`stop_loss` / `take_profit` / … / `session_end`），或 `funding` |
+| `setup_id` / `symbol` | varchar | NOT NULL | 屬於哪一個部位 |
+| `contracts` / `price` / `reference_price` / `is_taker` | float / float / float / bool | NULL | 成交才有：張數、實際成交價（已含滑價與點差）、沒有滑價與點差時的價格、是不是吃單 |
+| `fee` | float | NOT NULL | |
+| `rate` | float | NULL | 資金費率才有 |
+| `amount` | float | NOT NULL | 餘額的變化：進場是 −手續費；出場是平掉的張數的價差 − 手續費；資金費率是 −支付的金額 |
+| `note` | text | NULL | |
+
+索引：`ix_trading_transactions_account_time (account_id, time)`。
+
+### 3.38 `trading_equity_points`
+
+每一個有撮合 K 線收盤的時刻的餘額與權益（不壓縮；API 回傳時才壓縮到最多約 2,000 個點）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `account_id` | uuid | NOT NULL, FK（CASCADE） | `(account_id, time)` 唯一 |
+| `time` | timestamptz | NOT NULL | |
+| `balance` | float | NOT NULL | 已實現的餘額 |
+| `equity` | float | NOT NULL | 餘額加未實現損益 |
+
 ---
 
 ## 4. 資料保留政策
@@ -1161,11 +1438,12 @@ CHECK：`contracts > 0`、`initial_risk > 0`、`exit_time >= entry_time`、`entr
 | `audit_logs` | 永久保留 |
 | `system_events` | 建議保留 180 天；清除機制會在 Phase 8（監控）一併實作，**目前尚未有自動清除** |
 | `market_candles`、`funding_rates`、`open_interest` | 永久保留。這些是所有分析、資料集與回測可重現性的基礎，刪除會讓既有的資料集版本無法重建 |
-| `order_book_snapshots` | 目前資料量很小（手動觸發）；Phase 7 開始連續收集時再訂定保留期限 |
+| `order_book_snapshots` | 目前資料量很小（只有手動觸發；連續收集沒有實作），沒有訂定保留期限 |
 | `data_sync_jobs`、`data_quality_reports` | 永久保留（資料來源的追溯紀錄）；**目前尚未有自動清除** |
 | `analysis_runs` 與十張結果資料表 | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由 K 線與設定重新算出來，所以它們不是不可取代的資料。資料集不參照分析（建置時以同一份規則引擎重新計算）。刪除一筆 `analysis_runs` 會連帶刪除它的全部結果（CASCADE） |
 | `feature_datasets`、`dataset_versions` 與 `detected_setups`、`feature_records`、`labels` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。內容可以由 K 線與配方重新算出來（`content_checksum` 可以驗證）。**有訓練工作或模型參照的版本不能刪除**（外鍵是 RESTRICT）；沒有被參照時，刪除一筆 `feature_datasets` 會連帶刪除它的所有版本與內容（CASCADE） |
 | `backtest_jobs`、`backtest_results`、`backtest_trades`、`backtest_equity_curves`、`backtest_metrics` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由同一份設定與同一批市場資料重新算出來（`checksum` 可以驗證）。刪除一筆 `backtest_jobs` 會連帶刪除它的全部結果（CASCADE）。**被回測用過的模型不能刪除**（`backtest_results.model_id` 是 RESTRICT） |
+| `trading_strategies`、`strategy_versions`、`trading_accounts` 與 `trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`、`trading_equity_points` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。這些是模擬交易的追溯紀錄：每一筆決策與成交當時用的策略版本、模型與執行假設。進行中的帳戶可以由策略版本與市場資料重新算出來（`history_checksum` 可以驗證），但**模型的分數只存在這裡**（第一次出現時算一次，之後沿用）。刪除一筆 `trading_accounts` 會連帶刪除它的訊號、進場單、部位、交易明細與權益（CASCADE）；有帳戶參照的策略版本、有策略版本參照的模型不能刪除（RESTRICT） |
 | `training_jobs`、`model_registry`、`model_artifacts`、`model_evaluations`、`prediction_records` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。模型可以由同樣的設定與資料集版本重新訓練出來（訓練是確定性的，`artifact_checksum` 可以驗證），但那需要當時的套件版本。刪除一筆 `model_registry` 會連帶刪除它的模型檔、指標與預測（CASCADE） |
 
 分析結果的資料量（實測，預設設定，BTC-USDT-SWAP）：
@@ -1184,4 +1462,6 @@ CHECK：`contracts > 0`、`initial_risk > 0`、`exit_time >= entry_time`、`entr
 
 模型訓練的資料量（實測，`btc-eth-2026` v2）：每個模型 `prediction_records` 1,031 筆（三段有成交的樣本）、`model_evaluations` 3 筆；模型檔從 7 KB（Logistic Regression）到 958 KB（Random Forest 的 Expected R 模型，四個目標各 300 棵樹）。
 
-模擬交易等的保留政策，會在對應資料表建立時補上。
+模擬交易的資料量：`trading_equity_points` 每個帳戶每一根撮合 K 線一筆（5 分鐘撮合時每天 288 筆，30 天約 8,600 筆）；
+`trading_signals` 每個偵測到的 Setup 一筆（含 `setup` 與 `features` 兩個 JSON 欄位）。帳戶有期限（預設 30 天、最多 90 天），
+所以單一帳戶的資料量有上限；已結束的帳戶會一直留著。

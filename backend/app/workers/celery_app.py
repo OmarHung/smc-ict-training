@@ -1,4 +1,4 @@
-"""Celery 應用程式：所有耗時工作（資料同步、分析、訓練、回測）都在這裡執行。"""
+"""Celery 應用程式：所有耗時工作（資料同步、分析、訓練、回測、模擬交易）都在這裡執行。"""
 
 from typing import Any
 
@@ -6,6 +6,7 @@ from celery import Celery
 from celery.signals import worker_process_init
 
 from app.core.config import get_settings
+from app.core.startup import refuse_live_trading
 from app.database.session import get_engine
 
 BROKER_CONNECT_TIMEOUT_SECONDS = 3
@@ -13,10 +14,16 @@ RESULT_EXPIRES_SECONDS = 24 * 60 * 60
 # Redis 佇列在這段時間內沒收到 ack 就會把工作重新投遞給其他 worker。
 # 預設是 1 小時，比長時間的回補還短；拉長到 12 小時，再由工作本身的鎖擋掉重複執行。
 VISIBILITY_TIMEOUT_SECONDS = 12 * 60 * 60
+# 與 `services/paper_sessions.py` 的 TICK_ALL_TASK 相同（有測試確認）；寫在這裡是為了不讓
+# 建立 Celery 應用程式時就載入服務層
+PAPER_TICK_ALL_TASK = "paper_trading.tick_all"
 
 
 def create_celery_app() -> Celery:
     settings = get_settings()
+    # worker 與排程都從這裡啟動：API 以外的行程也不可以在「啟用實盤」的設定下執行工作。
+    # 其他的啟動檢查（資料庫密碼、管理金鑰）不在這裡做——排程的容器本來就沒有那些設定
+    refuse_live_trading(settings)
     app = Celery(
         "smc_ict",
         broker=settings.broker_url,
@@ -28,6 +35,7 @@ def create_celery_app() -> Celery:
             "app.workers.dataset_tasks",
             "app.workers.training_tasks",
             "app.workers.backtest_tasks",
+            "app.workers.paper_tasks",
         ],
     )
     app.conf.update(
@@ -48,6 +56,15 @@ def create_celery_app() -> Celery:
         },
         redis_socket_connect_timeout=BROKER_CONNECT_TIMEOUT_SECONDS,
         result_expires=RESULT_EXPIRES_SECONDS,
+        # 排程（celery beat，compose 的 scheduler 服務）：定時處理所有進行中的模擬交易。
+        # `expires`：排不到的那一輪直接丟掉——worker 停了一陣子再起來時不會一口氣補跑積下來的每一輪
+        beat_schedule={
+            "paper-trading-tick": {
+                "task": PAPER_TICK_ALL_TASK,
+                "schedule": settings.paper_tick_interval_seconds,
+                "options": {"expires": settings.paper_tick_interval_seconds},
+            }
+        },
     )
     return app
 

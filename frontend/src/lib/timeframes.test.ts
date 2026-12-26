@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 
-import { compareTimeframes, timeframeRank } from "./timeframes";
+import { TIMEFRAMES } from "@/types/market";
+
+import { compareTimeframes, timeframeDurationMs, timeframeRank } from "./timeframes";
 
 describe("timeframeRank", () => {
   test("ranks the supported timeframes from shortest to longest", () => {
@@ -19,5 +21,17 @@ describe("compareTimeframes", () => {
     const sorted = ["15m", "1D", "1H", "4H", "5m"].sort(compareTimeframes);
 
     expect(sorted).toEqual(["5m", "15m", "1H", "4H", "1D"]);
+  });
+});
+
+describe("timeframeDurationMs", () => {
+  test("gives how long one candle of each supported timeframe lasts", () => {
+    const minutes = TIMEFRAMES.map((code) => (timeframeDurationMs(code) ?? 0) / 60_000);
+
+    expect(minutes).toEqual([1, 5, 15, 60, 240, 1_440]);
+  });
+
+  test("has no length for a timeframe it does not know", () => {
+    expect(timeframeDurationMs("2W")).toBeNull();
   });
 });

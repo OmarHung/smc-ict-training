@@ -37,8 +37,6 @@ from app.modules.backtesting.config import (
     TrailingStop,
 )
 from app.modules.backtesting.signals import generate_signals
-from app.modules.datasets.recipe import SplitSettings
-from app.modules.training.spec_io import spec_from_dict
 from app.repositories.backtests import TradeFilter, trades_stmt
 from app.repositories.market_data import find_symbol
 from app.services import backtest_models
@@ -47,11 +45,7 @@ from app.services.backtest_model_rules import ModelFilterError, model_name
 from app.services.backtest_models import load_models, score_signals
 from app.services.backtest_source import load_market_source
 from app.services.bootstrap import ensure_reference_data
-from app.services.dataset_build import build_dataset, create_dataset_version
-from app.services.training_jobs import create_training_job
-from app.services.training_run import train_model
 from tests.fixtures.backtest_db import (
-    MAX_BARS,
     execute,
     give_contract,
     make_backtest_spec,
@@ -60,7 +54,8 @@ from tests.fixtures.backtest_db import (
     store_funding,
     with_filters,
 )
-from tests.fixtures.dataset_db import BTC, ETH, make_recipe, store_series
+from tests.fixtures.dataset_db import BTC, ETH, store_series
+from tests.fixtures.model_db import CLASSIFIER, REGRESSOR, build_market_dataset, train
 from tests.fixtures.setups import make_definition
 
 pytestmark = pytest.mark.integration
@@ -68,10 +63,6 @@ pytestmark = pytest.mark.integration
 MARKET = (BTC, ETH)
 M5 = Timeframe.M5
 SEEDS = {BTC: 11, ETH: 23}
-CLASSIFIER = {"task": "classification", "algorithm": "logistic_regression"}
-REGRESSOR = {"task": "regression", "algorithm": "random_forest", "params": {"n_estimators": 20}}
-# 預設的 15% 驗證集在這份資料上只有 19 筆有成交的樣本，不夠訓練
-SPLIT = SplitSettings(train=0.6, validation=0.2, test=0.2, embargo_hours=6.0)
 
 
 @pytest.fixture
@@ -92,31 +83,7 @@ def market(db_session: Session, settings: Settings) -> list[TradingSymbol]:
 @pytest.fixture
 def dataset(db_session: Session, market: list[TradingSymbol]) -> DatasetVersion:
     """在同一批 K 線上建好的資料集（定義與規則設定和回測的預設相同）。"""
-    version = create_dataset_version(
-        db_session,
-        name="backtest-set",
-        description=None,
-        recipe=make_recipe(MARKET, split=SPLIT),
-        requested_by="tester",
-    )
-    db_session.commit()
-    built = build_dataset(db_session, version.id, max_bars=MAX_BARS)
-    assert built.status == JobStatus.SUCCEEDED.value, built.error_message
-    return built
-
-
-def train(
-    session: Session, version: DatasetVersion, spec: dict[str, Any], name: str
-) -> ModelRecord:
-    job = create_training_job(
-        session, name=name, version=version, spec=spec_from_dict(spec), requested_by="tester"
-    )
-    session.commit()
-    finished = train_model(session, job.id, max_samples=100_000)
-    assert finished.status == JobStatus.SUCCEEDED.value, finished.error_message
-    model = session.scalar(select(ModelRecord).where(ModelRecord.training_job_id == job.id))
-    assert model is not None
-    return model
+    return build_market_dataset(db_session, MARKET)
 
 
 @pytest.fixture

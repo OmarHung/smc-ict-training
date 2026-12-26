@@ -35,10 +35,15 @@ const FILL_HEADERS: readonly { label: string; isFigure: boolean }[] = [
   { label: "備註", isFigure: false },
 ];
 
-function FillRow({ fill }: { fill: TradeFill }) {
+type FillRowProps = {
+  fill: TradeFill;
+  describeKind: (code: string) => string;
+};
+
+function FillRow({ fill, describeKind }: FillRowProps) {
   return (
     <tr className="border-t border-rule">
-      <td className={`${CELL} whitespace-nowrap text-ink`}>{describeFillKind(fill.kind)}</td>
+      <td className={`${CELL} whitespace-nowrap text-ink`}>{describeKind(fill.kind)}</td>
       <td className={`${CELL} figure whitespace-nowrap text-secondary`}>
         {formatUtcMinute(fill.time)}
       </td>
@@ -56,8 +61,14 @@ function FillRow({ fill }: { fill: TradeFill }) {
   );
 }
 
+type FillTableProps = {
+  fills: readonly TradeFill[];
+  /** 成交的種類怎麼稱呼；沒有給時用回測的名稱。 */
+  describeKind?: (code: string) => string;
+};
+
 /** 每一次成交：進場與每一次出場各自的價格、口數與手續費。參考價是沒有滑價時的價格。 */
-function FillTable({ fills }: { fills: readonly TradeFill[] }) {
+export function FillTable({ fills, describeKind = describeFillKind }: FillTableProps) {
   if (fills.length === 0) {
     return <p className="text-muted">後端沒有回報這筆交易的任何成交。</p>;
   }
@@ -80,7 +91,11 @@ function FillTable({ fills }: { fills: readonly TradeFill[] }) {
         <tbody>
           {fills.map((fill, index) => (
             // 同一筆交易的成交依時間排列、不會重新排序；同一個時間可能有兩次成交，所以加上順序。
-            <FillRow fill={fill} key={`${fill.time}-${fill.kind}-${index}`} />
+            <FillRow
+              describeKind={describeKind}
+              fill={fill}
+              key={`${fill.time}-${fill.kind}-${index}`}
+            />
           ))}
         </tbody>
       </table>
@@ -94,12 +109,12 @@ type FactsOrNoteProps = {
   emptyNote: string;
 };
 
-function FactsOrNote({ facts, emptyNote }: FactsOrNoteProps) {
+export function FactsOrNote({ facts, emptyNote }: FactsOrNoteProps) {
   return facts.length === 0 ? <p className="text-muted">{emptyNote}</p> : <FactList facts={facts} />;
 }
 
 /** 進場當下的 Setup：交易計畫、每個條件是否成立，以及規則引擎記錄的成立依據。 */
-function SetupEvidence({ setup }: { setup: TradeSetup | null }) {
+export function SetupEvidence({ setup }: { setup: TradeSetup | null }) {
   if (setup === null) {
     return (
       <DetailSection heading="h4" title="進場當下的 Setup 依據">

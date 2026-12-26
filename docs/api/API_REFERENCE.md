@@ -5,7 +5,7 @@
 > - Swagger UI：`http://127.0.0.1:8000/docs`
 > - OpenAPI JSON：`http://127.0.0.1:8000/openapi.json`
 
-最後更新：2026-12-26（Phase 6）
+最後更新：2026-12-26（Phase 7）
 
 ---
 
@@ -56,6 +56,10 @@
 | 409 | `MODEL_ALREADY_ACTIVE` / `MODEL_NOT_ACTIVE` | 要啟用的模型已經是使用中 / 要停用的模型不是使用中 |
 | 409 | `BACKTEST_NOT_READY` | 指定的回測尚未完成或已失敗，沒有可用的結果 |
 | 409 | `BACKTEST_ALREADY_SUCCEEDED` | 要重新執行的回測已經完成 |
+| 409 | `MARKET_DATA_NOT_READY` | 開始模擬交易時，商品沒有合約規格，或某個要用到的時間框架完全沒有已收盤的 K 線（請先同步市場資料） |
+| 409 | `PAPER_SESSION_ALREADY_RUNNING` | 同名的模擬交易還在進行中 |
+| 409 | `PAPER_SESSION_NOT_ACTIVE` | 要停止的模擬交易已經結束 |
+| 409 | `PAPER_SESSION_AMBIGUOUS` | 停止時沒有指定 `session_id`，而進行中的模擬交易不只一個 |
 | 413 | `HTTP_413` | 請求內容超過 1,000,000 bytes。有 `Content-Length` 時不讀內容就拒絕 |
 | 422 | `VALIDATION_ERROR` | 參數驗證失敗。請求欄位的錯誤：`details` 是欄位錯誤清單（最多列 50 個，其餘以最後一筆 `type: "truncated"` 說明還有幾個）；規則設定、Setup 定義、資料集配方**內容**的錯誤：`message` 指出是哪個參數，`details` 是 `null` |
 | 422 | `NO_CANDLES` | 要分析（或建置資料集）的範圍內沒有已收盤的 K 線 |
@@ -63,9 +67,11 @@
 | 422 | `EXPORT_TOO_LARGE` | 要匯出的樣本超過單次匯出的上限（50,000 筆） |
 | 422 | `DATASET_NOT_USABLE` | 資料集版本不能用來訓練（品質檢查是 `fail`，或沒有內容檢查碼 / 特徵清單） |
 | 422 | `ALGORITHM_UNAVAILABLE` | 這個環境沒有安裝該演算法需要的套件 |
-| 422 | `MODEL_NOT_FOUND` / `MODEL_NOT_USABLE` | 回測設定裡的模型不存在 / 不能用在這份設定上（見第 7 節） |
+| 422 | `SYMBOL_NOT_FOUND` | 回測或模擬交易設定裡的商品不存在 |
+| 422 | `MODEL_NOT_FOUND` / `MODEL_NOT_USABLE` | 回測或模擬交易設定裡的模型不存在 / 不能用在這份設定上（見第 7 節） |
 | 429 | `RATE_LIMITED` | 超過速率限制（預設每個來源每分鐘 600 次，`RATE_LIMIT_PER_MINUTE` 可調） |
 | 429 | `TOO_MANY_ACTIVE_BACKTESTS` | 等待中與執行中的回測已經達到上限（預設 20 個，`BACKTEST_MAX_ACTIVE_JOBS` 可調） |
+| 429 | `TOO_MANY_PAPER_SESSIONS` | 進行中的模擬交易已經達到上限（預設 3 個，`PAPER_MAX_RUNNING_SESSIONS` 可調） |
 | 429 | `EXPORT_BUSY` | 已經有 2 個資料集匯出正在進行（從開始產生到檔案送完為止），請稍後再試 |
 | 500 | `INTERNAL_ERROR` | 未預期的錯誤；細節只寫入伺服器日誌 |
 | 503 | `ADMIN_KEY_NOT_CONFIGURED` | 伺服器未設定 `ADMIN_API_KEY`，寫入類操作一律停用 |
@@ -81,7 +87,9 @@
 `POST /api/v1/analysis/runs/{run_id}/retry`、`POST /api/v1/datasets/build`、
 `POST /api/v1/datasets/{version_id}/retry`、`POST /api/v1/training/jobs`、
 `POST /api/v1/training/jobs/{job_id}/retry`、`POST /api/v1/models/{model_id}/activate`、
-`POST /api/v1/models/{model_id}/deactivate`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
+`POST /api/v1/models/{model_id}/deactivate`、`POST /api/v1/backtests`、
+`POST /api/v1/backtests/{job_id}/retry`、`POST /api/v1/paper-trading/start`、
+`POST /api/v1/paper-trading/stop`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
 因為啟用檢查沒有通過而被拒絕的模型啟用（409 `MODEL_GATES_FAILED`）也會留下紀錄。
 其他被拒絕的請求（401、404、422，以及 409 `MODEL_ALREADY_ACTIVE`、`MODEL_NOT_ACTIVE`、
 `TRAINING_ALREADY_SUCCEEDED`）沒有改變任何狀態，不寫稽核紀錄。
@@ -1434,7 +1442,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
 需要 `X-API-Key`。成功時回傳模型的明細；停用之後這一種 task 就沒有使用中的模型，直到再啟用一個。
 寫入稽核紀錄 `model.deactivate`。錯誤：401、404、409 `MODEL_NOT_ACTIVE`。
 
-> 「使用中的模型」目前只是登錄表上的標記，還沒有任何流程會讀取它來做即時預測（Phase 7）。
+> 「使用中的模型」只是登錄表上的標記：**沒有任何流程會自動讀取它**。回測與模擬交易使用的是設定裡明確指定的模型
+> （`ai_filters`），不管它是不是使用中、有沒有通過啟用檢查（沒有通過時會在提醒裡標示）。
 
 ---
 
@@ -1619,10 +1628,277 @@ curl -X POST http://127.0.0.1:8000/api/v1/backtests \
 
 ---
 
-## 8. 尚未實作的 endpoint
+## 8. Paper Trading（模擬交易）
+
+概念、時間的規則、留下的紀錄與限制見 [`PAPER_TRADING.md`](../backtesting/PAPER_TRADING.md)。這裡只說明 API 的用法。
+
+**運作方式：**
+
+- 一個**模擬交易**（session）= 一個模擬帳戶 + 一個不可變的策略版本。`session_id` 就是帳戶的 id。
+- **只有模擬**：只讀取公開的市場資料，成交全部是在資料庫裡模擬的。`mode` 固定是 `paper`，
+  `GET /options` 的 `live_trading_enabled` 固定是 `false`——系統沒有實盤下單的程式碼。
+- 帳戶由 worker 在背景處理，排程每隔 `tick_interval_seconds`（預設 60 秒）觸發一次。**`worker` 與 `scheduler`
+  兩個服務都要在執行**，帳戶才會前進；API 不會阻塞等待處理。
+- 成交只發生在**已經收盤**的撮合 K 線上。帳戶的數字是「處理到 `as_of`」那一刻的，不是即時報價。
+- **所有金額都已扣除交易成本**（手續費、滑價與點差、資金費率），撮合規則與回測相同。
+- 查詢帳本的端點（`/positions`、`/trades`、`/performance`、`/signals`、`/orders`、`/transactions`、`/equity`）
+  可以用查詢參數 `session_id` 指定帳戶；**省略時是最近建立的那一個**。一個帳戶都沒有時回 404。
+- 目前**沒有**刪除帳戶的 API，也沒有手動下單、手動平倉或修改停損的 API。
+
+### `GET /api/v1/paper-trading/options` — 可以選的內容、預設值與上限
+
+| 欄位 | 說明 |
+|---|---|
+| `strategy` | 與 `GET /backtests/options` 相同的內容：內建的 Setup 定義、撮合時間框架、進場單種類、各段的預設值、各模組的版本 |
+| `limits` | `max_running_sessions`（同時進行的上限）、`default_session_days`、`max_session_days`、`max_ai_filters`（固定是 1） |
+| `tick_interval_seconds` | 排程每隔幾秒處理一次 |
+| `live_trading_enabled` | 固定是 `false` |
+
+### `POST /api/v1/paper-trading/start` — 開始模擬交易 🔒
+
+需要 `X-API-Key`。立即回傳 **201** 與建立的帳戶（`status` 是 `running`，`as_of` 是空值）。
+`meta.dispatched` 是 `false` 時代表沒能馬上通知 worker（佇列連不上）：帳戶已經建立，會等到下一輪排程才被處理。
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `name` | ✔ | 模擬交易的名稱，也是策略的名稱：英數字開頭，之後可以有英數字與 `_` `.` `-`，最多 64 個字元。同名、設定相同的沿用同一個策略版本；設定不同就是新的版本。**同名的模擬交易同時只能有一個在進行中** |
+| `spec` | ✔ | 策略設定：與回測的 `spec` 相同（見第 7 節），但**不可以有 `start` 與 `end`**，而且 `ai_filters` 最多一個。不認得的欄位會被拒絕；taker 手續費或滑價是 0 會被拒絕 |
+| `max_days` | | 最多進行幾天（預設 `PAPER_DEFAULT_SESSION_DAYS` = 30，上限 `PAPER_MAX_SESSION_DAYS` = 90）。到期自動停止 |
+
+從啟動之後的第一根撮合 K 線開始交易（`started_at`）：啟動之前已經發生的行情只用來暖機，不會被交易。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/start \
+  -H "Content-Type: application/json" -H "X-API-Key: $ADMIN_API_KEY" \
+  -d '{
+    "name": "live-rule-v1",
+    "spec": {
+      "exchange": "okx",
+      "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+      "definitions": ["sweep_mss_fvg_15m", "order_block_retest_1h"]
+    },
+    "max_days": 30
+  }'
+```
+
+回應（節錄；這是開發環境裡實際的帳戶）：
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "328ff929-ba6d-4e5c-8c9b-ca3b51dafd72",
+    "name": "live-ai-lgbm-v1",
+    "mode": "paper",
+    "status": "running",
+    "stop_reason": null,
+    "exchange": "okx",
+    "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+    "execution_timeframe": "5m",
+    "strategy": {
+      "name": "live-ai-lgbm-v1",
+      "version": 1,
+      "version_id": "41891cda-3461-484c-acae-ffa4b3c7e785",
+      "fingerprint": "0abf52491a74b577",
+      "rule_version": "1.0.0",
+      "setup_version": "1.0.0",
+      "feature_version": "1.0.0",
+      "engine_version": "1.1.0",
+      "model_id": "90bf1bc3-2143-46e9-bb62-593908f5b35a",
+      "threshold": 0.4
+    },
+    "initial_equity": 10000.0,
+    "balance": 10000.0,
+    "equity": 10000.0,
+    "total_return_pct": 0.0,
+    "started_at": "2026-12-26T07:40:00Z",
+    "expires_at": "2027-01-25T07:40:00Z",
+    "as_of": null,
+    "waiting_for": null,
+    "ticks": 0,
+    "consecutive_failures": 0,
+    "error_message": null,
+    "requested_by": "admin"
+  },
+  "error": null,
+  "meta": { "dispatched": true }
+}
+```
+
+寫入稽核紀錄 `paper.session.start`（帳戶、商品、Setup 定義、模型、期限、開始與到期的時間、策略的版本與識別碼）。錯誤：
+
+| 狀態 | `code` | 情況 |
+|---|---|---|
+| 401 | `UNAUTHORIZED` | 沒有或錯誤的 `X-API-Key` |
+| 422 | `VALIDATION_ERROR` | `name`、`spec` 或 `max_days` 不合規則：含 `start` / `end`、成本是 0、超過一個模型、不認得的欄位、`max_days` 超過上限 |
+| 422 | `VALIDATION_ERROR` | 這份設定跑到期限以前，一次重算要讀取的 K 線會超過 `BACKTEST_MAX_BARS`（暖機 + 整段期間，每個商品 × 每個時間框架）。訊息會寫出預估的根數 |
+| 422 | `SYMBOL_NOT_FOUND` | 商品不存在 |
+| 422 | `MODEL_NOT_FOUND` / `MODEL_NOT_USABLE` | 模型不存在 / 不能用在這份設定上（條件與回測相同） |
+| 429 | `TOO_MANY_PAPER_SESSIONS` | 進行中的模擬交易已經達到上限 |
+| 409 | `PAPER_SESSION_ALREADY_RUNNING` | 同名的模擬交易還在進行中 |
+| 409 | `MARKET_DATA_NOT_READY` | 商品沒有合約規格，或某個要用到的時間框架完全沒有已收盤的 K 線。訊息會說明缺的是哪一個 |
+
+使用沒有通過啟用檢查的模型**不會被拒絕**，但帳戶的 `warnings` 會明白標示。
+
+同時送出的開始請求會一個一個處理：名額與名稱的檢查看得到前一個請求的結果，不會因為同時送出而超過名額或出現兩個同名的帳戶。
+
+### `POST /api/v1/paper-trading/stop` — 停止模擬交易 🔒
+
+需要 `X-API-Key`。回傳 **202** 與帳戶（`status` 是 `stopping`）。worker 下一次處理時照常處理到 `as_of`，
+然後把部位以最後一根的收盤價平倉、取消還沒成交的進場單（原因都是 `session_end`），帳戶變成 `stopped`
+（`stop_reason` 是 `requested`）。**worker 沒有在執行時，帳戶會停在 `stopping`。**
+停止時的處理連續失敗 3 次時帳戶變成 `failed`：平倉與取消沒有完成，`error_message` 會寫明原因。
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `session_id` | | 要停止哪一個。省略時停止唯一進行中的那一個 |
+
+已經是 `stopping` 的帳戶再停一次會回同樣的 202，不改變任何狀態，也不再寫一筆稽核紀錄（只會再通知 worker 一次）。
+第一次要求停止時寫入稽核紀錄 `paper.session.stop`。錯誤：
+
+| 狀態 | `code` | 情況 |
+|---|---|---|
+| 401 | `UNAUTHORIZED` | 沒有或錯誤的 `X-API-Key` |
+| 404 | `NOT_FOUND` | 指定的帳戶不存在；或沒有指定、也沒有任何進行中的模擬交易 |
+| 409 | `PAPER_SESSION_NOT_ACTIVE` | 指定的帳戶已經結束（`stopped` 或 `failed`） |
+| 409 | `PAPER_SESSION_AMBIGUOUS` | 沒有指定 `session_id`，而進行中的模擬交易不只一個 |
+
+### `GET /api/v1/paper-trading/sessions` — 模擬交易清單
+
+查詢參數：`status`（`running` / `stopping` / `stopped` / `failed`）、`limit`（1 ～ 200，預設 50）。最新的在前。
+
+| 欄位 | 說明 |
+|---|---|
+| `id`、`name`、`mode` | `mode` 固定是 `paper` |
+| `status`、`stop_reason` | `running` / `stopping` / `stopped` / `failed`；停止的原因是 `requested` / `expired` / `depleted` |
+| `exchange`、`symbols`、`execution_timeframe` | |
+| `strategy` | 策略版本：`name`、`version`、`version_id`、`fingerprint`、`rule_version`、`setup_version`、`feature_version`、`engine_version`、`model_id`、`threshold` |
+| `initial_equity`、`balance`、`equity`、`total_return_pct` | `as_of` 那一刻的餘額（已實現）、權益（含未實現損益）與報酬率；都已扣除成本 |
+| `started_at`、`expires_at` | 從哪一刻開始交易、到哪一刻自動停止 |
+| `as_of` | 已經處理到的時刻（某一根撮合 K 線的收盤時間）；還沒處理過任何一根時是空值 |
+| `waiting_for` | 已經該有、但還沒進資料庫的那一筆市場資料；沒有在等時是空值 |
+| `ticks`、`last_tick_at`、`last_advanced_at` | 處理過幾次、最近一次處理、最近一次 `as_of` 往前推進的時間 |
+| `consecutive_failures`、`error_message` | 連續幾次處理失敗（重算或寫入出錯；行情來源暫時連不上不算）。成功一次就歸零，到上限（`PAPER_MAX_CONSECUTIVE_FAILURES`，預設 30；正在停止或已到期的是 3）時帳戶變成 `failed`。`error_message` 是最近一次的問題或 `failed` 的原因 |
+| `requested_by`、`stop_requested_by`、`stop_requested_at`、`created_at`、`stopped_at` | |
+
+### `GET /api/v1/paper-trading/sessions/{session_id}` — 單一模擬交易
+
+清單的欄位，加上：
+
+| 欄位 | 說明 |
+|---|---|
+| `spec` | 完整的策略設定（含補上的預設值與當時各模組的版本） |
+| `model` | 使用的模型：`id`、`name`、`version`、`task`、`algorithm`、`passed_gates`（有沒有通過啟用檢查）；純規則策略是空值 |
+| `snapshot` | 帳戶快照，見 `/performance` |
+| `performance` | 績效報告，見 `/performance` |
+| `source_data` | 最近一次重算使用的市場資料摘要（範圍、每個商品每個時間框架的根數與雜湊、`data_version`） |
+| `warnings` | 對市場資料與模型的提醒（缺漏、資金費率不完整、模型沒有通過啟用檢查、進出場方式與模型的標籤不同…） |
+| `history_checksum` | 到 `as_of` 為止所有紀錄的雜湊 |
+
+錯誤：404 `NOT_FOUND`。
+
+### `GET /api/v1/paper-trading/performance` — 帳戶快照與績效
+
+查詢參數：`session_id`。
+
+| 欄位 | 說明 |
+|---|---|
+| `session_id`、`status`、`as_of` | |
+| `costs_included` | 固定是 `true` |
+| `is_small_sample` | 已經出場的交易不到 30 筆：勝率、平均 R、報酬率的不確定性很大，**不能當作策略有效或無效的證據** |
+| `snapshot` | 帳戶在 `as_of` 的樣子（見下表）；還沒處理過任何一根 K 線時是空值 |
+| `metrics` | 績效報告：欄位與回測的 `results[].metrics` 相同（BACKTESTING.md 第 8 節），範圍是 `started_at` 到 `as_of`。`final_equity`、`net_profit`、`total_return_pct` 與年化的比率**包含還持有的部位的未實現損益**（與 `snapshot` 的權益一致）；交易統計（勝率、獲利因子、平均 R）、成本拆分（`costs`）與未扣成本的對照數字（`total_return_before_costs_pct`、`gross_profit_before_costs`）只算已經出場的交易，它們的淨損益另外放在 `closed_net_profit`；還持有部位時，未扣成本的數字不能直接和 `total_return_pct` 相減。一筆交易都還沒出場時，`warnings` 與 `unavailable` 寫的是「沒有已經出場的交易」。`orders` 裡停止時取消的進場單叫 `session_end` |
+| `warnings` | 同帳戶的 `warnings` |
+
+`snapshot`：
+
+| 欄位 | 說明 |
+|---|---|
+| `as_of`、`initial_equity`、`balance`、`equity` | |
+| `unrealized_pnl`、`realized_pnl`、`total_pnl`、`total_return_pct` | 未實現 = 權益 − 餘額；已實現 = 餘額 − 起始資金 |
+| `day`、`day_start_equity`、`daily_pnl`、`daily_pnl_pct` | 當日（UTC）損益：權益減去今天第一次觀察到的權益 |
+| `used_margin`、`available_margin` | |
+| `open_positions`、`pending_orders`、`closed_positions` | 筆數 |
+| `exposure` | `open_notional`、`pending_notional`、`open_risk`、`pending_risk`、`exposure_pct`，以及每一筆的明細 `items` |
+| `risk` | 風險引擎的狀態：`peak_equity`、`drawdown_pct`、`daily_loss_pct`、`consecutive_losses`、`halted_at`、`blocked_by` / `blocked_detail`（帳戶現在不可以開新倉的原因；可以開倉時是空值） |
+
+### `GET /api/v1/paper-trading/positions` — 還持有的部位
+
+查詢參數：`session_id`。依進場的先後排列。
+
+每一筆：`setup_id`、`symbol`、`definition`、`model`、`timeframe`、`direction`、`detected_at`、`entry_time`、
+`entry_price`、`initial_contracts`、`contracts`（還持有的張數）、`notional`、`initial_stop_loss`、
+`stop_loss`（目前的停損）、`take_profit`、`initial_risk`（1R 的金額）、`fees`、`funding`（到目前為止）、
+`mark_price`（`as_of` 那一根的收盤價）、`unrealized_pnl`（只算價差：不含之後出場的成本，也不含這個部位已經付的 `fees` 與 `funding`——那些在成交時就從餘額扣掉了）、`holding_deadline`、
+`sessions`、`trend`、`volatility`、`scores`、`notes`。
+
+### `GET /api/v1/paper-trading/trades` — 已經出場的交易
+
+查詢參數：`session_id`、`limit`（1 ～ 500，預設 100）、`offset`；`meta` 有 `total`、`limit`、`offset`。最後出場的在前。
+
+每一筆：部位的欄位（`mark_price`、`unrealized_pnl`、`holding_deadline` 除外），加上 `sequence`（依出場的先後編號）、
+`exit_time`、`exit_price`、`gross_pnl`、`slippage_cost`、`net_pnl`（= `gross_pnl − fees − slippage_cost − funding`）、
+`r_gross`、`r_net`、`exit_reason`。
+
+`exit_reason`：`stop_loss`、`break_even_stop`、`trailing_stop`、`take_profit`、`time_limit`，
+以及 `session_end`（模擬交易停止時的強制平倉，不是策略自己的出場）。
+
+### `GET /api/v1/paper-trading/trades/{sequence}` — 單一筆交易
+
+上面的欄位，加上 `fills`（每一次成交）與 `signal`（進場當下的 Setup 與決策，欄位同 `/signals/{setup_id}`——為什麼進場）。
+查詢參數：`session_id`。錯誤：404。
+
+### `GET /api/v1/paper-trading/signals` — 每一個 Setup 與當時的決策
+
+查詢參數：`session_id`、`action`（`buy` / `sell` / `wait` / `reject`）、`limit`、`offset`。最新的在前。
+**沒有進場的 Setup 也都在裡面。**
+
+每一筆：`setup_id`、`symbol`、`definition`、`definition_version`、`model`、`timeframe`、`direction`、
+`setup_status`（規則引擎的判定：`valid` / `rejected` / `excluded`）、`detected_at`、`expires_at`、
+`action`、`reason`（沒有進場的原因；有進場時是空值）、`entry_price`、`stop_loss`、`take_profit`、
+`contracts`、`notional`、`margin`、`risk_amount`、`risk_budget`（算得出部位大小時才有）、
+`score`、`threshold`、`scored_by`（模型的分數、門檻、模型的名稱與版本；純規則策略是空值）、
+`sessions`、`trend`、`volatility`。
+
+`action`：`buy` / `sell` 是送出了進場單；`wait` 是帳戶目前的狀態不允許（例如已經有部位、風險限制成立），
+之後**不會**重新評估；`reject` 是這筆交易本身沒有通過檢查（規則、風報比、停損、模型門檻…）。
+
+### `GET /api/v1/paper-trading/signals/{setup_id}` — 單一訊號
+
+上面的欄位，加上 `checks`（決策依序做過的每一項檢查：名稱、有沒有通過、說明）、`risk_checks`（風險引擎的每一項限制）、
+`setup`（Setup 成立當下規則引擎的輸出：條件與依據）、`features`（成立當下的特徵，也就是模型看到的輸入）。
+查詢參數：`session_id`。錯誤：404。
+
+### `GET /api/v1/paper-trading/orders` — 模擬的進場單
+
+查詢參數：`session_id`、`status`、`limit`、`offset`。最新的在前。
+
+每一筆：`setup_id`、`symbol`、`direction`、`order_type`（`limit` / `market` / `stop`）、`price`、`stop_loss`、
+`take_profit`、`contracts`、`risk_amount`、`submitted_at`、`deadline`（到這一刻還沒成交就取消）、`status`、`closed_at`。
+
+`status`：`pending`，或它的結局——`filled`、`partially_filled`、`expired`、`invalidated`、`risk_limit`、
+`target_before_entry`、`stop_before_entry`、`price_moved`、`insufficient_margin`、`session_end`。
+
+### `GET /api/v1/paper-trading/transactions` — 餘額的每一筆變動
+
+查詢參數：`session_id`、`limit`、`offset`。最新的在前。每一次模擬成交與每一次資金費率結算各一筆；
+`amount` 全部加起來就是「餘額 − 起始資金」。
+
+每一筆：`sequence`、`time`（那一根撮合 K 線的收盤時間，或資金費率的結算時間）、`kind`（`entry`、出場的原因，或 `funding`）、
+`setup_id`、`symbol`、`contracts`、`price`（已含滑價與點差）、`reference_price`（沒有滑價時的價格）、`is_taker`、
+`fee`、`rate`（資金費率才有）、`amount`（餘額的變化）、`note`。
+
+### `GET /api/v1/paper-trading/equity` — 權益曲線與回撤
+
+查詢參數：`session_id`。最多約 2,000 個點，欄位與回測的 `/equity` 相同
+（`time`、`balance`、`equity`、`equity_low`、`drawdown_pct`）。
+
+---
+
+## 9. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 
 | 分類 | 階段 |
 |---|---|
-| `/api/v1/paper-trading/*` | 7 |
+| 監控、漂移偵測、重新訓練、模型升級與 Rollback | 8 |

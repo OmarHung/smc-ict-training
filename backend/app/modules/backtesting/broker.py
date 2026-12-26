@@ -128,6 +128,51 @@ class _Position:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenPosition:
+    """還沒出場的部位在某一刻的樣子。價格是實際的價格（沒有乘上方向）。"""
+
+    ticket: OrderTicket
+    contracts: float
+    """還沒出場的張數。"""
+    initial_contracts: float
+    entry_price: float
+    entry_time: datetime
+    stop_loss: float
+    """目前的停損（保本或移動停損可能已經移動過它）。"""
+    stop_reason: ExitReason
+    """目前的停損被碰到時的出場原因。"""
+    take_profit: float
+    mark_price: float
+    """這個商品最後一根撮合 K 線的收盤價。"""
+    unrealized_pnl: float
+    """以 `mark_price` 計算、還沒出場的張數的損益；不含之後出場的手續費與滑價。"""
+    initial_risk: float
+    """1R 的金額：進場成交價到最初停損的距離 × 進場的張數。"""
+    funding: float
+    """到目前為止資金費率的淨支出（收到的是負數）。"""
+    fills: tuple[Fill, ...]
+    holding_deadline: datetime
+
+    @property
+    def setup_id(self) -> str:
+        return self.ticket.setup.setup_id
+
+    @property
+    def symbol(self) -> str:
+        return self.ticket.symbol
+
+    @property
+    def direction(self) -> TradeDirection:
+        return self.ticket.direction
+
+
+OrderClosure = tuple[str, str, OrderOutcome]
+"""（Setup 識別碼, 商品, 進場單的結局）。"""
+FundingPayment = tuple[str, str, float, float]
+"""（Setup 識別碼, 商品, 費率, 支付的金額——收到的是負數）。"""
+
+
+@dataclass(frozen=True, slots=True)
 class _FillSize:
     """一張進場單實際成交的張數，以及它為什麼比核准的少。"""
 
@@ -177,6 +222,8 @@ class Broker:
         self._overdue: dict[str, Bar] = {}
         """持倉期限剛到、等這一刻的資金費率結算完才出場的部位（商品 → 到期的那一根 K 線）。"""
         self._closed = 0
+        self._order_closures: list[OrderClosure] = []
+        self._funding_payments: list[FundingPayment] = []
 
     # ---- 帳戶 ----
     def equity(self) -> float:
@@ -219,6 +266,44 @@ class Broker:
             )
         return tuple(items)
 
+    def open_positions(self) -> tuple[OpenPosition, ...]:
+        """持有中的部位（依商品排序），以各商品最後一根撮合 K 線的收盤價計算未實現損益。"""
+        return tuple(self._view(self._positions[symbol]) for symbol in sorted(self._positions))
+
+    def pending_orders(self) -> tuple[OrderTicket, ...]:
+        """還沒成交的進場單（依商品排序）。"""
+        return tuple(self._orders[symbol] for symbol in sorted(self._orders))
+
+    def take_order_closures(self) -> list[OrderClosure]:
+        """上一次呼叫之後有了結局的進場單（成交、取消、過期…），依發生的先後。"""
+        taken, self._order_closures = self._order_closures, []
+        return taken
+
+    def take_funding_payments(self) -> list[FundingPayment]:
+        """上一次呼叫之後的資金費率收付，依發生的先後。"""
+        taken, self._funding_payments = self._funding_payments, []
+        return taken
+
+    def _view(self, position: _Position) -> OpenPosition:
+        symbol, size = position.symbol, self._specs[position.symbol].contract_size
+        mark = self._marks[symbol]
+        return OpenPosition(
+            ticket=position.ticket,
+            contracts=position.contracts,
+            initial_contracts=position.initial_contracts,
+            entry_price=abs(position.entry),
+            entry_time=position.entry_time,
+            stop_loss=abs(position.stop),
+            stop_reason=position.stop_reason,
+            take_profit=abs(position.target),
+            mark_price=mark,
+            unrealized_pnl=(position.sign * mark - position.entry) * position.contracts * size,
+            initial_risk=position.risk * position.initial_contracts * size,
+            funding=position.funding,
+            fills=position.fills,
+            holding_deadline=position.holding_deadline,
+        )
+
     def _margin(self, symbol: str, contracts: float, price: float) -> float:
         return self._specs[symbol].notional(contracts, price) / self._leverage
 
@@ -252,8 +337,13 @@ class Broker:
                 self._drop(symbol, OrderOutcome.EXPIRED)
 
     def _drop(self, symbol: str, outcome: OrderOutcome) -> None:
-        del self._orders[symbol]
+        self._close_order(self._orders[symbol], outcome)
+
+    def _close_order(self, ticket: OrderTicket, outcome: OrderOutcome) -> None:
+        """進場單離開委託簿：成交、取消或過期。每一張單只會有一個結局。"""
+        del self._orders[ticket.symbol]
         self.outcomes[outcome.value] += 1
+        self._order_closures.append((ticket.setup.setup_id, ticket.symbol, outcome))
 
     # ---- 一根撮合 K 線 ----
     def on_bar(self, symbol: str, bar: Bar) -> Trade | None:
@@ -278,6 +368,7 @@ class Broker:
         self.balance -= payment
         self.funding_settlements += 1
         self.funding_paid += payment
+        self._funding_payments.append((position.ticket.setup.setup_id, symbol, rate, payment))
         self._positions[symbol] = replace(position, funding=position.funding + payment)
 
     def close_overdue(self) -> list[Trade]:
@@ -425,10 +516,9 @@ class Broker:
             note = NOTE_RESIZED
         fee = self._fee(symbol, contracts, abs(price), is_taker=is_taker)
         self.balance -= fee
-        self.outcomes[
-            (OrderOutcome.PARTIALLY_FILLED if size.is_partial else OrderOutcome.FILLED).value
-        ] += 1
-        del self._orders[symbol]
+        self._close_order(
+            ticket, OrderOutcome.PARTIALLY_FILLED if size.is_partial else OrderOutcome.FILLED
+        )
         timeframe = ticket.setup.timeframe
         risk = price - levels.stop
         position = _Position(

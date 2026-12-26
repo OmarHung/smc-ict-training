@@ -1,31 +1,46 @@
-"""Celery worker 的行程設定（不需要 broker 或資料庫）。"""
+"""Celery 應用程式的建立：worker 與排程（beat）都從這裡啟動。"""
 
 import pytest
-from celery.signals import worker_process_init
+from pydantic import SecretStr
 
-from app.workers import celery_app as celery_app_module
+from app.core.config import Settings
+from app.core.startup import StartupValidationError
+from app.workers import celery_app as celery_module
 
 pytestmark = pytest.mark.unit
 
 
-class FakeEngine:
-    def __init__(self) -> None:
-        self.disposed: list[bool] = []
+def make_settings(**overrides: object) -> Settings:
+    defaults: dict[str, object] = {
+        "environment": "test",
+        "postgres_password": SecretStr("pw"),
+        "admin_api_key": SecretStr("key"),
+    }
+    return Settings(_env_file=None, **{**defaults, **overrides})  # type: ignore[arg-type]
 
-    def dispose(self, close: bool = True) -> None:
-        self.disposed.append(close)
 
-
-def test_forked_worker_process_drops_the_connections_inherited_from_its_parent(
+def test_worker_and_scheduler_refuse_to_start_when_live_trading_is_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """子行程是 fork 出來的：連線池裡的連線與父行程共用同一個 socket，不可以拿來用。
+    # API 行程在啟動時會拒絕；worker 與排程也不可以在這個設定下執行任何工作
+    monkeypatch.setattr(
+        celery_module, "get_settings", lambda: make_settings(live_trading_enabled=True)
+    )
 
-    `close=False`：只丟掉子行程這一份連線池，不關閉 socket——那條連線還是父行程的。
-    """
-    engine = FakeEngine()
-    monkeypatch.setattr(celery_app_module, "get_engine", lambda: engine)
+    with pytest.raises(StartupValidationError, match="LIVE_TRADING_ENABLED"):
+        celery_module.create_celery_app()
 
-    worker_process_init.send(sender="test-worker-process")
 
-    assert engine.disposed == [False]
+def test_scheduler_starts_without_database_or_admin_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 排程只把訊息送進佇列：它的容器不需要、也沒有資料庫密碼與管理金鑰
+    bare = make_settings(postgres_password=SecretStr(""), admin_api_key=None)
+    monkeypatch.setattr(celery_module, "get_settings", lambda: bare)
+
+    app = celery_module.create_celery_app()
+
+    schedule = app.conf.beat_schedule["paper-trading-tick"]
+    assert schedule["task"] == celery_module.PAPER_TICK_ALL_TASK
+    assert schedule["schedule"] == bare.paper_tick_interval_seconds
+    assert schedule["options"] == {"expires": bare.paper_tick_interval_seconds}
