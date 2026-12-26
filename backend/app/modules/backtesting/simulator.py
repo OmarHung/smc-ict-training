@@ -267,6 +267,13 @@ def _is_marketable(setup: DetectedSetup, entry: float, execution: ExecutionConfi
     return is_limit and sign * setup.reference_price <= sign * entry
 
 
+def is_marketable_entry(
+    setup: DetectedSetup, contract: ContractSpec, execution: ExecutionConfig
+) -> bool:
+    """這個 Setup 的限價進場單，送出時是不是就會立刻成交（吃單）。"""
+    return _is_marketable(setup, entry_plan(setup, contract, execution)[0], execution)
+
+
 def _cost_estimate(execution: ExecutionConfig, *, is_marketable: bool) -> CostEstimate:
     """預估的成本，只用來決定部位大小：停損出場一定是吃單。"""
     taker = execution.taker_fee_pct + execution.taker_slip * PERCENT

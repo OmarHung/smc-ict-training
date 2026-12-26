@@ -204,6 +204,15 @@ def _label_settings(spec: BacktestSpec) -> LabelSettings:
     )
 
 
+def _history_start(spec: BacktestSpec) -> datetime:
+    """歷史統計從哪裡開始：暖機的後半段。
+
+    只用 `start` 之後的話，範圍開頭的 Setup 幾乎沒有歷史，每次都是「沒有證據」。
+    前半段留給結構與指標就緒。統計仍然只看每個 Setup 當下已經有結果的樣本。
+    """
+    return spec.warmup_start + (spec.start - spec.warmup_start) / 2
+
+
 def _valid(found: SymbolSignals) -> list[Signal]:
     return [item for item in found.signals if item.setup.status is SetupStatus.VALID]
 
@@ -221,6 +230,7 @@ def _contexts(
     snapshots: dict[datetime, MarketSnapshot] = record_snapshots(
         source.symbol, series, spec.smc_configs, moments, tick=check
     )
+    history_start = _history_start(spec)
     built = build_symbol(
         source.symbol,
         source.data.series,
@@ -228,7 +238,7 @@ def _contexts(
         configs=spec.smc_configs,
         regime=spec.regime,
         label=_label_settings(spec),
-        start=spec.start,
+        start=history_start,
         end=spec.end,
         funding=source.data.funding,
         tick=check,
@@ -244,6 +254,7 @@ def _contexts(
             signals=found.signals,
             invalidations=invalidations,
             samples=built.samples,
+            history_start=history_start,
             knowledge=reviewer.knowledge,
             predictors=reviewer.predictors,
         )

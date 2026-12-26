@@ -327,3 +327,27 @@ def test_review_never_writes_an_audit_entry_or_a_trade_itself(
 def test_storable_keeps_structure() -> None:
     value = {"a\x00": ["x\x00", 1, None, ("y",)]}
     assert review_run._storable(value) == {"a": ["x", 1, None, ["y"]]}
+
+
+def test_statistics_include_history_from_before_the_range(
+    db_session: Session, bitcoin: TradingSymbol
+) -> None:
+    """範圍開頭的 Setup 也要看得到之前已經有結果的歷史（試跑時樣本是 0～2 筆）。"""
+    base = make_backtest_spec()
+    late = base.end - timedelta(days=1)
+    spec = make_backtest_spec(start=late)
+    record = execute_review(db_session, new_review(db_session, spec))
+
+    calls = db_session.scalars(
+        select(ToolCallRow)
+        .where(ToolCallRow.tool == "get_setup_statistics")
+        .order_by(ToolCallRow.id)
+    ).all()
+    data = [call.result["data"] for call in calls]
+    assert record.setup_count and data
+    starts = {item["history_start"] for item in data}
+    assert starts == {review_run._history_start(spec).isoformat()}
+    assert review_run._history_start(spec) < late
+    # 第一個審查的 Setup 之前，範圍內還沒有任何 Setup：看得到的都是 start 之前的歷史
+    assert data[0]["sample_count"] > 0
+    assert data[0]["filled_count"] > 0

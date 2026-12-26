@@ -6,12 +6,13 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from app.modules.backtesting.config import BacktestSpec
-from app.modules.backtesting.simulator import preview_decision
+from app.modules.backtesting.simulator import is_marketable_entry, preview_decision
 from app.modules.backtesting.types import Invalidation, Signal
 from app.modules.datasets.builder import Sample
 from app.modules.decision.engine import Decision
 from app.modules.knowledge.index import KnowledgeIndex
 from app.modules.risk_management.contract import ContractSpec
+from app.modules.tool_gateway.economics import CostRates, cost_rates
 from app.modules.tool_gateway.snapshot import MarketSnapshot
 
 
@@ -40,6 +41,8 @@ class ReviewContext:
     invalidations: Mapping[str, Invalidation] = field(default_factory=dict)
     samples: Sequence[Sample] = ()
     """有標籤的歷史 Setup；統計只會用在 `as_of` 之前已經有結果的。"""
+    history_start: datetime | None = None
+    """`samples` 從哪一刻開始收集；可以早於回測的 `start`。"""
     knowledge: KnowledgeIndex = field(default_factory=lambda: KnowledgeIndex(()))
     predictors: Mapping[str, SetupPredictor] = field(default_factory=dict)
 
@@ -69,6 +72,12 @@ class ReviewContext:
     def preview(self) -> Decision:
         """用一個全新的帳戶，讓既有的決策引擎與風險引擎評估這個 Setup。"""
         return preview_decision(self.spec, self.contract, self.signal)
+
+    def cost_rates(self) -> CostRates:
+        """這個 Setup 的交易成本，與回測引擎的假設相同。"""
+        setup, execution = self.signal.setup, self.spec.execution
+        is_marketable = is_marketable_entry(setup, self.contract, execution)
+        return cost_rates(execution, is_marketable=is_marketable)
 
     def brief(self) -> dict[str, Any]:
         """放進每個 Agent 對話開頭的背景：要審查什麼、可以查哪些東西。"""

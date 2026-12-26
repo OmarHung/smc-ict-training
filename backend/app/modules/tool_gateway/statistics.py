@@ -16,6 +16,7 @@ from app.core.bootstrap import bootstrap_mean
 from app.core.trading import TradeDirection
 from app.modules.datasets.builder import Sample
 from app.modules.labels.types import LabelResult
+from app.modules.tool_gateway.economics import CostRates, net_r
 
 MIN_FOR_INTERVAL = 10
 MIN_RELIABLE_SAMPLES = 30
@@ -45,14 +46,16 @@ def matured_samples(
     return [sample for sample in samples if matches(sample)]
 
 
-def setup_statistics(samples: Iterable[Sample]) -> dict[str, Any]:
+def setup_statistics(samples: Iterable[Sample], rates: CostRates) -> dict[str, Any]:
     """樣本數、成交比率、各種結果的次數、扣除成本後的平均 R 與它的信賴區間。
 
     算不出來的值是 None，不是 0。
     """
-    labels = [sample.label for sample in samples if sample.label is not None]
-    filled = [label for label in labels if label.realized_r_net is not None]
-    net = np.array([label.realized_r_net for label in filled], dtype=np.float64)
+    known = [(sample.setup, sample.label) for sample in samples if sample.label is not None]
+    labels = [label for _, label in known]
+    filled = [label for label in labels if label.realized_r is not None]
+    results = [net_r(setup, label, rates) for setup, label in known]
+    net = np.array([value for value in results if value is not None], dtype=np.float64)
     wins = sum(1 for label in filled if label.is_win)
     return {
         "sample_count": len(labels),

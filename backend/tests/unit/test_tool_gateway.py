@@ -7,9 +7,11 @@ from typing import Any
 
 import pytest
 
+from app.modules.backtesting.config import EntryOrderType, ExecutionConfig
 from app.modules.backtesting.types import Signal
 from app.modules.knowledge.index import KnowledgeIndex
 from app.modules.tool_gateway.catalog import ROLE_TOOLS, build_gateway, entry_plan_id
+from app.modules.tool_gateway.economics import CostRates, cost_rates, trade_economics
 from app.modules.tool_gateway.gateway import ToolGateway
 from app.modules.tool_gateway.snapshot import BARS_KEPT
 from app.modules.tool_gateway.types import ToolBudget, ToolStatus
@@ -265,3 +267,45 @@ def test_failed_result_has_no_id_the_model_could_cite() -> None:
     result = gateway().call("risk", "get_setups", {})
     assert json.loads(result.to_json())["result_id"] is None
     assert result.to_dict()["result_id"] == result.result_id
+
+
+def test_economics_apply_each_fill_rate() -> None:
+    """停損與停利的淨損益：進場、停損、停利各用自己的費率（數字取自真實試跑的 Setup）。"""
+    rates = CostRates(entry_pct=0.02, stop_exit_pct=0.075, target_exit_pct=0.02)
+    found = trade_economics(78026.0, 77961.0, 78156.3, rates)
+    assert found.gross_reward_risk == pytest.approx(130.3 / 65.0)
+    assert found.net_loss_per_unit == pytest.approx(65.0 + 15.6052 + 58.47075)
+    assert found.net_profit_per_unit == pytest.approx(130.3 - 15.6052 - 15.63126)
+    assert found.break_even_win_rate == pytest.approx(
+        found.net_loss_per_unit / (found.net_loss_per_unit + found.net_profit_per_unit)
+    )
+    assert trade_economics(100.0, 99.9, 100.02, rates).break_even_win_rate is None
+
+
+@pytest.mark.parametrize(
+    ("order", "is_marketable", "entry"),
+    [
+        (EntryOrderType.LIMIT, False, 0.02),
+        (EntryOrderType.LIMIT, True, 0.05),
+        (EntryOrderType.MARKET, False, 0.075),
+    ],
+)
+def test_cost_rates_follow_the_order_type(
+    order: EntryOrderType, is_marketable: bool, entry: float
+) -> None:
+    rates = cost_rates(ExecutionConfig(entry_order=order), is_marketable=is_marketable)
+    assert (rates.entry_pct, rates.stop_exit_pct, rates.target_exit_pct) == pytest.approx(
+        (entry, 0.075, 0.02)
+    )
+
+
+def test_risk_preview_states_the_net_outcome_consistently() -> None:
+    context = make_context()
+    setup_id = context.signal.setup.setup_id
+    arguments = {"setup_id": setup_id, "entry_plan_id": entry_plan_id(setup_id)}
+    preview = ok(build_gateway(context, run_id=RUN_ID).call("risk", "risk_preview", arguments))
+    assert preview["net_reward_risk"] < preview["gross_reward_risk"]
+    # 與風險引擎估計的最大虧損使用同一組成本
+    assert preview["estimated_net_profit_at_target"] / preview[
+        "max_estimated_loss"
+    ] == pytest.approx(preview["net_reward_risk"], rel=1e-6)

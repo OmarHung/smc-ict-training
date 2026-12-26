@@ -14,12 +14,13 @@ from app.core.trading import TradeDirection
 from app.modules.backtesting.simulator import entry_plan
 from app.modules.backtesting.types import Signal
 from app.modules.tool_gateway.context import ReviewContext
+from app.modules.tool_gateway.economics import cost_rates, trade_economics
 from app.modules.tool_gateway.gateway import Tool, ToolGateway
 from app.modules.tool_gateway.snapshot import BARS_KEPT
 from app.modules.tool_gateway.statistics import matured_samples, setup_statistics
 from app.modules.tool_gateway.types import ToolAnswer, ToolBudget, ToolFailure, ToolStatus
 
-CATALOG_VERSION = "2"
+CATALOG_VERSION = "3"
 SINGLE_AGENT = "single_agent"
 _ID_KEYS = frozenset(
     {"event_id", "setup_id", "chunk_id", "source_id", "entry_plan_id", "risk_preview_id"}
@@ -349,9 +350,11 @@ class _Handlers:
                 "setup_type": args.setup_type,
                 "direction": args.direction,
                 "regime": args.regime,
-                **setup_statistics(found),
+                "history_start": self.context.history_start,
+                **setup_statistics(found, cost_rates(self.context.spec.execution)),
             },
-            "只包含這次分析的範圍內、as_of 之前已經有結果的 Setup；是假設性的結果，不是真實成交",
+            "只包含 history_start 之後成立、as_of 之前已經有結果的 Setup；"
+            "是假設性的結果，不是真實成交",
         )
 
     # ---- 風險 ----
@@ -375,6 +378,9 @@ class _Handlers:
             )
         decision = self.context.preview()
         size = decision.size if decision.is_order else None
+        plan = entry_plan(setup, self.context.contract, self.context.spec.execution)
+        economics = trade_economics(*plan, self.context.cost_rates())
+        units = size.notional / plan[0] if size else None
         digest = hashlib.sha256(f"{self.context.snapshot.snapshot_id}|{setup.setup_id}".encode())
         return _answer(
             {
@@ -389,9 +395,17 @@ class _Handlers:
                 "quantity": size.contracts if size else None,
                 "max_estimated_loss": size.risk_amount if size else None,
                 "notional": size.notional if size else None,
+                "estimated_net_profit_at_target": (
+                    units * economics.net_profit_per_unit if units is not None else None
+                ),
+                "gross_reward_risk": economics.gross_reward_risk,
+                "net_reward_risk": economics.net_reward_risk,
+                "break_even_win_rate": economics.break_even_win_rate,
                 "expires_at": setup.expires_at,
             },
             "以一個沒有任何部位的新帳戶計算；實際下單前，風險引擎會用當時的帳戶狀態重新檢查",
+            "淨值已依停損（吃單）與停利（掛單）各自的費率扣除成本，不要再自行加計；不含資金費率、"
+            "分批停利與移動停損。損益兩平勝率假設只有停利與停損兩種結果",
         )
 
 
@@ -460,7 +474,8 @@ def _tools(handlers: _Handlers) -> tuple[Tool, ...]:
         ),
         Tool(
             "risk_preview",
-            "Run the deterministic decision and risk engines for the candidate setup.",
+            "Run the deterministic decision and risk engines for the candidate setup. Includes net "
+            "reward/risk after costs and the break-even win rate.",
             PreviewArgs,
             handlers.risk_preview,
         ),
