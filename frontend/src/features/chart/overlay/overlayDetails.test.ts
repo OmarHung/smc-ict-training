@@ -19,6 +19,7 @@ import {
 } from "@/test/analysisFixtures";
 
 import { describeOverlayItem } from "./overlayDetails";
+import { EVIDENCE_TEXT } from "./patternEvidence";
 
 /** BTC-USDT-SWAP 的 tick size 是 0.1：價格顯示一位小數。 */
 const PRECISION = 1;
@@ -37,6 +38,7 @@ describe("describeOverlayItem", () => {
         { label: "發生時間", value: "2026-12-25 14:00 UTC" },
         { label: "確認時間", value: "2026-12-25 15:00 UTC" },
         { label: "被突破的價位", value: "49,030.0" },
+        { label: "檢驗結果", value: EVIDENCE_TEXT.unproven },
       ],
       basis: [
         { label: "scope", value: "external" },
@@ -108,6 +110,7 @@ describe("describeOverlayItem", () => {
         { label: "發生時間", value: "2026-12-25 13:00 UTC" },
         { label: "確認時間", value: "2026-12-25 15:00 UTC" },
         { label: "價格區間", value: "49,000.0 – 49,020.0" },
+        { label: "檢驗結果", value: EVIDENCE_TEXT.unproven },
       ],
       basis: [
         { label: "with_displacement", value: "否" },

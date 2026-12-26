@@ -12,6 +12,7 @@ import type {
 
 import { formatPrice } from "../chartFormat";
 import type { OverlayItem } from "./overlayItems";
+import { EVIDENCE_TEXT, itemEvidence } from "./patternEvidence";
 import { describeSetup } from "./setupDetails";
 
 /** 明細裡的一項：名稱與已經格式化好的值。 */
@@ -218,12 +219,7 @@ function describeSession(session: TradingSession, precision: number | null): Ove
   };
 }
 
-/**
- * 一個標記的明細：概念名稱、發生與確認的時間、價格、判斷依據與狀態；Setup 另外有事後資訊。
- *
- * @param pricePrecision 價格的小數位數；合約規格還沒同步時為 null，照實顯示後端回傳的數值。
- */
-export function describeOverlayItem(
+function describeItem(
   item: OverlayItem,
   pricePrecision: number | null,
 ): OverlayDetail {
@@ -243,4 +239,21 @@ export function describeOverlayItem(
     case "setup":
       return describeSetup(item.setup, pricePrecision);
   }
+}
+
+/**
+ * 一個標記的明細：概念名稱、發生與確認的時間、價格、判斷依據與狀態；Setup 另外有事後資訊。
+ *
+ * @param pricePrecision 價格的小數位數；合約規格還沒同步時為 null，照實顯示後端回傳的數值。
+ */
+export function describeOverlayItem(
+  item: OverlayItem,
+  pricePrecision: number | null,
+): OverlayDetail {
+  const detail = describeItem(item, pricePrecision);
+  const evidence = itemEvidence(item);
+  if (evidence === null) {
+    return detail;
+  }
+  return { ...detail, rows: [...detail.rows, { label: "檢驗結果", value: EVIDENCE_TEXT[evidence] }] };
 }

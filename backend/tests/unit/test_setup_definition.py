@@ -157,6 +157,7 @@ class TestBuiltinDefinitions:
             "ote_entry",
             "silver_bullet",
             "judas_swing",
+            "displacement_bos",
         }
 
     def test_builtin_definitions_are_keyed_by_their_unique_names(self) -> None:

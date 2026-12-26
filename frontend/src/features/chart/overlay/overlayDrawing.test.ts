@@ -52,6 +52,14 @@ function drawItems(items: readonly OverlayItem[]): OverlayDrawing {
 }
 
 describe("buildOverlayDrawing", () => {
+  test("stars the breaks that passed the historical validation", () => {
+    const structureBreak = { ...BULLISH_BOS, with_displacement: true };
+
+    const { markers } = drawItems([{ kind: "break", layer: "breaks", structureBreak }]);
+
+    expect(markers.map((marker) => marker.text)).toEqual(["BOS ★"]);
+  });
+
   test("draws nothing when there is nothing to draw", () => {
     expect(draw([])).toEqual(EMPTY_OVERLAY_DRAWING);
   });

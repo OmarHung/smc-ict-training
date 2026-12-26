@@ -1,0 +1,18 @@
+{
+  "name": "displacement_bos_4h",
+  "model": "displacement_bos",
+  "version": "1.0.0",
+  "description": "4H：外部結構順勢突破且伴隨 Displacement，突破當根收盤就進場。停損 1 ATR、停利 1.01 ATR（比 1 倍多一點，避免價格取整之後的浮點誤差讓報酬風險比低於 1 而被拒絕）。",
+  "timeframe": "4H",
+  "directions": ["long", "short"],
+  "required": ["break_with_displacement", "risk_reward_ok"],
+  "optional": ["after_sweep", "has_prior_trend"],
+  "exclusions": ["stop_too_wide"],
+  "entry": {"level": 0.0},
+  "stop_loss": {"buffer_atr": 1.0, "buffer_pct": 0.0},
+  "take_profit": {"mode": "risk_multiple", "risk_multiple": 1.01},
+  "invalidation": {"opposite_break": "none"},
+  "min_risk_reward": 1.0,
+  "max_risk_atr": 1.5,
+  "max_age_bars": 1
+}

@@ -34,6 +34,7 @@ MODELS = (
     "ote_entry",
     "silver_bullet",
     "judas_swing",
+    "displacement_bos",
 )
 # 在第幾根 15 分鐘 K 線之後把未來截掉 / 換掉。前四個落在整點（1H K 線剛收盤），
 # 後四個落在一小時的中間：那一小時的 1H K 線還沒收盤，提早看到它就是洩漏

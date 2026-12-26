@@ -1328,6 +1328,7 @@ class TestSetupDefinitions:
                 "ote_entry_1h",
                 "silver_bullet_5m",
                 "judas_swing_15m",
+                "displacement_bos_4h",
             ]
         )
         first = definitions[0]

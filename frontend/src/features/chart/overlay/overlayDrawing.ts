@@ -16,6 +16,7 @@ import {
   resolveSessionSpan,
   resolveZoneSpan,
 } from "./overlaySpans";
+import { breakEvidence } from "./patternEvidence";
 import { drawSetup } from "./setupDrawing";
 
 /** Setup 的三種價位各有一個色調：進場、停損、停利。 */
@@ -89,6 +90,9 @@ const OTE_BAND_ALPHA = 0.1;
 /** 時段的方框只是背景，底色比任何價格區域都淡。 */
 const SESSION_BOX_ALPHA = 0.06;
 
+/** 通過型態檢驗的突破，文字後面加上星號。 */
+const SUPPORTED_MARK = " ★";
+
 const BREAK_TEXT: Record<StructureBreak["kind"], string> = { bos: "BOS", choch: "CHoCH", mss: "MSS" };
 
 const ZONE_STYLE: Record<Zone["kind"], Pick<OverlayRect, "label" | "outline">> = {
@@ -142,12 +146,13 @@ function drawBreak(structureBreak: StructureBreak, lookup: BarLookup): Partial<O
   }
   const { direction, level } = structureBreak;
   const prefix = structureBreak.scope === INTERNAL_SCOPE ? "i" : "";
+  const suffix = breakEvidence(structureBreak) === "supported" ? SUPPORTED_MARK : "";
   const marker: OverlayMarker = {
     time: toEpochSeconds(structureBreak.candle_time),
     position: direction === "bullish" ? "belowBar" : "aboveBar",
     shape: breakShape(structureBreak),
     tone: direction,
-    text: `${prefix}${BREAK_TEXT[structureBreak.kind]}`,
+    text: `${prefix}${BREAK_TEXT[structureBreak.kind]}${suffix}`,
     size: BREAK_MARKER_SIZE,
   };
   const fromIndex = findStartIndex(lookup, structureBreak.level_time) ?? breakIndex;

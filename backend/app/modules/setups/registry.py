@@ -6,6 +6,7 @@
 from app.modules.setups.definition import GENERIC_CONDITIONS, SetupDefinition
 from app.modules.setups.models.base import SetupModel
 from app.modules.setups.models.breaker_retest import BreakerRetest
+from app.modules.setups.models.displacement_bos import DisplacementBos
 from app.modules.setups.models.judas_swing import JudasSwing
 from app.modules.setups.models.order_block_retest import OrderBlockRetest
 from app.modules.setups.models.ote_entry import OteEntry
@@ -14,7 +15,15 @@ from app.modules.setups.models.sweep_mss_fvg import SweepMssFvg
 
 _MODELS: dict[str, type[SetupModel]] = {
     model.name: model
-    for model in (SweepMssFvg, OrderBlockRetest, BreakerRetest, OteEntry, SilverBullet, JudasSwing)
+    for model in (
+        SweepMssFvg,
+        OrderBlockRetest,
+        BreakerRetest,
+        OteEntry,
+        SilverBullet,
+        JudasSwing,
+        DisplacementBos,
+    )
 }
 
 

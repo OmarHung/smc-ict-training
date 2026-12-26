@@ -1,11 +1,11 @@
 # ICT Models 與 Setup Engine
 
-> 本文件說明 **Phase 4 已實作**的 Setup Engine 與六個進場模型。規則引擎本身（Swing、BOS / CHoCH / MSS、
+> 本文件說明 Setup Engine（Phase 4）與七個進場模型。規則引擎本身（Swing、BOS / CHoCH / MSS、
 > Liquidity、Order Block、FVG、Premium / Discount、時段）見 [`SMC_RULES.md`](../concepts/SMC_RULES.md)。
 >
 > 程式位置：`backend/app/modules/setups/`。版本：`SETUP_VERSION = "1.0.0"`。
 
-最後更新：2026-12-26（Phase 4）
+最後更新：2026-12-26（加入 `displacement_bos`）
 
 ---
 
@@ -118,7 +118,7 @@ Setup Engine 把規則引擎輸出的事件（Sweep、MSS、FVG、Order Block…
 需要 ATR 的定義（用到 `buffer_atr`、`max_risk_atr` 或 `min_risk_atr`）在 ATR 還沒有足夠資料時**不會產生 Setup**，
 不用不完整的資料湊數。進場價與停損重疊（風險為 0）的候選也不會成為 Setup。
 
-## 5. 六個模型
+## 5. 七個模型
 
 每個模型是獨立的外掛（`models/*.py`）：自己的核心型態、專屬條件、參數與測試。
 「核心型態」是模型的定義本身，不完整時模型根本不會提出候選；它不在定義檔的條件清單裡。
@@ -187,6 +187,15 @@ Setup Engine 把規則引擎輸出的事件（Sweep、MSS、FVG、Order Block…
   比較的開盤價由 `open_name` 指定）。只和**當天的**開盤價比較：最近一次該開盤的時刻沒有 K 線
   （資料缺漏）時，這個條件不成立，不會改用前一天的開盤價。
 
+### 5.7 帶推動的 BOS（`displacement_bos`）
+
+外部結構順勢突破（BOS）的那根 K 線收盤時成立，不等回測，以收盤價進場。
+
+- 進場區域是一個價位（突破 K 線的收盤價），停損依據也是它，所以停損距離完全由 `stop_loss.buffer_atr` 決定。
+- 專屬條件：`break_with_displacement`、`after_sweep`、`has_prior_trend`。
+- 要用市價進場（`execution.entry_order = "market"`）；用限價單等於等價格回到收盤價，是另一種策略。
+- 規則的由來與驗收標準見 [`PATTERN_VALIDATION.md`](../concepts/PATTERN_VALIDATION.md)。
+
 ## 6. 內建定義
 
 `GET /api/v1/analysis/setup-definitions` 會回傳完整內容。摘要：
@@ -199,13 +208,15 @@ Setup Engine 把規則引擎輸出的事件（Sweep、MSS、FVG、Order Block…
 | `ote_entry_1h` | 1H | 4H | `htf_bias_aligned`、`leg_with_displacement`、`risk_reward_ok` | `entry_already_passed`、`stop_too_wide`（8 ATR） | OTE 中點 | 走勢終點 | 48 根 |
 | `silver_bullet_5m` | 5m | 1H | `htf_bias_aligned`、`risk_reward_ok` | `stop_too_wide`（6 ATR）、`stop_too_tight`（0.5 ATR） | 近端 | 2R | 12 根（或時間窗結束） |
 | `judas_swing_15m` | 15m | 4H | `risk_reward_ok` | `htf_bias_opposed`、`stop_too_tight`（0.3 ATR） | 被掃的價位 | 時段另一端 | 16 根 |
+| `displacement_bos_4h` | 4H | 無 | `break_with_displacement`、`risk_reward_ok` | `stop_too_wide`（1.5 ATR） | 突破 K 線收盤價（市價） | 1.01R | 1 根 |
 
-全部的停損緩衝是 0.1 ATR、`min_risk_reward` 是 1.5、反方向的 MSS 會讓 Setup 提前失效。
+前六個的停損緩衝是 0.1 ATR、`min_risk_reward` 是 1.5、反方向的 MSS 會讓 Setup 提前失效。
+`displacement_bos_4h` 的停損緩衝是 1 ATR、`min_risk_reward` 是 1.0、不提前失效。
 
 ## 7. 真實資料上的觀察（不是績效宣稱）
 
 2026-12-26 以資料庫裡的 OKX BTC-USDT-SWAP、ETH-USDT-SWAP 真實 K 線（成立時間 2026-04-01 至 2026-12-01，
-暖機自 2026-01-01）跑六個內建定義，得到 4,584 個 Setup：
+暖機自 2026-01-01）跑當時的六個內建定義，得到 4,584 個 Setup：
 
 | 定義 | valid | rejected | excluded |
 |---|---|---|---|
