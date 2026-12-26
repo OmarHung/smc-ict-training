@@ -19,7 +19,7 @@ from app.modules.tool_gateway.snapshot import BARS_KEPT
 from app.modules.tool_gateway.statistics import matured_samples, setup_statistics
 from app.modules.tool_gateway.types import ToolAnswer, ToolBudget, ToolFailure, ToolStatus
 
-CATALOG_VERSION = "1"
+CATALOG_VERSION = "2"
 SINGLE_AGENT = "single_agent"
 _ID_KEYS = frozenset(
     {"event_id", "setup_id", "chunk_id", "source_id", "entry_plan_id", "risk_preview_id"}

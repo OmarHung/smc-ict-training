@@ -40,7 +40,7 @@ class StepStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class RunLimits:
-    max_tokens_per_run: int = 400_000
+    max_tokens_per_run: int = 600_000
     max_seconds_per_run: float = 600.0
     max_seconds_per_call: float = 180.0
     max_output_tokens: int = 16_000

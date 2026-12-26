@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from app.adapters.llm.offline import OfflineProvider
-from app.modules.agents.orchestrator import ReviewRecord, review_setup
+from app.modules.agents.orchestrator import SINGLE_AGENT_BUDGET, ReviewRecord, review_setup
 from app.modules.agents.prompts import load_prompts, opening_message
 from app.modules.agents.reports import REPORTS
 from app.modules.agents.runner import RunLimits, StepStatus
@@ -161,7 +161,9 @@ def test_endless_tool_use_is_stopped() -> None:
 
     record = review(Looping())
     assert record.verdict.reason == "single_agent:too_many_turns"
-    assert sum(1 for item in record.tool_calls if item.result.is_ok) <= 6
+    assert (
+        sum(1 for item in record.tool_calls if item.result.is_ok) <= SINGLE_AGENT_BUDGET.per_agent
+    )
 
 
 @pytest.mark.parametrize("status", ["insufficient_data", "abstain"])
@@ -298,3 +300,19 @@ def test_other_agents_reports_are_marked_untrusted() -> None:
     with_reports = [text for text in openings if "<untrusted_reports>" in text]
     assert len(with_reports) == 6
     assert all("<untrusted_reports>" not in request.system for request in provider.requests)
+
+
+def test_wasteful_analysts_cannot_starve_the_risk_and_decision_roles() -> None:
+    """真的 LLM 每個角色都會用掉很多次呼叫（2026-12-26 的試跑因此全部棄權）。"""
+    extra = [ToolCall(f"x{i}", "get_risk_policy", {}) for i in range(4)]
+    record = review(ScriptedProvider(tool_calls=extra), pipeline=MULTI)
+    previews = [call for call in record.tool_calls if call.tool == "risk_preview"]
+    assert {call.role for call in previews} == {"risk", "decision"}
+    assert all(call.result.is_ok for call in previews)
+    assert record.verdict.outcome is Outcome.APPROVE
+
+
+def test_single_agent_has_room_for_the_whole_analysis() -> None:
+    extra = [ToolCall(f"x{i}", "get_risk_policy", {}) for i in range(8)]
+    record = review(ScriptedProvider(tool_calls=extra), pipeline=SINGLE)
+    assert {call.result.status.value for call in record.tool_calls} == {"ok"}

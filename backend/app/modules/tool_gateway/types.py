@@ -66,13 +66,17 @@ class ToolResult:
         }
 
     def to_json(self) -> str:
-        return json.dumps(self.to_dict(), ensure_ascii=False, sort_keys=True)
+        """交給 LLM 的內容。失敗的結果不能當作證據，所以不給識別碼（稽核紀錄裡仍然有）。"""
+        content = {**self.to_dict(), "result_id": self.result_id if self.is_ok else None}
+        return json.dumps(content, ensure_ascii=False, sort_keys=True)
 
 
 @dataclass(frozen=True, slots=True)
 class ToolBudget:
+    """預設讓每個角色都有自己的額度：前面的角色用完次數，不可以讓最後的風險與決策沒得用。"""
+
     per_agent: int = 6
-    per_run: int = 30
+    per_run: int = 48
 
     def __post_init__(self) -> None:
         if not 1 <= self.per_agent <= self.per_run:

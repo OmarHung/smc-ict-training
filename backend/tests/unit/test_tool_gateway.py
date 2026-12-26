@@ -1,5 +1,6 @@
 """Tool Gateway：權限、參數檢查、預算、稽核，以及每個工具的內容。"""
 
+import json
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -10,6 +11,7 @@ from app.modules.backtesting.types import Signal
 from app.modules.knowledge.index import KnowledgeIndex
 from app.modules.tool_gateway.catalog import ROLE_TOOLS, build_gateway, entry_plan_id
 from app.modules.tool_gateway.gateway import ToolGateway
+from app.modules.tool_gateway.snapshot import BARS_KEPT
 from app.modules.tool_gateway.types import ToolBudget, ToolStatus
 from tests.fixtures.agents import RUN_ID, make_context
 from tests.fixtures.dataset_db import BTC, ETH
@@ -238,3 +240,28 @@ def test_models_that_saw_the_future_cannot_be_used() -> None:
     assert (data["tp_probability_given_fill"], data["expected_net_r"]) == (None, 0.6)
     unknown = build_gateway(context, run_id=RUN_ID).call(SINGLE, "predict_setup", arguments)
     assert code(unknown)[1] == "model_not_found"
+
+
+def test_every_role_keeps_its_own_calls_whatever_the_earlier_roles_used() -> None:
+    """前面的角色全部用完次數時，最後的風險與決策仍然要能取得 risk_preview。"""
+    made = gateway()
+    roles = [role for role in ROLE_TOOLS if role != SINGLE]
+    for role in roles:
+        assert made.remaining(role) == ToolBudget().per_agent
+        while made.remaining(role):
+            made.call(role, "get_risk_policy", {})
+
+
+def test_numeric_limits_are_told_to_the_model() -> None:
+    specs = {spec.name: spec for spec in gateway().specs("liquidity")}
+    limit = specs["get_liquidity_events"].input_schema["properties"]["limit"]
+    lookback = specs["get_market_snapshot"].input_schema["properties"]["lookback_bars"]
+    assert limit["description"] == "minimum 1, maximum 20"
+    assert "maximum" not in limit
+    assert lookback["description"] == f"minimum 1, maximum {BARS_KEPT}"
+
+
+def test_failed_result_has_no_id_the_model_could_cite() -> None:
+    result = gateway().call("risk", "get_setups", {})
+    assert json.loads(result.to_json())["result_id"] is None
+    assert result.to_dict()["result_id"] == result.result_id

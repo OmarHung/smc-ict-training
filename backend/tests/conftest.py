@@ -20,6 +20,10 @@ os.environ["MLFLOW_TRACKING_URI"] = ""
 # 測試不可以呼叫真的 LLM，即使 .env 裡設定了供應商與金鑰
 os.environ["LLM_PROVIDER"] = "disabled"
 os.environ["ANTHROPIC_API_KEY"] = ""
+# 價格與截止日同理：.env 的設定不可以影響測試的結果
+for _name in ("INPUT", "OUTPUT", "CACHE_READ", "CACHE_WRITE"):
+    os.environ[f"LLM_PRICE_{_name}"] = ""
+os.environ["LLM_KNOWLEDGE_CUTOFF"] = ""
 
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402

@@ -21,6 +21,8 @@ from app.modules.tool_gateway.catalog import build_gateway
 from app.modules.tool_gateway.context import ReviewContext
 from app.modules.tool_gateway.types import ToolBudget, ToolCallRecord
 
+# 一個 Agent 要做全部角色的事，額度比單一角色多
+SINGLE_AGENT_BUDGET = ToolBudget(per_agent=16, per_run=16)
 RULE_STAGE = frozenset({"setup_rules", "market_conditions", "risk_reward", "stop_loss"})
 
 
@@ -94,7 +96,8 @@ def review_setup(
     if problem is not None:
         return replace(record, verdict=problem, states=(*record.states, RunState.DECIDED))
 
-    gateway = build_gateway(context, run_id=run_id, budget=tool_budget)
+    default = SINGLE_AGENT_BUDGET if pipeline is Pipeline.SINGLE_AGENT else ToolBudget()
+    gateway = build_gateway(context, run_id=run_id, budget=tool_budget or default)
     meter = RunMeter(used)
     runner = AgentRunner(
         provider,
