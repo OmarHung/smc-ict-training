@@ -19,6 +19,11 @@ x-backend-env: &backend-env
   ANALYSIS_TIME_LIMIT_SECONDS: ${ANALYSIS_TIME_LIMIT_SECONDS:-1800}
   DATASET_MAX_BARS: ${DATASET_MAX_BARS:-1500000}
   DATASET_TIME_LIMIT_SECONDS: ${DATASET_TIME_LIMIT_SECONDS:-3600}
+  TRAINING_MAX_SAMPLES: ${TRAINING_MAX_SAMPLES:-200000}
+  TRAINING_TIME_LIMIT_SECONDS: ${TRAINING_TIME_LIMIT_SECONDS:-1800}
+  # 容器之間一律用服務名稱連線；.env 裡的 MLFLOW_TRACKING_URI 是給「本機直接執行後端」用的
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+  MLFLOW_EXPERIMENT_NAME: ${MLFLOW_EXPERIMENT_NAME:-smc-ict-training}
   LIVE_TRADING_ENABLED: "false"
   DATA_DIR: /workspace/data
   ML_DIR: /workspace/ml
@@ -58,6 +63,36 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # 實驗追蹤：每一次訓練的設定、指標與模型檔的副本。
+  # 沒有登入機制，所以只綁定 127.0.0.1；模型與評估報告的正本在 PostgreSQL，這個服務停掉不影響訓練。
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.19.0
+    restart: unless-stopped
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --workers=1
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --artifacts-destination=/mlflow/artifacts
+      # MLflow 會檢查 Host 標頭：worker 以服務名稱連線，瀏覽器以 localhost 連線
+      - --allowed-hosts=mlflow:5000,localhost:*,127.0.0.1:*
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5001}:5000"
+    volumes:
+      - mlflow_data:/mlflow
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3).status == 200 else 1)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
 
   # 一次性工作：套用 migration 並建立初始參考資料，完成後結束。
   migrate:
@@ -155,5 +190,6 @@ services:
 volumes:
   postgres_data:
   redis_data:
+  mlflow_data:
   prometheus_data:
   grafana_data:

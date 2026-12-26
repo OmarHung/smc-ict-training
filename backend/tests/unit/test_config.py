@@ -109,3 +109,37 @@ def test_production_requires_admin_api_key() -> None:
 def test_production_rejects_wildcard_cors() -> None:
     with pytest.raises(StartupValidationError, match="CORS_ORIGINS"):
         validate_settings(make_settings(environment="production", cors_origins=["*"]))
+
+
+class TestTrackingServer:
+    def test_tracking_is_off_unless_a_server_is_configured(self) -> None:
+        assert make_settings().mlflow_uri is None
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_address_means_no_tracking(self, blank: str) -> None:
+        assert make_settings(mlflow_tracking_uri=blank).mlflow_uri is None
+
+    def test_configured_address_is_used_without_surrounding_spaces(self) -> None:
+        settings = make_settings(mlflow_tracking_uri=" http://mlflow:5000 ")
+
+        assert settings.mlflow_uri == "http://mlflow:5000"
+
+    def test_address_with_credentials_is_never_exposed(self) -> None:
+        settings = make_settings(mlflow_tracking_uri="https://user:track-secret@mlflow.internal")
+
+        exposed = repr(settings) + str(settings.model_dump()) + settings.model_dump_json()
+
+        assert "track-secret" not in exposed
+        assert settings.mlflow_uri == "https://user:track-secret@mlflow.internal"
+
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"training_time_limit_seconds": 0},
+            {"training_max_samples": 0},
+            {"mlflow_experiment_name": ""},
+        ],
+    )
+    def test_training_limits_must_be_positive(self, invalid: dict[str, object]) -> None:
+        with pytest.raises(ValueError):
+            make_settings(**invalid)

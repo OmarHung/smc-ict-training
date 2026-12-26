@@ -8,9 +8,6 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TypeVar
-
-T = TypeVar("T")
 
 
 class BlockingRateLimiter:
@@ -63,7 +60,7 @@ class RetryPolicy:
         return delay
 
 
-def call_with_retry(
+def call_with_retry[T](
     func: Callable[[], T],
     policy: RetryPolicy,
     is_retryable: Callable[[Exception], bool],

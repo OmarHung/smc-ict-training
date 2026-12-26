@@ -26,6 +26,7 @@ def create_celery_app() -> Celery:
             "app.workers.market_tasks",
             "app.workers.analysis_tasks",
             "app.workers.dataset_tasks",
+            "app.workers.training_tasks",
         ],
     )
     app.conf.update(

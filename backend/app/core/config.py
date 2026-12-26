@@ -76,6 +76,16 @@ class Settings(BaseSettings):
     # 單次建置最多可以執行幾秒；超過時會停止並標記為失敗，不留下任何內容
     dataset_time_limit_seconds: int = Field(default=3600, ge=1)
 
+    # ---- 模型訓練 ----
+    # 單次訓練最多可以執行幾秒；超過時會停止並標記為失敗，不留下任何模型
+    training_time_limit_seconds: int = Field(default=1800, ge=1)
+    # 單次訓練最多讀取幾筆樣本（整個資料集版本，含沒有成交的）
+    training_max_samples: int = Field(default=200_000, ge=1)
+    # MLflow 追蹤伺服器的網址；沒有設定時不記錄（訓練與模型登錄照常運作）。
+    # 網址可能內含帳號密碼，以 SecretStr 保存
+    mlflow_tracking_uri: SecretStr | None = None
+    mlflow_experiment_name: str = Field(default="smc-ict-training", min_length=1, max_length=200)
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 
@@ -101,6 +111,13 @@ class Settings(BaseSettings):
             f"postgresql+psycopg://{self.postgres_user}:{password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
+
+    @property
+    def mlflow_uri(self) -> str | None:
+        """追蹤伺服器的網址；沒有設定（或是空字串）時是 `None`。"""
+        if self.mlflow_tracking_uri is None:
+            return None
+        return self.mlflow_tracking_uri.get_secret_value().strip() or None
 
     @property
     def redis_dsn(self) -> str:

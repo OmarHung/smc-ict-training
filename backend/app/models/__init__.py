@@ -34,6 +34,13 @@ from app.models.market import (
 )
 from app.models.reference import Exchange, TradingSymbol
 from app.models.system import AuditLog, SystemEvent
+from app.models.training import (
+    ModelArtifact,
+    ModelEvaluation,
+    ModelRecord,
+    PredictionRecord,
+    TrainingJob,
+)
 
 __all__ = [
     "AnalysisRun",
@@ -54,13 +61,18 @@ __all__ = [
     "LiquidityZoneRecord",
     "MarketCandle",
     "MarketStructureRecord",
+    "ModelArtifact",
+    "ModelEvaluation",
+    "ModelRecord",
     "OpenInterestRecord",
     "OpeningPriceRecord",
     "OrderBlockRecord",
     "OrderBookSnapshotRecord",
+    "PredictionRecord",
     "PremiumDiscountZoneRecord",
     "SwingPointRecord",
     "SystemEvent",
     "TradingSessionRecord",
     "TradingSymbol",
+    "TrainingJob",
 ]

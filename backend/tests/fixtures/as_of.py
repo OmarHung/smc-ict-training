@@ -9,17 +9,14 @@
 import bisect
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import TypeVar
 
 from app.modules.datasets.regime import Regime, RegimeConfig, RegimeTracker
 from app.modules.smc.config import SmcConfig
 from app.modules.smc.engine import SmcEngine
 from app.modules.smc.types import Bar, Direction, Scope
 
-StateT = TypeVar("StateT")
 
-
-def _as_of(
+def _as_of[StateT](
     bars: Sequence[Bar], states: Sequence[StateT], initial: StateT
 ) -> Callable[[datetime], StateT]:
     closes = [bar.close_time for bar in bars]

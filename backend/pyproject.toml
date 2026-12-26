@@ -2,7 +2,7 @@
 name = "smc-ict-platform"
 version = "0.1.0"
 description = "SMC / ICT AI Trading Research & Training Platform — backend"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
@@ -16,6 +16,13 @@ dependencies = [
     "httpx>=0.28",
     "packaging>=24",
     "polars>=2.2.0",
+    "numpy>=2.5",
+    "scikit-learn>=1.10",
+    "lightgbm>=4.7",
+    "xgboost>=3.5",
+    "shap>=0.54",
+    "mlflow-skinny>=3.19",
+    "joblib>=1.6",
 ]
 
 [dependency-groups]
@@ -51,7 +58,7 @@ concurrency = ["greenlet", "thread"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
 # import 排序交給 isort、格式化交給 black；ruff 只負責 lint。
@@ -65,7 +72,7 @@ ignore = [
 
 [tool.black]
 line-length = 100
-target-version = ["py311"]
+target-version = ["py312"]
 
 [tool.isort]
 profile = "black"

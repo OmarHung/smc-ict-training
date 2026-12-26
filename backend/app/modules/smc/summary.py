@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 from app.modules.smc.config import PremiumDiscountConfig
 from app.modules.smc.premium_discount import PriceZone, is_in_ote, price_zone, range_position
@@ -33,7 +33,6 @@ from app.modules.smc.types import (
     ZoneStatus,
 )
 
-T = TypeVar("T")
 SweepType = Literal["BSL", "SSL"]
 _SWEEP_TYPE: dict[LiquiditySide, SweepType] = {
     LiquiditySide.BUY_SIDE: "BSL",
@@ -120,7 +119,7 @@ def _structure_label(activity: RecentActivity) -> str | None:
     return f"{high.value}_{low.value}"
 
 
-def _recent(seen: tuple[int, T] | None, current: int, lookback: int) -> T | None:
+def _recent[T](seen: tuple[int, T] | None, current: int, lookback: int) -> T | None:
     """這根（含）往回 `lookback` 根之內發生的才算。"""
     if seen is None or current - seen[0] >= lookback:
         return None

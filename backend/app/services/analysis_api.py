@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 from fastapi import status
 from sqlalchemy import select
@@ -73,11 +73,8 @@ NO_COMPLETED_ANALYSIS = {"reason": "NO_COMPLETED_ANALYSIS"}
 UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-T = TypeVar("T")
-
-
 @dataclass(frozen=True, slots=True)
-class Page(Generic[T]):
+class Page[T]:
     """一次結果查詢的內容，以及它有沒有被筆數上限截斷。"""
 
     data: T

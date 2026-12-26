@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,11 +34,9 @@ MAX_ERROR_MESSAGE_LENGTH = 1000
 _FINISHED = frozenset({JobStatus.SUCCEEDED.value, JobStatus.FAILED.value})
 INTERNAL_ERROR_MESSAGE = "內部錯誤，詳細內容請查看 worker 日誌"
 
-JobT = TypeVar("JobT")
-
 
 @dataclass(frozen=True, slots=True)
-class JobKind(Generic[JobT]):
+class JobKind[JobT]:
     """一種背景工作：它的紀錄存在哪個資料表，以及各種情況要用哪個例外回報。
 
     `model` 必須有 `id`、`status`、`attempts`、`started_at`、`finished_at`、`error_message`、
@@ -68,7 +66,7 @@ def _exclusive(session: Session, kind: JobKind[Any], job_id: uuid.UUID) -> Itera
         raise kind.already_running(f"{kind.noun} {job_id} 正在執行中") from exc
 
 
-def run_job(
+def run_job[JobT](
     session: Session,
     kind: JobKind[JobT],
     job_id: uuid.UUID,
@@ -93,7 +91,7 @@ def run_job(
         return job
 
 
-def _run_locked(
+def _run_locked[JobT](
     session: Session, kind: JobKind[JobT], job: JobT, execute: Callable[[JobT, float], None]
 ) -> None:
     record: Any = job

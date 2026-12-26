@@ -1,13 +1,11 @@
 """統一的 API 回應格式（envelope）。"""
 
 from datetime import datetime
-from typing import Annotated, Any, Generic, TypeVar
+from typing import Annotated, Any
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel
 
 from app.core.timeframes import UNSUPPORTED_TIME_MESSAGE, is_supported_time
-
-T = TypeVar("T")
 
 # 標的與交易所代碼只接受一般的識別字元。這些字串會進入資料庫查詢與日誌，
 # 控制字元（例如 NUL）在這裡就要擋下，不可以一路傳到資料庫才出錯。
@@ -48,7 +46,7 @@ class ErrorInfo(BaseModel):
     details: Any | None = None
 
 
-class ApiResponse(BaseModel, Generic[T]):
+class ApiResponse[T](BaseModel):
     """所有 endpoint 都回傳這個結構，前端只需要一種解析方式。"""
 
     success: bool = True
@@ -57,7 +55,7 @@ class ApiResponse(BaseModel, Generic[T]):
     meta: dict[str, Any] | None = None
 
 
-def ok(data: T, meta: dict[str, Any] | None = None) -> ApiResponse[T]:
+def ok[T](data: T, meta: dict[str, Any] | None = None) -> ApiResponse[T]:
     return ApiResponse[T](success=True, data=data, meta=meta)
 
 
