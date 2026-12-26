@@ -40,6 +40,7 @@ class ReviewSetOut(BaseModel):
     id: uuid.UUID
     status: str
     name: str
+    account_id: uuid.UUID | None = Field(description="旁觀的模擬帳戶；歷史範圍的審查是空值")
     spec_fingerprint: str
     pipeline: str
     disabled_sources: list[str]

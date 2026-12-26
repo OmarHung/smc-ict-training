@@ -66,7 +66,7 @@ flowchart LR
 | `frontend` | 管理介面；同時是瀏覽器與後端之間的 proxy | 管理金鑰只存在 server-side 環境變數 |
 | `backend` | 版本化 REST API；只做查詢與派送工作，不執行耗時運算 | async SQLAlchemy；不載入 scikit-learn、XGBoost、LightGBM、SHAP、MLflow |
 | `worker` | 所有耗時工作：資料同步、分析、資料集、訓練、回測、模擬交易的處理 | sync SQLAlchemy |
-| `scheduler` | Celery beat：每隔 `PAPER_TICK_INTERVAL_SECONDS` 把 `paper_trading.tick_all` 送進佇列 | 只送出工作，不執行任何運算、不連資料庫；只能有一個 |
+| `scheduler` | Celery beat：每隔 `PAPER_TICK_INTERVAL_SECONDS` 把 `paper_trading.tick_all`、每隔 `OBSERVATION_INTERVAL_SECONDS` 把 `agents.observe_all` 送進佇列 | 只送出工作，不執行任何運算、不連資料庫；只能有一個 |
 | `migrate` | 套用 migration、建立初始參考資料後結束 | `backend` / `worker` 等它成功才啟動 |
 | `postgres` | 唯一的事實來源（source of truth） | named volume |
 | `redis` | Celery broker / result backend、快取 | |
@@ -827,7 +827,7 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 
 模擬交易的八張表已在 Phase 7 建立：`trading_strategies`、`strategy_versions`、`trading_accounts`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`，以及比原本的規劃多的一張 `trading_equity_points`（每個時刻的餘額與權益）。
 
-V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立。
+V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立；0011 讓審查可以跟著一個模擬帳戶（旁觀）。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|

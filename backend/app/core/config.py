@@ -134,6 +134,8 @@ class Settings(BaseSettings):
     # 一次反思最多可以要求多少 token、同時最多幾個
     reflection_max_total_tokens: int = Field(default=300_000, ge=1)
     reflection_max_active_jobs: int = Field(default=2, ge=1)
+    # 每隔幾秒檢查一次被旁觀的模擬帳戶有沒有新的 Setup（沒有就不呼叫 LLM）
+    observation_interval_seconds: int = Field(default=300, ge=30)
     # 一次 LLM 評估最多可以要求多少 token（同時只能有一份）
     evaluation_max_total_tokens: int = Field(default=5_000_000, ge=1)
 

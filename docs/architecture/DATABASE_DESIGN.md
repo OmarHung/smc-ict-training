@@ -1466,6 +1466,16 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 `llm_review_sets` 另外加上 `disabled_sources`（JSONB，預設 `[]`）：審查關掉的資料來源（`knowledge`、`memory`）。
 降級到 0009 時，有評估或關掉來源的審查就會停下來：少了這個欄位，它們看起來會和完整的審查一樣。
 
+### 3.42 V2：LLM 旁觀模擬交易（migration 0011）
+
+旁觀沿用審查的資料表（`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`），只多一個欄位：
+`llm_review_sets.account_id`（NULL，FK `trading_accounts` **RESTRICT**）；歷史範圍的審查是 NULL。
+
+- `status` 是 `observing` / `stopped` / `failed`，不會是 `succeeded`，所以回測不能引用旁觀。
+- partial unique index `uq_llm_review_sets_observing_account`：一個帳戶同時只有一份 `observing`。
+- `started_at` 是旁觀開始的時刻：只判斷之後才成立的 Setup。沒有趕上的是 `agent_runs.reason = observation_missed`。
+- 降級到 0010 時，有任何旁觀就會停下來。
+
 ---
 
 ## 4. 資料保留政策

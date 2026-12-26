@@ -157,6 +157,12 @@ async def retry_review(
     record = await db.scalar(stmt)
     if record is None:
         raise NotFoundError(f"找不到審查 {review_set_id}")
+    if record.account_id is not None:
+        raise AppError(
+            "REVIEW_IS_OBSERVATION",
+            "這是模擬交易的旁觀，請用 /agents/observations 操作",
+            status_code=409,
+        )
     if record.status == JobStatus.SUCCEEDED.value:
         raise AppError(
             "REVIEW_ALREADY_SUCCEEDED", f"審查 {review_set_id} 已經完成", status_code=409

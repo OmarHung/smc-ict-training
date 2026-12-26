@@ -61,6 +61,8 @@
 | 409 | `REVIEWS_NOT_COMPARABLE` | 要比較的審查還沒完成、重複，或設定、行情資料的版本不同 |
 | 409 | `EVALUATION_ALREADY_SUCCEEDED` | 要接著做的 LLM 評估已經完成 |
 | 429 | `EVALUATION_IN_PROGRESS` | 已經有一份 LLM 評估在進行（同時只能有一份） |
+| 409 | `OBSERVATION_CONFLICT` | 旁觀不能這樣操作（帳戶不在進行中、已經有旁觀、已經停止…），`message` 說明原因 |
+| 409 | `REVIEW_IS_OBSERVATION` | 對旁觀使用了一般審查的 retry；請改用 `/agents/observations` |
 | 409 | `KNOWLEDGE_REJECTED` | 知識來源不能這樣操作（同一版本已匯入、已撤回、不是等待審核…），`message` 說明原因 |
 | 422 | `REVIEW_SET_NOT_FOUND` / `REVIEW_SET_NOT_USABLE` | 回測引用的審查不存在 / 還沒完成，或是針對另一份設定做的 |
 | 409 | `REFLECTION_CONFLICT` | 這個案例已經有進行中的反思，或反思目前的狀態不能做這個動作 |
@@ -101,7 +103,8 @@
 `POST /api/v1/backtests/{job_id}/retry`、`POST /api/v1/paper-trading/start`、
 `POST /api/v1/paper-trading/stop`、`POST /api/v1/agents/review-sets`、
 `POST /api/v1/agents/review-sets/{id}/retry`、`POST /api/v1/agents/evaluations`、
-`POST /api/v1/agents/evaluations/{id}/retry`、`POST /api/v1/knowledge/sources`、
+`POST /api/v1/agents/evaluations/{id}/retry`、`POST /api/v1/agents/observations`、
+`POST /api/v1/agents/observations/{id}/stop`、`…/resume`、`POST /api/v1/knowledge/sources`、
 `POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`、
 `POST /api/v1/memory/episodes/{id}/reflections`、
 `POST /api/v1/memory/reflections/{id}/retry`、`…/approve`、`…/reject`、`…/revoke`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
@@ -1929,6 +1932,9 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 | `POST /api/v1/agents/evaluations` 🔒 | 用固定的題庫測目前的 LLM：`name`、`pipeline`（預設 `single_agent`）、`repeats`（1～5，預設 1）、`max_total_tokens`（預設 1,000,000）。回 202。**使用真正的 LLM 會產生費用** |
 | `POST /api/v1/agents/evaluations/{id}/retry` 🔒 | 接著做沒有完成的評估；做完的題目不會再問一次 |
 | `GET /api/v1/agents/evaluations`、`/{id}` | 清單（`limit`）；單一評估的總結（`summary.verdict` = `passed` / `failed` / `incomplete`）與每一題的紀錄 |
+| `POST /api/v1/agents/observations` 🔒 | 請 LLM 旁觀一個進行中的模擬交易：`account_id`、`name`、`pipeline`（預設 `single_agent`）、`disabled_sources`、`max_setups`（預設 100）、`max_total_tokens`（預設 3,000,000）。回 201。不影響帳戶。**使用真正的 LLM 時，之後每個新的 Setup 都會產生費用**，直到停止、帳戶結束或用完上限 |
+| `POST /api/v1/agents/observations/{id}/stop`、`/resume` 🔒 | 停止（不能恢復）；恢復 `failed` 的旁觀（停下來的期間到期的 Setup 記成錯過） |
+| `GET /api/v1/agents/observations`、`/{id}` | 清單（`limit`）；單一旁觀的進度、`missed_count` 與成績（`trading`：聽 LLM 的和全部照做、全部不做比較）。每一筆判斷用 `/agents/review-sets/{id}/runs` 查 |
 | `POST /api/v1/knowledge/sources` 🔒 | 匯入一份 Markdown，狀態是 `pending`；`findings` 列出清理掉的可疑內容 |
 | `POST /api/v1/knowledge/sources/{id}/approve` 🔒 | 核准之後才檢索得到 |
 | `POST /api/v1/knowledge/sources/{id}/revoke` 🔒 | 不再被檢索；紀錄保留 |

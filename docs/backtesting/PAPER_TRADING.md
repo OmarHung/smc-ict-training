@@ -362,6 +362,8 @@ K 線不會觸發它。涵蓋的欄位：
   送進佇列；`worker` 執行它，依序處理每一個進行中的帳戶。**兩個服務都要在執行**，模擬交易才會前進。
 - 排不到的那一輪會被丟掉（`expires`）：worker 停了一陣子再起來時，不會一口氣補跑積下來的每一輪——
   一輪就會把行情補齊、把帳戶算到現在。
+- LLM 旁觀（`agents.observe_all`）是另一個工作，只讀取帳戶、不寫入；它失敗或很慢都不會改變帳戶。
+  說明見 [`LLM_EVALUATION.md`](../training/LLM_EVALUATION.md)。它會佔用一個 worker 行程，直到 LLM 回答完。
 - 一個帳戶出問題不會擋住其他帳戶。一輪的時間用完（`PAPER_TICK_TIME_LIMIT_SECONDS`）時，
   剩下的帳戶留給下一輪；每一輪從最久沒有處理的帳戶開始，不會每次都是同一個被擠掉。
 - `scheduler` 只把訊息送進 Redis，不連資料庫也不呼叫 API：它的容器只拿得到 Redis 的位址與
@@ -507,7 +509,8 @@ K 線數量增加（暖機的 90 天是固定的部分）。
 - **停止**：還沒處理過任何一根 K 線的帳戶停止之後是 `stopped / requested`、`as_of` 是空值、沒有留下任何紀錄；
   對已經停止的帳戶再停止一次得到 409 `PAPER_SESSION_NOT_ACTIVE`。
 - **稽核紀錄**：4 次開始、4 次停止，各有一筆。
-- **排程容器**只拿到 `ENVIRONMENT`、`LOG_LEVEL`、`REDIS_URL`、`PAPER_TICK_INTERVAL_SECONDS`、`LIVE_TRADING_ENABLED`，
+- **排程容器**只拿到 `ENVIRONMENT`、`LOG_LEVEL`、`REDIS_URL`、`PAPER_TICK_INTERVAL_SECONDS`、`LIVE_TRADING_ENABLED`
+  （之後另外加了 `OBSERVATION_INTERVAL_SECONDS`），
   沒有資料庫密碼與管理金鑰，照常每分鐘送出一輪。
 - **績效報告**：持有部位、還沒有交易出場時，期末權益等於帳戶快照的權益，提醒寫的是「沒有任何已經出場的交易」。
 - **頁面**（瀏覽器實際操作）：帳戶清單、開始表單（空白送出會顯示驗證訊息、不送請求）、停止的確認流程

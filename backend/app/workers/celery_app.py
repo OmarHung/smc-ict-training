@@ -17,6 +17,8 @@ VISIBILITY_TIMEOUT_SECONDS = 12 * 60 * 60
 # 與 `services/paper_sessions.py` 的 TICK_ALL_TASK 相同（有測試確認）；寫在這裡是為了不讓
 # 建立 Celery 應用程式時就載入服務層
 PAPER_TICK_ALL_TASK = "paper_trading.tick_all"
+# 與 `services/observations.py` 的 OBSERVE_ALL_TASK 相同（有測試確認）
+OBSERVE_ALL_TASK = "agents.observe_all"
 
 
 def create_celery_app() -> Celery:
@@ -39,6 +41,7 @@ def create_celery_app() -> Celery:
             "app.workers.review_tasks",
             "app.workers.reflection_tasks",
             "app.workers.evaluation_tasks",
+            "app.workers.observation_tasks",
         ],
     )
     app.conf.update(
@@ -66,7 +69,13 @@ def create_celery_app() -> Celery:
                 "task": PAPER_TICK_ALL_TASK,
                 "schedule": settings.paper_tick_interval_seconds,
                 "options": {"expires": settings.paper_tick_interval_seconds},
-            }
+            },
+            # 有沒有要請 LLM 旁觀的新 Setup；沒有進行中的旁觀時什麼都不做
+            "observe-paper-trading": {
+                "task": OBSERVE_ALL_TASK,
+                "schedule": settings.observation_interval_seconds,
+                "options": {"expires": settings.observation_interval_seconds},
+            },
         },
     )
     return app

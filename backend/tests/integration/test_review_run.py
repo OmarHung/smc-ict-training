@@ -351,8 +351,8 @@ def test_statistics_include_history_from_before_the_range(
     data = [call.result["data"] for call in calls]
     assert record.setup_count and data
     starts = {item["history_start"] for item in data}
-    assert starts == {review_run._history_start(spec).isoformat()}
-    assert review_run._history_start(spec) < late
+    assert starts == {review_run.history_start(spec).isoformat()}
+    assert review_run.history_start(spec) < late
     # 第一個審查的 Setup 之前，範圍內還沒有任何 Setup：看得到的都是 start 之前的歷史
     assert data[0]["sample_count"] > 0
     assert data[0]["filled_count"] > 0

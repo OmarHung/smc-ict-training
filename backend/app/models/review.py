@@ -46,6 +46,13 @@ class ReviewSet(Base):
     __table_args__ = (
         Index("ix_llm_review_sets_status_created", "status", "created_at"),
         CheckConstraint("pipeline IN ('multi_agent', 'single_agent')", name="pipeline_known"),
+        # 一個模擬帳戶同時只有一個旁觀
+        Index(
+            "uq_llm_review_sets_observing_account",
+            "account_id",
+            unique=True,
+            postgresql_where=text("status = 'observing'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -58,6 +65,11 @@ class ReviewSet(Base):
     # 關掉的資料來源（knowledge、memory），用來比較它們有沒有幫助
     disabled_sources: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+
+    # 旁觀一個模擬帳戶（見 services/observation_run.py）；對歷史範圍的審查是 NULL
+    account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("trading_accounts.id", ondelete="RESTRICT")
     )
 
     # ---- 誰回答的 ----
