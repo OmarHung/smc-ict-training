@@ -19,7 +19,7 @@
 | 3 | SMC / ICT Rule Engine | ✅ 已完成並驗證（規則引擎、分析 API、分析頁、K 線圖疊加） |
 | 4 | Setup & Dataset Engine | ✅ 已完成並驗證（Setup 引擎與六個模型、特徵、標籤、資料集、資料集頁、K 線圖的 Setup 圖層） |
 | 5 | ML Training | ✅ 已完成並驗證（訓練流程、評估與校準、SHAP、模型登錄與啟用檢查、MLflow、模型訓練頁）；真實資料上沒有模型通過啟用檢查 |
-| 6 | Backtesting | ⬜ 尚未開始 |
+| 6 | Backtesting | ✅ 已完成並驗證（事件驅動回測、決策引擎、風險引擎、績效報告、純規則與 AI 過濾的比較、回測頁）；真實資料上純規則策略扣除成本後是虧損的，沒有模型被證明能改善它 |
 | 7 | Paper Trading | ⬜ 尚未開始 |
 | 8 | Continuous Learning & Monitoring | ⬜ 尚未開始 |
 
@@ -46,14 +46,31 @@
 - 登錄模型版本、查看評估報告與每筆 Setup 的預測；模型要通過啟用檢查才能設為使用中（沒有略過的方法）。
 - 在前端建立訓練工作、看進度、比較各模型版本在測試集上的數字、查看評估報告（校準曲線、與基準的比較、
   模型解釋、預測、來源），並啟用或停用模型；啟用被拒絕時列出每一項沒有通過的檢查與原因。
+- 對指定的標的、日期範圍與 Setup 定義執行**可重現的事件驅動回測**：限價 / 市價 / 觸價進場、停損、停利、
+  分批停利、保本、移動停損、持倉期限、掛單過期；手續費、滑價、點差、資金費率；部位大小、槓桿、合約面值與
+  數量精度。**回測一定包含交易成本**（設成 0 會被拒絕），一根 K 線之內先後不明的地方往不利的方向判定
+  （例外：保本與移動停損每根撮合 K 線收盤才更新，對即時移動的停損而言偏樂觀；預設不啟用，啟用時報告會計數並提醒），
+  並有測試驗證不使用未來資料。
+- 每一筆交易先通過**決策引擎**（規則 → 市場條件 → 風報比 → 停損 → 模型門檻 → 部位大小 → 風險限制），
+  風險限制由**獨立的風險引擎**強制執行（單日虧損、最大回撤、持倉數、總曝險、槓桿、連續虧損、相關部位）。
+  模型只能否決交易，不能促成交易。
+- 查看績效報告（報酬、勝率與信賴區間、獲利因子、平均 R、最大回撤、Sharpe / Sortino / Calmar、成本拆解、
+  多空 / 時段 / 月份 / 定義等分組）、權益曲線與回撤、逐筆交易與每一次成交、進場當下的依據。
+- 比較**純規則策略**與**規則 + AI 過濾**：結論只根據模型沒看過的期間（樣本外），附信賴區間；
+  包含樣本內交易的績效會被明確標示為高估，不會被呈現成成果。
+- 在前端建立回測、看進度、並排比較各策略、切換策略查看報告 / 權益曲線 / 交易明細 / 分組績效。
 
-**目前還不能做的事**：回測、Paper Trading（Phase 6–8）；即時的 Setup 偵測與即時預測
+**目前還不能做的事**：Paper Trading 與持續學習（Phase 7–8）；即時的 Setup 偵測與即時預測
 （「使用中的模型」目前只是標記，還沒有流程使用它）；超參數搜尋、Deep Learning；
-SMT Divergence、Power of Three、Turtle Soup 等其餘的 ICT 模型。
+SMT Divergence、Power of Three、Turtle Soup 等其餘的 ICT 模型；回測的參數最佳化與強制平倉模擬。
 **資料集的統計是標籤的出現頻率，不是策略績效**：在目前的真實資料上，六個內建定義扣除成本後的平均結果都是負的
 （見 [LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md) 第 8 節）。它們是研究的起點，**沒有經過獲利能力的驗證**。
 **目前沒有任何模型通過啟用檢查**：在真實資料上訓練的七個模型，測試集上都沒有證據比基準好
 （見 [ML_TRAINING.md](docs/training/ML_TRAINING.md) 第 13 節）。模型的輸出是機率與預期值，不是交易建議。
+**回測的結果是虧損**：2026-01-15 ～ 2026-12-25、BTC 與 ETH、六個內建定義、預設成本，純規則策略 144 筆交易、
+報酬率 −13.98%（未扣成本 +4.09%），並在四月底觸發最大回撤限制；在模型沒看過的期間，三個模型的挑選都
+「看不出差別」（見 [BACKTESTING.md](docs/backtesting/BACKTESTING.md) 第 12 節）。
+回測引擎交付的是可以如實量測策略的工具，**不是有效的策略**。
 **永遠不會做的事**：實盤下單。系統沒有任何下單程式碼，也不需要交易所的 API Key。
 
 詳細任務、驗收標準與驗證紀錄見 [docs/DEVELOPMENT_ROADMAP.md](docs/DEVELOPMENT_ROADMAP.md)。
@@ -259,7 +276,9 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [FEATURE_ENGINEERING.md](docs/training/FEATURE_ENGINEERING.md) | 特徵清單、計算原則、已知限制 |
 | [LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md) | Triple Barrier 標籤的判定規則、資料集的切分 / 權重 / 品質檢查、真實資料上的結果 |
 | [ML_TRAINING.md](docs/training/ML_TRAINING.md) | 模型、校準、評估指標與基準、SHAP、啟用檢查、MLflow、真實資料上的結果、限制 |
+| [BACKTESTING.md](docs/backtesting/BACKTESTING.md) | 回測的流程、事件順序、撮合規則、成本、績效指標、與基準的比較、真實資料上的結果、限制 |
+| [RISK_MANAGEMENT.md](docs/backtesting/RISK_MANAGEMENT.md) | 決策流程、合約規格、部位大小、風險限制、限制 |
 | [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) | 安裝、設定、操作、備份 |
 
 以下文件會在對應功能實作時建立（**目前不存在**，不建立空白文件）：
-`BACKTESTING.md`、`RISK_MANAGEMENT.md`、`PAPER_TRADING.md`。
+`PAPER_TRADING.md`。

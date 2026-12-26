@@ -22,6 +22,10 @@ export const PROXY_ERRORS = {
     status: 500,
     message: "前端伺服器的 BACKEND_INTERNAL_URL 設定無效。",
   },
+  INVALID_HOST: {
+    status: 400,
+    message: "不接受這個 Host 的請求。",
+  },
   CROSS_SITE_REQUEST_BLOCKED: {
     status: 403,
     message: "已拒絕來自其他網站的寫入請求。",

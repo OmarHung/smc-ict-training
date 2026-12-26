@@ -107,7 +107,9 @@ def _to_base_volume(
             f"{symbol.symbol} 的合約面值以 {currency or '未知幣別'} 計價，不是 base asset "
             f"{symbol.base_asset}：張數 × 面值不是 base asset 數量，不支援這種合約的張數換算"
         )
-    return scale_contract_volume(candles, contract_value=symbol.contract_value)
+    # 一張合約的 base asset 數量是「面值 × 乘數」（OKX 的 ctVal × ctMult）；沒有乘數時是 1
+    per_contract = symbol.contract_value * (symbol.contract_multiplier or 1.0)
+    return scale_contract_volume(candles, contract_value=per_contract)
 
 
 def _reject_future_candles(candles: Sequence[Candle], moment: datetime, name: str) -> None:

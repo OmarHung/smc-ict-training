@@ -18,6 +18,9 @@
 - 「模型訓練 Model Training」（`/training`）：建立訓練工作的表單、訓練工作清單（進行中的會自動更新，失敗的可以重新執行）、
   模型版本比較（測試集上與基準的比較）、模型明細（結論與警告、啟用 / 停用、評估報告與校準曲線、
   模型解釋 SHAP、預測、來源與可追溯性）。
+- 「回測 Backtests」（`/backtests`、`/backtests/{id}`）：建立回測的表單、回測清單（進行中的會自動更新，
+  沒有完成的可以重新執行；每個回測並排列出各策略的摘要）、回測明細（工作與設定、使用的資料、策略比較與
+  AI 過濾的結論、績效報告、權益曲線與回撤、交易明細與每一次成交、分組績效）。
 
 畫面上的每個值都來自後端 API；後端連不上時各區塊顯示錯誤狀態，不會填入預設數字。
 
@@ -81,6 +84,7 @@ Proxy 的行為（`src/services/proxy/`）：
 | 504 | `BACKEND_TIMEOUT` | 後端 30 秒內沒有開始回應（收到回應標頭之後不再計時，內容較大的匯出檔不會傳到一半被切斷） |
 | 502 | `BACKEND_REDIRECT_BLOCKED` | 後端回了重新導向（不跟隨，避免金鑰被帶到其他主機） |
 | 400 | `INVALID_PATH` | 路徑含有 `..`、編碼過的斜線等 |
+| 400 | `INVALID_HOST` | 請求的 `Host` 不在 `FRONTEND_ALLOWED_HOSTS`（預設 `localhost`、`127.0.0.1`）裡。讀取與寫入都檢查，擋的是 DNS rebinding：被改解析到本機的網域在瀏覽器眼中是同源，下面的同源檢查擋不住 |
 | 403 | `CROSS_SITE_REQUEST_BLOCKED` | 其他網站發出的寫入請求 |
 | 500 | `PROXY_MISCONFIGURED` | `BACKEND_INTERNAL_URL` 不是合法的網址 |
 
@@ -101,12 +105,15 @@ src/
 ├── features/datasets/    資料集頁：建立表單、版本清單、版本明細、品質檢查、統計、樣本與樣本明細、匯出
 ├── features/training/    模型訓練頁：建立表單、訓練工作、模型版本、模型明細（結論、啟用、評估報告、
 │                         校準曲線、模型解釋、預測、來源）
+├── features/backtesting/ 回測頁：建立表單、回測清單、策略比較、績效報告、權益曲線與回撤、交易明細、
+│                         分組績效；績效數字旁邊的標示（已扣成本、樣本內、樣本太少、結論）集中在 HonestyNotices
 ├── hooks/                useHealth（每 10 秒輪詢）、useSystemInfo、useMarketData、useSyncJobs、useRequestSync、
 │                         useAnalysisRuns、useAnalysisSnapshot、useRequestAnalysis、useRetryAnalysis、
 │                         useDatasets、useRequestDatasetBuild、useRetryDatasetBuild、useDatasetExport、
-│                         useTraining、useModels、useRequestTraining、useRetryTraining、useModelActivation
+│                         useTraining、useModels、useRequestTraining、useRetryTraining、useModelActivation、
+│                         useBacktests、useRequestBacktest、useRetryBacktest
 ├── services/             apiClient（envelope 解析、檔案下載）、systemApi、marketApi、analysisApi、datasetApi、
-│                         trainingApi、proxy/（伺服器端）
+│                         trainingApi、backtestApi、proxy/（伺服器端）
 ├── lib/                  格式化、狀態對應、查詢狀態轉換、Setup 的文字說明、把檔案交給瀏覽器儲存等函式
 ├── types/                API 契約的 zod schema 與型別
 └── test/                 測試用的資料與工具
@@ -234,6 +241,56 @@ scripts/                  build 之後複製靜態檔、本機啟動 standalone 
 - 預測不能三段一起看，也不能排序或依定義篩選；順序是後端的（排序分數由高到低）。
 - 正在看哪一個模型、清單的篩選都不保存在網址上，重新整理頁面會回到沒有選的狀態。
 - 沒有刪除訓練工作或模型的功能（後端也沒有這個 API）。
+
+### 回測頁
+
+- 建立表單送出 `POST /backtests`。可以選的 Setup 定義、標的、撮合時間框架、進場方式與所有預設值都來自
+  `/backtests/options`；數值欄位的範圍與後端的常數一致。**吃單手續費必須大於 0、滑價與點差不可以都是 0**
+  （回測一定包含交易成本），撮合時間框架不可以大於所選定義裡最小的時間框架；起訖時間必須落在 2000 ～ 2099 年、
+  最長 3660 天（與後端相同的限制，前端各寫一份常數，以後端為準）；這些在送出前就檢查。
+  數值欄位只接受一般的十進位寫法：`0x2710`、`1e1` 這些 `Number()` 會讀成另一個數值的寫法會被擋下來。
+  AI 過濾最多 4 個模型；模型不能用在這份設定上時（422 `MODEL_NOT_USABLE`）顯示後端說明的原因，
+  進行中的回測太多時（429）請使用者稍後再試。
+- 回測清單在有回測等待或執行中時自動更新。每個完成的回測下面並排列出各策略的摘要
+  （交易筆數、淨損益、報酬率、最大回撤、勝率、獲利因子、平均 R、Sharpe、結論）。
+  明細頁在回測等待或執行中時也會自動更新；回測不存在（404）時停止輪詢。
+- **績效數字的呈現規則**（集中在 `HonestyNotices.tsx` 與 `backtests.ts`）：
+  - 每一張績效表、每一份報告上方都寫明「已扣除交易成本（手續費、滑價與點差、資金費率）」；
+    後端回報沒有扣的時候改成警告。沒有扣成本的數字只放在「未扣成本（對照用）」一段，名稱都帶「未扣成本」。
+  - 結論只用後端的 `verdict`（只根據樣本外）；前端不從數字推論「有改善」。只有 `improved` 用綠色。
+  - 策略的交易包含樣本內的期間（`in_sample_trades > 0`）時，名稱旁邊標「含樣本內 N / M 筆：績效高估」，
+    它的正報酬用琥珀色、不用獲利的顏色。交易不到 30 筆（`is_small_sample`）時標「只有 N 筆交易：樣本太少」，
+    正報酬同樣不用獲利的顏色。沒有任何交易時標「沒有任何交易」。虧損一律照實用虧損的顏色。
+  - AI 策略有交易、後端卻分不出樣本外的界線（`in_sample_trades` 是 `null`）時，標
+    「不知道樣本外的界線：不能當作模型有效的證據」，正報酬當成高估處理；比較表裡的樣本內筆數與樣本外起點寫
+    「不知道」，整段的結論改成「不知道樣本外界線，不下結論」。
+  - 帶正負號的金額與百分比四捨五入之後是 0 時不帶正負號（不顯示 `+0.00%`、`-0.00`）。
+  - 比較表的「留下 / 濾掉 / 新增」上方說明它們各自算的是什麼，以及「留下」加「新增」不一定等於那個策略的交易筆數。
+  - 後端的提醒（資料的提醒與每個策略的 `metrics.warnings`）原樣列出、一律展開，不能收起來。
+  - 算不出來的指標顯示「—」與後端說明的原因，不顯示成 0。
+- 明細頁可以切換要看的策略；績效報告、權益曲線、交易明細與分組績效都跟著切換。
+  交易明細每頁 25 筆，可以依標的、方向、定義、出場原因、損益篩選；展開一筆可以看每一次成交
+  （時間、價格、沒有滑價時的價格、手續費、是不是吃單）與進場當下 Setup 的條件與依據。
+- 權益曲線（Lightweight Charts）上方是權益（含未實現損益）與每一段的最低權益，下方是回撤。
+
+目前的限制：
+
+- 表單只開放主要的設定。`fill_rule`、`stop_entry_offset_r`、`max_holding_bars`、`apply_funding`、
+  分批停利 / 保本 / 移動停損（`management`）、決策規則（`decision`）、冷卻時數、相關部位風險、`warmup_days`
+  只能用 API 設定；明細頁會顯示儲存的設定裡這些值。
+- AI 過濾的模型清單列出所有已登錄的模型，包含沒有通過啟用檢查的（回測會提醒）。
+- 回測清單只取最新的 50 個，沒有分頁、篩選或刪除（後端沒有刪除的 API）。
+- 正在看哪一個策略、交易的篩選與頁數都不保存在網址上；網址只有回測的編號。
+- 權益曲線最多約 2,000 個點（後端壓縮過）；圖上不能框選區間。
+- 沒有顯示逐個 Setup 的決策明細（後端只存每一種結果的次數）。
+- 回測清單不顯示後端的提醒（清單的 API 不回傳提醒）；要看資料與各策略的提醒必須進明細頁。
+  清單上只有「含樣本內」「樣本太少」「沒有任何交易」這幾個標記。
+- 沒有任何交易的策略，淨損益、報酬率、最大回撤這幾個後端回傳 0 的欄位會顯示 `0.00`（旁邊標「沒有任何交易」）；
+  後端回傳 `null` 的指標（勝率、平均 R…）才顯示「—」。
+- 來源資料顯示每個標的、每個時間框架的 K 線根數、缺漏與起訖，資金費率的筆數與起訖，以及整份資料的檢查碼
+  （`source_data_version`）。每一組 K 線自己的檢查碼、每個標的的合約規格（`contract`）、資金費率的檢查碼
+  （`funding_rates.checksum`、`settlements_checksum`）沒有顯示，要看必須直接讀 API 的回應。
+- 沒有端對端（E2E）自動化測試；瀏覽器操作是手動驗證的。
 
 ## 視覺規範
 

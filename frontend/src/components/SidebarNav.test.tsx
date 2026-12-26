@@ -14,6 +14,7 @@ const CHART = "K 線圖 Chart";
 const ANALYSIS = "SMC / ICT 分析 Analysis";
 const DATASETS = "資料集 Datasets";
 const TRAINING = "訓練與模型 Models";
+const BACKTESTS = "回測與績效 Backtests";
 
 function currentPages(): (string | null)[] {
   return screen
@@ -34,6 +35,7 @@ describe("SidebarNavView", () => {
       [ANALYSIS, "/analysis"],
       [DATASETS, "/datasets"],
       [TRAINING, "/training"],
+      [BACKTESTS, "/backtests"],
     ]);
   });
 
@@ -55,6 +57,12 @@ describe("SidebarNavView", () => {
     expect(screen.getByRole("heading", { name: "模型訓練 Model Training" })).toBeTruthy();
   });
 
+  test("puts the backtests page under the backtesting heading", () => {
+    render(<SidebarNavView activePath="/" />);
+
+    expect(screen.getByRole("heading", { name: "回測 Backtesting" })).toBeTruthy();
+  });
+
   test.each([
     ["/", OVERVIEW],
     ["/market", COLLECTION],
@@ -62,6 +70,8 @@ describe("SidebarNavView", () => {
     ["/analysis", ANALYSIS],
     ["/datasets", DATASETS],
     ["/training", TRAINING],
+    ["/backtests", BACKTESTS],
+    ["/backtests/4a29195b-10bb-4fb4-a106-939f2b25c50f", BACKTESTS],
   ])("marks only the page that is open for %s", (activePath, expected) => {
     render(<SidebarNavView activePath={activePath} />);
 
@@ -69,7 +79,7 @@ describe("SidebarNavView", () => {
   });
 
   test.each([
-    ["another page is open", "/backtests"],
+    ["another page is open", "/paper-trading"],
     ["the path is not known yet", null],
   ])("marks nothing as current when %s", (_label, activePath) => {
     render(<SidebarNavView activePath={activePath} />);

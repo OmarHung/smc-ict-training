@@ -4,6 +4,7 @@ import { BACKEND_UNREACHABLE, HEALTH_REPORT, LAST_SUCCESS_AT } from "@/test/fixt
 
 import {
   ANALYSIS_RUN_STATUS_PRESENTATION,
+  BACKTEST_JOB_STATUS_PRESENTATION,
   COMPONENT_STATUS_PRESENTATION,
   DATASET_STATUS_PRESENTATION,
   MODULE_STATUS_PRESENTATION,
@@ -86,6 +87,10 @@ describe("market status presentation", () => {
 
   test("presents training jobs the same way as the other background jobs", () => {
     expect(TRAINING_JOB_STATUS_PRESENTATION).toEqual(SYNC_JOB_STATUS_PRESENTATION);
+  });
+
+  test("presents backtests the same way as the other background jobs", () => {
+    expect(BACKTEST_JOB_STATUS_PRESENTATION).toEqual(SYNC_JOB_STATUS_PRESENTATION);
   });
 
   test("presents analysis runs the same way as the other background jobs", () => {

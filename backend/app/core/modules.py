@@ -24,7 +24,7 @@ PLATFORM_MODULES: tuple[PlatformModule, ...] = (
     PlatformModule("smc_ict_rules", "SMC / ICT Rule Engine", 3, "available"),
     PlatformModule("setup_dataset", "Setup & Dataset Engine", 4, "available"),
     PlatformModule("ml_training", "ML Training", 5, "available"),
-    PlatformModule("backtesting", "Backtesting", 6, "planned"),
+    PlatformModule("backtesting", "Backtesting", 6, "available"),
     PlatformModule("paper_trading", "Paper Trading", 7, "planned"),
     PlatformModule("continuous_learning", "Continuous Learning & Monitoring", 8, "planned"),
 )

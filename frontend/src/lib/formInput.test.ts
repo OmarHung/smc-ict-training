@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { compactErrors, hasErrors, parseUtcInput } from "./formInput";
+import { compactErrors, hasErrors, parseDecimalInput, parseUtcInput } from "./formInput";
 
 describe("parseUtcInput", () => {
   test("reads a datetime-local value as utc", () => {
@@ -15,6 +15,26 @@ describe("parseUtcInput", () => {
     "returns null for %j",
     (value) => {
       expect(parseUtcInput(value)).toBeNull();
+    },
+  );
+});
+
+describe("parseDecimalInput", () => {
+  test.each([
+    ["0", 0],
+    ["10000", 10000],
+    ["0.05", 0.05],
+    ["-1.5", -1.5],
+    [" 2.5 ", 2.5],
+    [".5", 0.5],
+  ])("reads the plain decimal %j", (text, expected) => {
+    expect(parseDecimalInput(text)).toBe(expected);
+  });
+
+  test.each(["", "  ", "abc", "1,5", "0x2710", "1e1", "0b11", "Infinity", "NaN", "1.", "+1", "--1", "1 000"])(
+    "returns null for %j, which is not a plain decimal",
+    (text) => {
+      expect(parseDecimalInput(text)).toBeNull();
     },
   );
 });

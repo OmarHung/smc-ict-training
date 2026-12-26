@@ -179,7 +179,7 @@ def _label(
 
 
 @dataclass(frozen=True, slots=True)
-class _Detected:
+class Detection:
     """逐根處理階段記下的內容：全部是 Setup 成立當下已經知道的事。"""
 
     setup: DetectedSetup
@@ -188,7 +188,7 @@ class _Detected:
     features: Features | None
 
 
-def _detect(
+def detect_setups(
     symbol: str,
     series: Mapping[Timeframe, Sequence[Bar]],
     *,
@@ -199,7 +199,12 @@ def _detect(
     end: datetime,
     funding: FundingRates,
     tick: Callable[[], None] | None,
-) -> tuple[list[_Detected], dict[Timeframe, int]]:
+) -> tuple[list[Detection], dict[Timeframe, int]]:
+    """逐根處理階段：找出成立時間落在 [start, end) 的 Setup，以及每一個成立當下的特徵與市場狀態。
+
+    回傳的 Setup 帶著 `invalidated_at`——那是成立**之後**才知道的事（見 `DetectedSetup`）。
+    資料集的標籤與回測都要用它，但只能在時間走到那一刻之後才使用。
+    """
     engine = SetupEngine(symbol, definitions, configs=configs)
     engine_timeframes = set(engine.timeframes)
     stream = sorted(engine_timeframes | {regime.timeframe}, key=lambda item: item.seconds)
@@ -209,7 +214,7 @@ def _detect(
 
     extractor = FeatureExtractor(sorted({d.timeframe for d in definitions}), funding)
     tracker = RegimeTracker(regime)
-    found: dict[str, _Detected] = {}
+    found: dict[str, Detection] = {}
     merged = merge_bars({timeframe: series[timeframe] for timeframe in stream})
     for count, (timeframe, bar) in enumerate(merged):
         if tick is not None and count % TICK_EVERY_BARS == 0:
@@ -231,7 +236,7 @@ def _detect(
             if not start <= setup.detected_at < end:
                 continue
             is_valid = setup.status is SetupStatus.VALID
-            found[setup.setup_id] = _Detected(
+            found[setup.setup_id] = Detection(
                 setup=setup,
                 sessions=engine.market.engine(timeframe).active_sessions(setup.detected_at),
                 regime=tracker.current(),
@@ -267,7 +272,7 @@ def build_symbol(
     if end <= start:
         raise ValueError("end 必須晚於 start")
     settings = label or LabelSettings()
-    detected, processed = _detect(
+    detected, processed = detect_setups(
         symbol,
         series,
         definitions=definitions,

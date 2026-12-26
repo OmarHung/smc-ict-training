@@ -87,6 +87,20 @@ describe("SidebarModuleList", () => {
     expect(link.getAttribute("href")).toBe("/training");
   });
 
+  test("links the backtesting module to the backtests page once the backend reports it available", () => {
+    const backtesting: ModuleInfo = {
+      key: "backtesting",
+      name: "Backtesting",
+      phase: 6,
+      status: "available",
+    };
+
+    render(<SidebarModuleList view={{ kind: "ready", data: [backtesting], refreshError: null }} />);
+
+    const link = screen.getByRole("link", { name: /Backtesting/ });
+    expect(link.getAttribute("href")).toBe("/backtests");
+  });
+
   test("does not link a module that has a page but is not available yet", () => {
     const planned: ModuleInfo = { ...MARKET_DATA, status: "planned" };
 

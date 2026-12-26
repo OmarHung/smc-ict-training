@@ -217,7 +217,10 @@ async def test_oversized_body_is_not_read_at_all_when_its_length_is_declared() -
         "path": "/api/v1/datasets/build",
         "raw_path": b"/api/v1/datasets/build",
         "query_string": b"",
-        "headers": [(b"content-length", str(MAX_REQUEST_BODY_BYTES + 1).encode())],
+        "headers": [
+            (b"host", b"test"),
+            (b"content-length", str(MAX_REQUEST_BODY_BYTES + 1).encode()),
+        ],
         "client": ("127.0.0.1", 1234),
         "server": ("test", 80),
         "scheme": "http",

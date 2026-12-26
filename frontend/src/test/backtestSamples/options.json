@@ -1,0 +1,146 @@
+{
+ "backtest_version": "1.0.0",
+ "versions": {
+  "rule": "1.0.0",
+  "setup": "1.0.0",
+  "feature": "1.0.0",
+  "backtest": "1.0.0"
+ },
+ "definitions": [
+  {
+   "name": "breaker_retest_1h",
+   "model": "breaker_retest",
+   "timeframe": "1H",
+   "bias_timeframes": [
+    "4H"
+   ]
+  },
+  {
+   "name": "judas_swing_15m",
+   "model": "judas_swing",
+   "timeframe": "15m",
+   "bias_timeframes": [
+    "4H"
+   ]
+  },
+  {
+   "name": "order_block_retest_1h",
+   "model": "order_block_retest",
+   "timeframe": "1H",
+   "bias_timeframes": [
+    "4H"
+   ]
+  },
+  {
+   "name": "ote_entry_1h",
+   "model": "ote_entry",
+   "timeframe": "1H",
+   "bias_timeframes": [
+    "4H"
+   ]
+  },
+  {
+   "name": "silver_bullet_5m",
+   "model": "silver_bullet",
+   "timeframe": "5m",
+   "bias_timeframes": [
+    "1H"
+   ]
+  },
+  {
+   "name": "sweep_mss_fvg_15m",
+   "model": "sweep_mss_fvg",
+   "timeframe": "15m",
+   "bias_timeframes": [
+    "4H",
+    "1H"
+   ]
+  }
+ ],
+ "execution_timeframes": [
+  "1m",
+  "5m",
+  "15m",
+  "1H",
+  "4H",
+  "1D"
+ ],
+ "entry_orders": [
+  "limit",
+  "market",
+  "stop"
+ ],
+ "fill_rules": [
+  "touch",
+  "through"
+ ],
+ "defaults": {
+  "execution": {
+   "timeframe": "5m",
+   "entry_order": "limit",
+   "stop_entry_offset_r": 0.25,
+   "fill_rule": "through",
+   "maker_fee_pct": 0.02,
+   "taker_fee_pct": 0.05,
+   "slippage_pct": 0.02,
+   "spread_pct": 0.01,
+   "max_participation_pct": null,
+   "max_holding_bars": 96,
+   "apply_funding": true
+  },
+  "management": {
+   "partial_targets": [],
+   "break_even": null,
+   "trailing_stop": null
+  },
+  "account": {
+   "initial_equity": 10000.0,
+   "leverage": 3.0,
+   "sizing": {
+    "method": "fixed_fractional",
+    "risk_pct": 1.0,
+    "risk_amount": null
+   }
+  },
+  "risk": {
+   "max_leverage": 5.0,
+   "max_daily_loss_pct": 3.0,
+   "max_drawdown_pct": 20.0,
+   "max_open_positions": 3,
+   "max_total_exposure_pct": 300.0,
+   "max_consecutive_losses": 4,
+   "consecutive_loss_cooldown_hours": 24.0,
+   "max_correlated_risk_pct": 2.0,
+   "correlation_groups": []
+  },
+  "decision": {
+   "min_risk_reward": 1.0,
+   "min_stop_distance_pct": 0.05,
+   "max_stop_distance_pct": 10.0,
+   "liquidation_buffer_pct": 20.0,
+   "filters": {
+    "directions": [],
+    "sessions": [],
+    "trends": [],
+    "volatilities": []
+   }
+  }
+ },
+ "limits": {
+  "max_symbols": 10,
+  "max_definitions": 12,
+  "max_ai_filters": 4,
+  "max_partial_targets": 4
+ },
+ "dimensions": [
+  "overall",
+  "direction",
+  "symbol",
+  "definition",
+  "session",
+  "trend",
+  "volatility",
+  "month",
+  "exit_reason"
+ ]
+}

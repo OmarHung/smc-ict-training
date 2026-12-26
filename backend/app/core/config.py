@@ -56,6 +56,8 @@ class Settings(BaseSettings):
 
     # ---- API 安全性 ----
     cors_origins: CsvList = ["http://localhost:3000"]
+    # 只處理 Host 在這份清單裡的請求（防 DNS rebinding）；`backend` 是 Compose 裡的服務名稱
+    allowed_hosts: CsvList = ["localhost", "127.0.0.1", "backend"]
     admin_api_key: SecretStr | None = None
     rate_limit_per_minute: int = 600
 
@@ -86,6 +88,14 @@ class Settings(BaseSettings):
     mlflow_tracking_uri: SecretStr | None = None
     mlflow_experiment_name: str = Field(default="smc-ict-training", min_length=1, max_length=200)
 
+    # ---- 回測 ----
+    # 單次回測最多讀取幾根 K 線（所有商品、所有時間框架合計）；超過時請縮小範圍
+    backtest_max_bars: int = Field(default=1_500_000, ge=1)
+    # 單次回測最多可以執行幾秒；超過時會停止並標記為失敗，不留下任何結果
+    backtest_time_limit_seconds: int = Field(default=1800, ge=1)
+    # 等待中與執行中的回測合計最多幾個；達到上限時不再接受新的回測
+    backtest_max_active_jobs: int = Field(default=20, ge=1)
+
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False
 
@@ -93,7 +103,9 @@ class Settings(BaseSettings):
     data_dir: Path = REPO_ROOT / "data"
     ml_dir: Path = REPO_ROOT / "ml"
 
-    @field_validator("cors_origins", "default_symbols", "default_timeframes", mode="before")
+    @field_validator(
+        "cors_origins", "allowed_hosts", "default_symbols", "default_timeframes", mode="before"
+    )
     @classmethod
     def _parse_csv(cls, value: object) -> object:
         return _split_csv(value)

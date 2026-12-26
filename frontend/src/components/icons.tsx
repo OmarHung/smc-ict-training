@@ -100,6 +100,16 @@ export function ModelIcon({ className }: IconProps) {
   );
 }
 
+/** 回測：座標軸上一條有起伏的權益曲線。 */
+export function BacktestIcon({ className }: IconProps) {
+  return (
+    <IconFrame className={className}>
+      <path d="M2.5 2.5v11h11" />
+      <path d="M5 10.5l2.5-3 2 1.5 3.5-4.5" />
+    </IconFrame>
+  );
+}
+
 export function MenuIcon({ className }: IconProps) {
   return (
     <IconFrame className={className}>

@@ -1,4 +1,5 @@
 import {
+  BacktestIcon,
   CandlesIcon,
   DatabaseIcon,
   DatasetIcon,
@@ -46,6 +47,10 @@ export const NAV_SECTIONS: readonly NavSection[] = [
     title: "模型訓練 Model Training",
     items: [{ href: "/training", label: "訓練與模型 Models", Icon: ModelIcon }],
   },
+  {
+    title: "回測 Backtesting",
+    items: [{ href: "/backtests", label: "回測與績效 Backtests", Icon: BacktestIcon }],
+  },
 ];
 
 /** 所有導覽項目，不分區段。 */
@@ -60,6 +65,7 @@ export const MODULE_ROUTES: Readonly<Record<string, string>> = {
   smc_ict_rules: "/analysis",
   setup_dataset: "/datasets",
   ml_training: "/training",
+  backtesting: "/backtests",
 };
 
 const ROOT_PATH = "/";

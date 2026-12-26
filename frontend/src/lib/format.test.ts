@@ -98,6 +98,12 @@ describe("formatFixed", () => {
     expect(formatFixed(1.005, 0)).toBe("1");
   });
 
+  test("shows a value that rounds to zero without a minus sign", () => {
+    expect(formatFixed(-0.004, 2)).toBe("0.00");
+    expect(formatFixed(-0, 2)).toBe("0.00");
+    expect(formatFixed(-0.005, 2)).toBe("-0.01");
+  });
+
   test("shows a dash when the value is not a finite number", () => {
     expect(formatFixed(Number.NaN, 2)).toBe(EMPTY_VALUE);
   });

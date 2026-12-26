@@ -35,7 +35,10 @@ export function formatDecimal(value: number): string {
   return Number.isFinite(value) ? DECIMAL_FORMATTER.format(value) : EMPTY_VALUE;
 }
 
-/** 固定小數位數的數值（例如價格依 tick size 顯示成 `49,456.30`）。 */
+/**
+ * 固定小數位數的數值（例如價格依 tick size 顯示成 `49,456.30`）。
+ * 四捨五入之後是 0 的負數顯示成 `0.00`，不顯示 `-0.00`。
+ */
 export function formatFixed(value: number, fractionDigits: number): string {
   if (!Number.isFinite(value)) {
     return EMPTY_VALUE;
@@ -43,6 +46,7 @@ export function formatFixed(value: number, fractionDigits: number): string {
   return value.toLocaleString("en-US", {
     minimumFractionDigits: fractionDigits,
     maximumFractionDigits: fractionDigits,
+    signDisplay: "negative",
   });
 }
 

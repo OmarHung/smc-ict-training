@@ -4,8 +4,26 @@ import { UPSTREAM_TIMEOUT_MS, type ProxyConfig } from "./config";
 import { forwardToBackend, type FetchLike } from "./forward";
 
 const ADMIN_KEY = "server-side-admin-key";
-const CONFIG: ProxyConfig = { backendBaseUrl: "http://backend:8000", adminApiKey: ADMIN_KEY };
+const CONFIG: ProxyConfig = {
+  backendBaseUrl: "http://backend:8000",
+  adminApiKey: ADMIN_KEY,
+  allowedHosts: ["localhost", "127.0.0.1"],
+};
 const ORIGIN = "http://localhost:3000";
+
+const HOST = "localhost:3000";
+
+/**
+ * 送到 proxy 的請求。真正的 HTTP 請求一定帶著 `Host`，測試裡的 `Request` 不會自動加上，
+ * 所以在這裡補；測試自己指定了 `Host` 時用它指定的。
+ */
+function requestTo(path: string, init: RequestInit = {}): Request {
+  const headers = new Headers(init.headers);
+  if (!headers.has("host")) {
+    headers.set("Host", HOST);
+  }
+  return new Request(`${ORIGIN}${path}`, { ...init, headers });
+}
 
 interface CapturedCall {
   url: URL;
@@ -36,7 +54,7 @@ describe("forwardToBackend", () => {
   test("forwards a GET with its query string and returns the backend response", async () => {
     const backendBody = { success: true, data: { status: "ok" }, error: null, meta: null };
     const { fetchImpl, calls } = stubFetch(Response.json(backendBody));
-    const request = new Request(`${ORIGIN}/api/v1/health?verbose=1`, {
+    const request = requestTo(`/api/v1/health?verbose=1`, {
       headers: { Accept: "application/json", Cookie: "session=abc", "X-API-Key": "from-browser" },
     });
 
@@ -57,7 +75,7 @@ describe("forwardToBackend", () => {
     const { fetchImpl } = stubFetch(Response.json(backendBody, { status: 503 }));
 
     const response = await forwardToBackend(
-      new Request(`${ORIGIN}/api/v1/health`),
+      requestTo(`/api/v1/health`),
       CONFIG,
       fetchImpl,
     );
@@ -68,7 +86,7 @@ describe("forwardToBackend", () => {
 
   test("forwards the body of a write request and attaches the admin key", async () => {
     const { fetchImpl, calls } = stubFetch(Response.json({ success: true }, { status: 201 }));
-    const request = new Request(`${ORIGIN}/api/v1/datasets`, {
+    const request = requestTo(`/api/v1/datasets`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
       body: JSON.stringify({ name: "demo" }),
@@ -85,7 +103,7 @@ describe("forwardToBackend", () => {
 
   test("sends no body for a write request without one", async () => {
     const { fetchImpl, calls } = stubFetch(new Response(null, { status: 204 }));
-    const request = new Request(`${ORIGIN}/api/v1/datasets/1`, { method: "DELETE" });
+    const request = requestTo(`/api/v1/datasets/1`, { method: "DELETE" });
 
     const response = await forwardToBackend(request, CONFIG, fetchImpl);
 
@@ -100,7 +118,7 @@ describe("forwardToBackend", () => {
       { headers: { "X-API-Key": ADMIN_KEY, "Set-Cookie": "backend=1", Server: "uvicorn" } },
     );
     const { fetchImpl } = stubFetch(upstream);
-    const request = new Request(`${ORIGIN}/api/v1/datasets`, { method: "POST" });
+    const request = requestTo(`/api/v1/datasets`, { method: "POST" });
 
     const response = await forwardToBackend(request, CONFIG, fetchImpl);
 
@@ -109,9 +127,66 @@ describe("forwardToBackend", () => {
     expect(response.headers.has("server")).toBe(false);
   });
 
+  test("rejects a read whose Host is not allowed before contacting the backend", async () => {
+    // DNS rebinding：攻擊者的網域被改解析到這台機器，瀏覽器把它當成同一個來源
+    const fetchImpl = vi.fn<FetchLike>();
+    const request = requestTo("/api/v1/models", { headers: { Host: "evil.example:3000" } });
+
+    const response = await forwardToBackend(request, CONFIG, fetchImpl);
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("INVALID_HOST");
+  });
+
+  test("rejects a write from a rebound domain even though the browser calls it same-origin", async () => {
+    const fetchImpl = vi.fn<FetchLike>();
+    const request = requestTo("/api/v1/backtests", {
+      method: "POST",
+      headers: {
+        Host: "evil.example:3000",
+        Origin: "http://evil.example:3000",
+        "Sec-Fetch-Site": "same-origin",
+      },
+    });
+
+    const response = await forwardToBackend(request, CONFIG, fetchImpl);
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.code).toBe("INVALID_HOST");
+  });
+
+  test("rejects a request that has no Host header", async () => {
+    const fetchImpl = vi.fn<FetchLike>();
+
+    const response = await forwardToBackend(
+      new Request(`${ORIGIN}/api/v1/health`),
+      CONFIG,
+      fetchImpl,
+    );
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+  });
+
+  test("forwards a request for any host when the allowed hosts contain the wildcard", async () => {
+    const { fetchImpl, calls } = stubFetch(Response.json({ success: true }));
+    const request = requestTo("/api/v1/health", { headers: { Host: "research.internal" } });
+
+    const response = await forwardToBackend(
+      request,
+      { ...CONFIG, allowedHosts: ["*"] },
+      fetchImpl,
+    );
+
+    expect(calls).toHaveLength(1);
+    expect(response.status).toBe(200);
+  });
+
   test("blocks a cross-site write before contacting the backend", async () => {
     const fetchImpl = vi.fn<FetchLike>();
-    const request = new Request(`${ORIGIN}/api/v1/datasets`, {
+    const request = requestTo(`/api/v1/datasets`, {
       method: "POST",
       headers: { Origin: "https://evil.example", Host: "localhost:3000" },
     });
@@ -125,7 +200,7 @@ describe("forwardToBackend", () => {
 
   test("does not apply the cross-site check to read requests", async () => {
     const { fetchImpl, calls } = stubFetch(Response.json({ success: true }));
-    const request = new Request(`${ORIGIN}/api/v1/health`, {
+    const request = requestTo(`/api/v1/health`, {
       headers: { "Sec-Fetch-Site": "cross-site" },
     });
 
@@ -137,7 +212,7 @@ describe("forwardToBackend", () => {
 
   test("rejects a path that escapes the api prefix without contacting the backend", async () => {
     const fetchImpl = vi.fn<FetchLike>();
-    const request = new Request(`${ORIGIN}/api/v1/%2e%2e/metrics`);
+    const request = requestTo(`/api/v1/%2e%2e/metrics`);
 
     const response = await forwardToBackend(request, CONFIG, fetchImpl);
 
@@ -148,10 +223,10 @@ describe("forwardToBackend", () => {
 
   test("reports a misconfigured backend url without leaking its value", async () => {
     const fetchImpl = vi.fn<FetchLike>();
-    const config: ProxyConfig = { backendBaseUrl: "ftp://internal-host", adminApiKey: null };
+    const config: ProxyConfig = { ...CONFIG, backendBaseUrl: "ftp://internal-host", adminApiKey: null };
 
     const response = await forwardToBackend(
-      new Request(`${ORIGIN}/api/v1/health`),
+      requestTo(`/api/v1/health`),
       config,
       fetchImpl,
     );
@@ -166,7 +241,7 @@ describe("forwardToBackend", () => {
     const networkError = new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
 
     const response = await forwardToBackend(
-      new Request(`${ORIGIN}/api/v1/health`),
+      requestTo(`/api/v1/health`),
       CONFIG,
       failingFetch(networkError),
     );
@@ -187,7 +262,7 @@ describe("forwardToBackend", () => {
 
   test("omits details when the network error has no cause code", async () => {
     const response = await forwardToBackend(
-      new Request(`${ORIGIN}/api/v1/health`),
+      requestTo(`/api/v1/health`),
       CONFIG,
       failingFetch(new TypeError("fetch failed")),
     );
@@ -201,7 +276,7 @@ describe("forwardToBackend", () => {
     const timeoutError = new DOMException("The operation timed out", "TimeoutError");
 
     const response = await forwardToBackend(
-      new Request(`${ORIGIN}/api/v1/health`),
+      requestTo(`/api/v1/health`),
       CONFIG,
       failingFetch(timeoutError),
     );
@@ -219,7 +294,7 @@ describe("forwardToBackend", () => {
           init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
         });
 
-      const pending = forwardToBackend(new Request(`${ORIGIN}/api/v1/health`), CONFIG, silentBackend);
+      const pending = forwardToBackend(requestTo(`/api/v1/health`), CONFIG, silentBackend);
       await vi.advanceTimersByTimeAsync(UPSTREAM_TIMEOUT_MS);
       const response = await pending;
 
@@ -241,7 +316,7 @@ describe("forwardToBackend", () => {
       );
 
       const response = await forwardToBackend(
-        new Request(`${ORIGIN}/api/v1/datasets/abc/export`),
+        requestTo(`/api/v1/datasets/abc/export`),
         CONFIG,
         fetchImpl,
       );
@@ -258,7 +333,7 @@ describe("forwardToBackend", () => {
     vi.useFakeTimers();
     try {
       await forwardToBackend(
-        new Request(`${ORIGIN}/api/v1/health`),
+        requestTo(`/api/v1/health`),
         CONFIG,
         failingFetch(new TypeError("fetch failed")),
       );
@@ -275,7 +350,7 @@ describe("forwardToBackend", () => {
       headers: { Location: "http://other-host/api/v1/datasets/" },
     });
     const { fetchImpl } = stubFetch(redirect);
-    const request = new Request(`${ORIGIN}/api/v1/datasets`, { method: "POST" });
+    const request = requestTo(`/api/v1/datasets`, { method: "POST" });
 
     const response = await forwardToBackend(request, CONFIG, fetchImpl);
 

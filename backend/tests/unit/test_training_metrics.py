@@ -9,11 +9,10 @@ import numpy as np
 import pytest
 from scipy.special import expit, logit
 
-from app.modules.training import metrics
+from app.core import bootstrap
+from app.core.bootstrap import block_length, bootstrap_mean
 from app.modules.training.calibration import IDENTITY, fit_calibrator
 from app.modules.training.metrics import (
-    block_length,
-    bootstrap_mean,
     calibration_bins,
     calibration_noise,
     class_prior,
@@ -266,7 +265,7 @@ class TestBootstrap:
         values = np.random.default_rng(2).normal(0.1, 1.0, size=700)
         in_one_go = bootstrap_mean(values)
 
-        monkeypatch.setattr(metrics, "MAX_BOOTSTRAP_CELLS", 5_000)
+        monkeypatch.setattr(bootstrap, "MAX_BOOTSTRAP_CELLS", 5_000)
 
         assert bootstrap_mean(values) == in_one_go
 

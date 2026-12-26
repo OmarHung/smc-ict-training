@@ -11,6 +11,7 @@ from app.api.v1.router import api_router
 from app.core.body_limit import MAX_REQUEST_BODY_BYTES, BodySizeLimitMiddleware
 from app.core.config import APP_VERSION, Settings, get_settings
 from app.core.errors import register_exception_handlers
+from app.core.host_guard import HostAllowListMiddleware
 from app.core.logging import configure_logging
 from app.core.metrics import MetricsMiddleware, metrics_response
 from app.core.rate_limit import RateLimitMiddleware, SlidingWindowRateLimiter
@@ -56,6 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-API-Key"],
     )
+    # 最後加入 = 最外層：Host 不在清單裡的請求在這裡就被拒絕，不會進到任何其他處理
+    app.add_middleware(HostAllowListMiddleware, allowed_hosts=settings.allowed_hosts)
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_v1_prefix)
 

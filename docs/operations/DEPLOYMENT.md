@@ -3,7 +3,7 @@
 > 本文件描述目前可實際執行的部署方式：**單機 Docker Compose**（研究用途）。
 > 尚未提供、也未驗證過任何雲端或多節點部署方式。
 
-最後更新：2026-12-26（Phase 5）
+最後更新：2026-12-26（Phase 6）
 
 ---
 
@@ -82,6 +82,11 @@ curl http://127.0.0.1:8000/api/v1/health
 | `DATASET_TIME_LIMIT_SECONDS` | | `3600` | 單次資料集建置最多執行幾秒；超過時停止並標記為 `failed`，不留下內容。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
 | `TRAINING_MAX_SAMPLES` | | `200000` | 單次訓練最多讀取幾筆樣本；資料集版本超過時訓練會失敗並說明 |
 | `TRAINING_TIME_LIMIT_SECONDS` | | `1800` | 單次訓練最多執行幾秒；超過時停止並標記為 `failed`，不留下任何模型。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
+| `BACKTEST_MAX_BARS` | | `1500000` | 單次回測最多讀取幾根 K 線（所有商品、所有時間框架合計，含暖機）；超過時回測會失敗並說明 |
+| `BACKTEST_TIME_LIMIT_SECONDS` | | `1800` | 單次回測最多執行幾秒；超過時停止並標記為 `failed`，不留下任何結果。worker 另有兩道防線（同上：多 60 秒中止並標記 `failed`，多 300 秒強制結束子行程） |
+| `BACKTEST_MAX_ACTIVE_JOBS` | | `20` | 同時最多有幾個還沒結束（`pending` / `running`）的回測；超過時建立與重新執行會回 429 `TOO_MANY_ACTIVE_BACKTESTS`。這是軟性上限：兩個同時送出的請求可能都通過 |
+| `ALLOWED_HOSTS` | | `localhost,127.0.0.1,backend` | 後端接受的 Host 標頭（逗號分隔的主機名稱，不含連接埠）；其他的回 400 `INVALID_HOST`。`backend` 是前端容器連後端用的名稱。要用其他網域名稱連後端時把它加進來；`*` 代表全部接受（等於關掉這項檢查，不建議） |
+| `FRONTEND_ALLOWED_HOSTS` | | `localhost,127.0.0.1` | 前端的 API proxy 接受的 Host 標頭（逗號分隔的主機名稱，不含連接埠）；其他的回 400 `INVALID_HOST`，請求不會送到後端。要用其他主機名稱開啟前端時把它加進來；`*` 代表全部接受（不建議：proxy 會替寫入請求附上管理金鑰） |
 | `MLFLOW_TRACKING_URI` | | （空） | **只給本機直接執行後端時使用**：留空 = 不記錄到 MLflow；要記錄到 Compose 啟動的 MLflow 請填 `http://localhost:5001`。Compose 內的容器固定連 `http://mlflow:5000`，不讀這個值。網址若帶帳號密碼，只寫在 `.env` |
 | `MLFLOW_EXPERIMENT_NAME` | | `smc-ict-training` | MLflow 裡的實驗名稱 |
 | `LIVE_TRADING_ENABLED` | | `false` | **設為 `true` 會讓後端拒絕啟動**（本版本未實作實盤下單） |
@@ -300,6 +305,58 @@ Random Forest 分類 0.9 ～ 1.6 秒、Random Forest 的 Expected R 四個目標
 - 評估方法改版（程式裡的 `TRAINING_VERSION`，目前是 1.1.0）之後，用舊版評估的模型 `training_version`
   檢查不會通過，同樣要重新訓練。開發資料庫裡 1.0.0 的模型就是這個狀態。
 
+### 執行回測
+
+回測也是背景工作，直接讀資料庫裡已收盤的 K 線——請先同步資料。不需要先建資料集；要加上模型的門檻時才需要已經訓練好的模型。
+
+```bash
+# 可以選的 Setup 定義、撮合與風險設定的預設值、上限
+curl http://127.0.0.1:8000/api/v1/backtests/options
+
+# 純規則策略（spec 只需要列出想改的設定；手續費、滑價等都有預設值）
+curl -X POST http://127.0.0.1:8000/api/v1/backtests \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "name": "rule-2026",
+    "spec": {
+      "exchange": "okx",
+      "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+      "start": "2026-01-15T00:00:00Z",
+      "end": "2026-12-25T00:00:00Z",
+      "definitions": ["sweep_mss_fvg_15m", "order_block_retest_1h"]
+    }
+  }'
+
+# 規則 + 模型的門檻：每列一個模型就多一個策略，並附上與純規則的比較
+#   "ai_filters": [{"model_id": "'"$MODEL_ID"'", "threshold": 0.4}]
+
+# 進度（status、stage）與每個策略的摘要
+curl "http://127.0.0.1:8000/api/v1/backtests/$JOB_ID"
+
+# 逐筆交易、權益曲線（含回撤）、分組績效
+curl "http://127.0.0.1:8000/api/v1/backtests/$JOB_ID/trades?limit=50"
+curl "http://127.0.0.1:8000/api/v1/backtests/$JOB_ID/equity"
+curl "http://127.0.0.1:8000/api/v1/backtests/$JOB_ID/metrics?dimension=definition"
+```
+
+也可以在前端的「回測」頁操作。撮合規則、指標的定義與限制見 [`BACKTESTING.md`](../backtesting/BACKTESTING.md)，
+風險限制見 [`RISK_MANAGEMENT.md`](../backtesting/RISK_MANAGEMENT.md)。
+
+實測（2026-12-26，Apple M4 Pro 上的 Docker，預設設定）：BTC 與 ETH、六個定義、2026-01-15 ～ 2026-12-25，
+以 5 分鐘 K 線撮合，約 24 秒（回測引擎 `1.1.0`）。**純規則策略在這段期間是虧損的，而且沒有證據顯示任何一個已訓練的模型能改善它**；
+結果見 BACKTESTING.md 第 12 節。
+
+- **績效一律已扣除交易成本**；手續費或滑價設成 0 的設定會被拒絕。
+- 回測是確定性的：同一份設定加上同一批市場資料，每個策略的 `checksum` 完全相同。
+  市場資料有變動（補了 K 線、補了資金費率）時 `source_data_version` 會不同，結果也可能不同。
+- **資金費率只在資料庫有資料的期間計入**；沒有資料的期間當成 0，回測的 `warnings` 會寫明。
+- 模型只能用在與它的資料集**完全相同**的 Setup 定義與規則設定上，否則建立回測時就會被拒絕（422 `MODEL_NOT_USABLE`）並說明差在哪裡；worker 開始執行時會再檢查一次。
+- 「模型有沒有改善策略」只看模型訓練資料結束之後的交易。回測期間與模型的訓練期間重疊時，
+  結論會是「資料不足」，並寫明有幾筆交易落在模型看過的期間——那些交易的績效不能當成模型有效的證據。
+- 沒有完成的回測可以重新執行：`POST /api/v1/backtests/$JOB_ID/retry`。worker 在途中被停止時的行為與分析相同。
+- 回測與資料同步、分析、資料集、訓練共用同一組 worker。
+- **回測不會自動清除**，也沒有刪除的 API。被回測用過的模型不能從資料庫刪除。
+
 ### 匯入與匯出 K 線檔案
 
 支援 CSV（含 TradingView 匯出）與 Parquet。目前只提供命令列工具，沒有上傳檔案的 API。
@@ -325,7 +382,7 @@ docker compose exec backend python -m scripts.export_candles \
 | 選填欄位 | `volume_contracts`、`quote_volume`、`trade_count`、`is_closed`（或 `confirm`） |
 | 時間格式 | ISO-8601 字串，或 epoch（秒 / 毫秒 / 微秒 / 奈秒，依數值大小自動判斷；必須落在 2000–2100 年之間）。`20260101` 或 `20260101000000` 這類緊湊格式無法與 epoch 區分，會被拒絕 |
 | 時區 | 帶時區的時間會轉成 UTC。**沒有時區的時間必須用 `--timezone`（IANA 名稱，例如 `Asia/Taipei`）指定**，否則該列會被拒絕；換算時會套用該時區的日光節約規則 |
-| 成交量單位 | 預設視為 base asset 數量。若是合約張數，加上 `--volume-unit contracts`，系統會用已同步的合約面值換算。尚未同步合約規格時會拒絕（不會自行假設面值）；合約面值不是以 base asset 計價的合約（例如面值 100 USD 的反向合約）也會拒絕，因為張數 × 面值不是 base asset 數量 |
+| 成交量單位 | 預設視為 base asset 數量。若是合約張數，加上 `--volume-unit contracts`，系統會用已同步的合約面值（× 合約乘數，沒有乘數時是 1）換算。尚未同步合約規格時會拒絕（不會自行假設面值）；合約面值不是以 base asset 計價的合約（例如面值 100 USD 的反向合約）也會拒絕，因為張數 × 面值不是 base asset 數量 |
 | 時間框架必須相符 | K 線之間的最小間隔必須等於 `--timeframe`：把 15m 的檔案當成 1H 匯入、或把 1H 的檔案當成 15m 匯入，整個檔案都會被拒絕。個別沒有對齊邊界的列視為不合理的資料列 |
 | 不可以有未來的 K 線 | 只要有一根 K 線的開盤時間晚於現在，整個檔案都會被拒絕（通常是時間格式或時區弄錯） |
 | 是否已收盤 | 有 `is_closed` 欄位時以它為準。**沒有這個欄位時，系統無法得知最後一根 K 線在匯出當下是否還在形成**：請用 `--as-of` 提供檔案匯出的時間（需帶時區，例如 `--as-of 2026-12-01T02:10:00Z`），收盤時間晚於它的 K 線會存成未收盤；沒有提供時，最後一根 K 線一律存成未收盤，品質報告會是 `warn`（`stale_unclosed`），下一次增量同步會以交易所的資料確認它 |
@@ -457,6 +514,15 @@ make frontend-check   # 前端 lint + 測試 + 建置
 | 訓練失敗，訊息是「LightGBM 無法載入」 | 本機（macOS）缺少 libomp：用 `make worker-dev` 啟動，或見 ML_TRAINING.md 第 12 節。容器內不會發生 |
 | 訓練失敗，訊息是「超過時間上限」 | 減少樹的數量、降低深度，或調高 `.env` 的 `TRAINING_TIME_LIMIT_SECONDS` 後重新建立 `worker` |
 | 啟用模型得到 `MODEL_GATES_FAILED` | `error.details.checks` 列出每一項檢查的結果與原因。沒有略過的方法：要嘛資料不夠，要嘛模型真的沒有比基準好 |
+| 建立回測得到 422，訊息提到手續費或滑價 | 回測一定要含交易成本：`execution.taker_fee_pct` 要大於 0，`slippage_pct` 與 `spread_pct` 不能同時是 0 |
+| 建立回測得到 429 `TOO_MANY_ACTIVE_BACKTESTS` | 還沒結束的回測已經到上限：等它們跑完，或調高 `.env` 的 `BACKTEST_MAX_ACTIVE_JOBS` 後重新建立 `backend` |
+| 建立回測得到 422 `MODEL_NOT_USABLE` | 模型只能用在與它的資料集完全相同的 Setup 定義與規則設定上：訊息會指出差在哪裡。把回測的定義改成與資料集相同，或拿掉那個模型 |
+| 回測失敗，訊息是「超過時間上限」或 K 線太多 | 縮小時間範圍、減少商品或定義、改用較大的撮合時間框架，或調高 `.env` 的 `BACKTEST_TIME_LIMIT_SECONDS` / `BACKTEST_MAX_BARS` 後重新建立 `worker` |
+| 回測成功但交易很少，`warnings` 提到最大回撤 | 帳戶的回撤到了 `risk.max_drawdown_pct` 之後就不再開新倉（這是風險限制，不是錯誤）。要看整段期間的訊號，可以把起點往後移或調整風險設定——但調整之後的結果不能當成原本策略的績效 |
+| AI 過濾的結論是「資料不足」 | 樣本外的交易不到 30 筆（或留下、濾掉的不到各 10 筆），或有交易落在模型看過的期間：把回測的起點設在模型訓練資料結束之後、拉長期間。這是如實呈現，不是故障 |
+| API 回 400 `INVALID_HOST` | 用了 `ALLOWED_HOSTS` 沒有列出的主機名稱連後端：改用 `localhost` / `127.0.0.1`，或把那個名稱加進 `.env` 的 `ALLOWED_HOSTS` 後重新建立 `backend` |
+| 前端的清單或明細顯示 `INVALID_RESPONSE`（後端的回應不符合前端預期的格式） | 前端與後端的版本不一致，通常是只重建了其中一個（例如前端要求回測摘要有 `is_small_sample`，舊的後端沒有這個欄位）：`docker compose up -d --build backend worker frontend` 三個一起重建 |
+| 前端每個頁面都顯示無法取得資料，`/api/v1/*` 回 400 `INVALID_HOST` | 用了 `FRONTEND_ALLOWED_HOSTS` 沒有列出的主機名稱開啟前端（例如區網 IP 或自訂網域）：改用 `http://localhost:3000`，或把那個名稱加進 `.env` 的 `FRONTEND_ALLOWED_HOSTS` 後重新建立 `frontend` |
 | 模型的 `tracking_error` 有內容 | 訓練成功但沒有記錄到 MLflow：`docker compose ps mlflow`、`docker compose logs worker`。模型本身不受影響 |
 | MLflow 回 `Invalid Host header` | MLflow 只接受 `mlflow:5000`、`localhost:*`、`127.0.0.1:*` 這幾種 Host。用其他名稱連線時要修改 `docker-compose.yml` 的 `--allowed-hosts` |
 
@@ -472,6 +538,8 @@ make frontend-check   # 前端 lint + 測試 + 建置
 - **前端沒有登入機制。** 寫入請求由前端的 server-side proxy 代為附上管理金鑰，所以「連得到前端連接埠的人」就等同擁有管理權限。
   前端連接埠因此只綁定 `127.0.0.1`；若要讓其他機器使用，必須先在前面加上有身分驗證的反向代理。
 - 前端 proxy 會拒絕來自其他網站的寫入請求（依 `Sec-Fetch-Site` / `Origin` 判斷），但不帶這些標頭的非瀏覽器用戶端（curl、腳本）不在此防護範圍內。
-- 經過前端 proxy 的請求在後端的 rate limit 中會被視為同一個來源。
+- 經過前端 proxy 的請求在後端的 rate limit 中會被視為同一個來源；稽核紀錄的 `request_ip` 也是 proxy 的位址，不是使用者的。
+- 稽核紀錄的操作者一律是 `admin`（只有一把金鑰）；被拒絕的請求不留稽核紀錄。
+- 回測的同時數量上限是軟性的，而且沒有「每個使用者」的配額；回測結果沒有清除機制。
 - 前端 proxy 不跟隨後端的重新導向（避免金鑰被帶到其他主機）；API 路徑結尾多一個 `/` 會得到 `502 BACKEND_REDIRECT_BLOCKED`。
 - 前端的 Content-Security-Policy 是靜態的，`script-src` 含 `'unsafe-inline'`（改用 nonce 會讓所有頁面變成動態渲染，目前未採用）。

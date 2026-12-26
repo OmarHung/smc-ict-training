@@ -5,7 +5,7 @@
 > - Swagger UI：`http://127.0.0.1:8000/docs`
 > - OpenAPI JSON：`http://127.0.0.1:8000/openapi.json`
 
-最後更新：2026-12-26（Phase 5）
+最後更新：2026-12-26（Phase 6）
 
 ---
 
@@ -44,6 +44,7 @@
 | HTTP | `error.code` | 說明 |
 |---|---|---|
 | 400 | `HTTP_400` | 請求內容無法解析（例如巢狀深到 JSON 解析器無法處理） |
+| 400 | `INVALID_HOST` | 請求的 `Host` 標頭不在允許的清單裡（`ALLOWED_HOSTS`，預設 `localhost`、`127.0.0.1`、`backend`）。所有路徑都適用，包含 `/health` 與 `/metrics` |
 | 401 | `UNAUTHORIZED` | 缺少或無效的 `X-API-Key` |
 | 404 | `NOT_FOUND` / `HTTP_404` | 資源或路由不存在 |
 | 409 | `RUN_NOT_READY` | 指定的分析尚未完成或已失敗，沒有可用的結果 |
@@ -53,6 +54,8 @@
 | 409 | `TRAINING_ALREADY_SUCCEEDED` | 要重新執行的訓練工作已經完成，模型已登錄 |
 | 409 | `MODEL_GATES_FAILED` | 模型沒有通過啟用檢查。`details` 為 `{"checks": [{"name", "passed", "detail"}, ...]}`（每一項檢查的結果） |
 | 409 | `MODEL_ALREADY_ACTIVE` / `MODEL_NOT_ACTIVE` | 要啟用的模型已經是使用中 / 要停用的模型不是使用中 |
+| 409 | `BACKTEST_NOT_READY` | 指定的回測尚未完成或已失敗，沒有可用的結果 |
+| 409 | `BACKTEST_ALREADY_SUCCEEDED` | 要重新執行的回測已經完成 |
 | 413 | `HTTP_413` | 請求內容超過 1,000,000 bytes。有 `Content-Length` 時不讀內容就拒絕 |
 | 422 | `VALIDATION_ERROR` | 參數驗證失敗。請求欄位的錯誤：`details` 是欄位錯誤清單（最多列 50 個，其餘以最後一筆 `type: "truncated"` 說明還有幾個）；規則設定、Setup 定義、資料集配方**內容**的錯誤：`message` 指出是哪個參數，`details` 是 `null` |
 | 422 | `NO_CANDLES` | 要分析（或建置資料集）的範圍內沒有已收盤的 K 線 |
@@ -60,7 +63,9 @@
 | 422 | `EXPORT_TOO_LARGE` | 要匯出的樣本超過單次匯出的上限（50,000 筆） |
 | 422 | `DATASET_NOT_USABLE` | 資料集版本不能用來訓練（品質檢查是 `fail`，或沒有內容檢查碼 / 特徵清單） |
 | 422 | `ALGORITHM_UNAVAILABLE` | 這個環境沒有安裝該演算法需要的套件 |
+| 422 | `MODEL_NOT_FOUND` / `MODEL_NOT_USABLE` | 回測設定裡的模型不存在 / 不能用在這份設定上（見第 7 節） |
 | 429 | `RATE_LIMITED` | 超過速率限制（預設每個來源每分鐘 600 次，`RATE_LIMIT_PER_MINUTE` 可調） |
+| 429 | `TOO_MANY_ACTIVE_BACKTESTS` | 等待中與執行中的回測已經達到上限（預設 20 個，`BACKTEST_MAX_ACTIVE_JOBS` 可調） |
 | 429 | `EXPORT_BUSY` | 已經有 2 個資料集匯出正在進行（從開始產生到檔案送完為止），請稍後再試 |
 | 500 | `INTERNAL_ERROR` | 未預期的錯誤；細節只寫入伺服器日誌 |
 | 503 | `ADMIN_KEY_NOT_CONFIGURED` | 伺服器未設定 `ADMIN_API_KEY`，寫入類操作一律停用 |
@@ -1433,11 +1438,191 @@ curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
 
 ---
 
-## 7. 尚未實作的 endpoint
+## 7. Backtests（回測）
+
+概念、撮合規則、指標的定義與限制見 [`BACKTESTING.md`](../backtesting/BACKTESTING.md)，
+風險限制見 [`RISK_MANAGEMENT.md`](../backtesting/RISK_MANAGEMENT.md)。這裡只說明 API 的用法。
+
+**運作方式：**
+
+- 一個**回測**（backtest job）= 一份回測設定（`spec`）+ 資料庫裡已收盤的 K 線。回測由 worker 在背景執行。
+- 每個回測一定有純規則的基準策略（`variant` 是 `rule`）；`spec.ai_filters` 每列一個模型，就多一個
+  「規則 + 那個模型的門檻」的策略（`variant` 是 `ai:<model_id>`），並附上與基準的比較。
+- **所有績效都已扣除交易成本**（手續費、滑價與點差、資金費率）；沒有扣成本的數字欄位名稱一律帶
+  `gross` 或 `before_costs`。把 taker 手續費或滑價設成 0 的設定會被拒絕。
+- 回測是確定性的：同一份設定 + 同一批資料 → `checksum` 完全相同。
+- 單次回測有時間上限（`BACKTEST_TIME_LIMIT_SECONDS`，預設 1800 秒）與 K 線數量上限
+  （`BACKTEST_MAX_BARS`，預設 1,500,000 根）。超過時標記為 `failed`，不留下任何結果。
+- 中斷與重新派送的處理和訓練相同。目前**沒有**刪除回測的 API。
+
+### `GET /api/v1/backtests/options` — 可以選的設定與預設值
+
+| 欄位 | 說明 |
+|---|---|
+| `backtest_version`、`versions` | 回測引擎的版本，以及規則、Setup、特徵、回測各模組的版本 |
+| `definitions` | 內建的 Setup 定義：`name`、`model`、`timeframe`、`bias_timeframes` |
+| `execution_timeframes`、`entry_orders`、`fill_rules` | 撮合的時間框架、進場單種類（`limit` / `market` / `stop`）、成交規則（`touch` / `through`） |
+| `defaults` | `execution`、`management`、`account`、`risk`、`decision` 各段的預設值 |
+| `limits` | `max_symbols`、`max_definitions`、`max_ai_filters`、`max_partial_targets` |
+| `dimensions` | 分組績效可以用的維度 |
+
+### `POST /api/v1/backtests` — 建立回測 🔒
+
+需要 `X-API-Key`。立即回傳 **202** 與建立的工作（`status` 為 `pending`）。
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `name` | ✔ | 方便辨識的名稱（可以重複）：英數字開頭，之後可以有英數字與 `_` `.` `-`，最多 64 個字元 |
+| `spec` | ✔ | 回測設定，見下表。不認得的欄位會被拒絕 |
+
+`spec`：
+
+| 欄位 | 必填 | 說明 |
+|---|---|---|
+| `exchange` | ✔ | 交易所（目前是 `okx`） |
+| `symbols` | ✔ | 商品，1 ～ 10 個 |
+| `start`、`end` | ✔ | 帶時區的時間。只交易成立時間落在 `[start, end)` 的 Setup；`end` 時還沒出場的部位強制平倉 |
+| `definitions` | ✔ | Setup 定義，1 ～ 12 個。每一項是內建定義的名稱，或完整的定義內容 |
+| `warmup_days` | | `start` 之前多讀幾天的 K 線（預設 90） |
+| `smc_configs`、`regime` | | 各時間框架的規則設定、市場狀態的設定（預設值與資料集相同） |
+| `execution` | | 撮合與交易成本：`timeframe`、`entry_order`、`fill_rule`、`maker_fee_pct`、`taker_fee_pct`、`slippage_pct`、`spread_pct`、`max_participation_pct`、`max_holding_bars`、`apply_funding`、`stop_entry_offset_r` |
+| `management` | | `partial_targets`、`break_even`、`trailing_stop` |
+| `account` | | `initial_equity`、`leverage`、`sizing`（`method`、`risk_pct`、`risk_amount`） |
+| `risk` | | 帳戶層級的風險限制 |
+| `decision` | | 每一筆交易要通過的檢查與篩選 |
+| `ai_filters` | | `[{model_id, threshold}]`，最多 4 個 |
+
+每個欄位的意義、範圍與預設值見 BACKTESTING.md 第 3 節與 RISK_MANAGEMENT.md。
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/v1/backtests \
+  -H "Content-Type: application/json" -H "X-API-Key: $ADMIN_API_KEY" \
+  -d '{
+    "name": "rule-2026",
+    "spec": {
+      "exchange": "okx",
+      "symbols": ["BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+      "start": "2026-01-15T00:00:00Z",
+      "end": "2026-12-25T00:00:00Z",
+      "definitions": ["sweep_mss_fvg_15m", "silver_bullet_5m"],
+      "execution": {"taker_fee_pct": 0.05, "slippage_pct": 0.02},
+      "account": {"initial_equity": 10000, "leverage": 3}
+    }
+  }'
+```
+
+寫入稽核紀錄 `backtest.job.request`。錯誤：
+
+| 狀態 | `code` | 情況 |
+|---|---|---|
+| 401 | `UNAUTHORIZED` | 沒有或錯誤的 `X-API-Key` |
+| 422 | `VALIDATION_ERROR` | `name` 或 `spec` 不合規則（包含 taker 手續費或滑價是 0） |
+| 422 | `SYMBOL_NOT_FOUND` | 商品不存在 |
+| 422 | `MODEL_NOT_FOUND` | `ai_filters` 裡的模型不存在 |
+| 422 | `MODEL_NOT_USABLE` | 模型不能用在這份設定上（版本、Setup 定義或規則設定與它訓練時不同；分類模型的門檻不在 0 ～ 1） |
+| 429 | `TOO_MANY_ACTIVE_BACKTESTS` | 等待中與執行中的回測已經達到上限（`BACKTEST_MAX_ACTIVE_JOBS`） |
+| 503 | `DISPATCH_FAILED` | 工作已建立，但沒有送進佇列（可以用 retry 再送一次） |
+
+### `POST /api/v1/backtests/{job_id}/retry` — 重新執行沒有完成的回測 🔒
+
+需要 `X-API-Key`。失敗的回測回到 `pending` 重新執行；等待中 / 執行中的只是重新派送
+（用在 worker 異常、工作卡住的時候）。已經成功的回 409 `BACKTEST_ALREADY_SUCCEEDED`。
+寫入稽核紀錄 `backtest.job.retry`。
+
+### `GET /api/v1/backtests` — 回測清單
+
+查詢參數：`status`（`pending` / `running` / `succeeded` / `failed`）、`limit`（1 ～ 200，預設 50）。
+最新的在前。每個回測附上每個策略的摘要，可以直接比較：
+
+| 欄位 | 說明 |
+|---|---|
+| `id`、`name`、`status`、`stage` | `stage` 是 `loading` / `detecting` / `simulating` / `saving`：執行中是目前的階段，失敗時是失敗當下的階段，其餘是空值 |
+| `exchange`、`symbols`、`range_start`、`range_end` | 回測的範圍 |
+| `spec_fingerprint`、`backtest_version` | 設定的識別碼與回測引擎的版本 |
+| `results` | 每個策略的摘要（見下表），基準在最前面；還沒有成功時是空的 |
+| `attempts`、`error_message`、`requested_by`、`created_at`、`started_at`、`finished_at` | 工作的狀態 |
+
+`results` 的每一項：
+
+| 欄位 | 說明 |
+|---|---|
+| `variant`、`label`、`is_baseline` | `rule` 或 `ai:<model_id>`；顯示用的名稱 |
+| `model_id`、`threshold` | 模型與門檻；基準是空值 |
+| `costs_included` | 固定是 `true` |
+| `trade_count`、`net_profit`、`total_return_pct`、`max_drawdown_pct` | 都已扣除成本 |
+| `is_small_sample` | 交易不到 30 筆：勝率、平均 R、報酬率的不確定性很大，不能當作策略有效或無效的證據。前端會在策略名稱旁邊標出來，而且這種策略的正報酬不用獲利的顏色 |
+| `win_rate`、`profit_factor`、`average_r`、`sharpe` | 算不出來時是空值（不是 0） |
+| `verdict` | 與基準相比的結論：`improved` / `worse` / `inconclusive` / `insufficient_data`。**只根據樣本外的期間**；基準是空值 |
+| `out_of_sample_from` | 這個時刻之前成立的 Setup，模型在訓練時看過；基準或不知道界線時是空值 |
+| `in_sample_trades` | 這個策略的交易裡，Setup 成立在 `out_of_sample_from` 之前的筆數。**大於 0 代表上面的績效包含模型看過答案的期間，高估了模型的效果** |
+| `checksum` | 結果的雜湊 |
+
+### `GET /api/v1/backtests/{job_id}` — 單一回測
+
+清單的欄位，加上：
+
+| 欄位 | 說明 |
+|---|---|
+| `spec` | 完整的設定（含補上的預設值與當時各模組的版本） |
+| `source_data` | 實際使用的市場資料：每個商品每個時間框架的根數、起訖、缺漏與雜湊，資金費率（`funding_rates` 是公布的費率的筆數、起訖與雜湊；`settlements_checksum` 是實際結算的費率的雜湊），合約規格，規則引擎處理的根數 |
+| `source_data_version` | 市場資料的識別碼 |
+| `warnings` | 對市場資料的提醒：缺漏、涵蓋範圍（含暖機不足）、資金費率不完整 |
+| `results[].metrics` | 完整的績效報告（欄位見 BACKTESTING.md 第 8 節）。`metrics.warnings` 是解讀這個策略的績效時要知道的事。`metrics.orders` 是進場單最後的結果與次數：`filled`、`partially_filled`、`expired`、`invalidated`、`target_before_entry`、`stop_before_entry`、`price_moved`、`insufficient_margin`、`risk_limit`（帳戶層級的風險限制成立時取消）、`end_of_backtest`。`metrics.stop_moves` / `metrics.stop_moves_retraced` 是停損移動的次數與其中「那一根的價格也到過新停損價」的次數 |
+| `results[].comparison` | 與基準的比較：`verdict`、`evidence`、`out_of_sample_from`、`in_sample_baseline_trades`、`in_sample_filtered_trades`，以及 `all`（整段回測）與 `out_of_sample` 兩份比較（各有 `baseline`、`filtered`、`kept`、`removed`、`added`、`selection_lift`、`average_r_change`、`win_rate_change`、`net_profit_change`、`verdict`）。`kept` / `removed` 是基準的交易裡模型分數達到 / 沒達到門檻的筆數，所以 `kept + added` 不一定等於 `filtered` 的筆數。基準是空值 |
+
+錯誤：404 `NOT_FOUND`。
+
+### `GET /api/v1/backtests/{job_id}/trades` — 逐筆交易
+
+依出場的先後排列。查詢參數：
+
+| 參數 | 說明 |
+|---|---|
+| `variant` | 哪一個策略，預設 `rule` |
+| `symbol`、`direction`（`long` / `short`）、`definition`、`exit_reason` | 篩選 |
+| `outcome` | `win`（淨損益 > 0）或 `loss`（淨損益 ≤ 0，含剛好打平的） |
+| `limit`（1 ～ 500，預設 100）、`offset` | 分頁；`meta` 有 `total`、`limit`、`offset` |
+
+每一筆：`sequence`、`setup_id`、`symbol`、`definition`、`model`、`timeframe`、`direction`、
+`detected_at`、`entry_time`、`exit_time`、`entry_price`、`exit_price`（各次出場依張數加權的平均）、
+`contracts`、`notional`、`stop_loss`、`take_profit`、`initial_risk`（1R 的金額）、`gross_pnl`、`fees`、
+`slippage_cost`、`funding`、`net_pnl`（= `gross_pnl − fees − slippage_cost − funding`）、`r_gross`、
+`r_net`、`exit_reason`、`sessions`、`trend`、`volatility`、`scores`（模型名稱 → 進場決策當下的分數）、
+`notes`（撮合時的註記，例如跳空、同一根 K 線同時碰到停損與停利）。
+
+`exit_reason`：`stop_loss`、`break_even_stop`、`trailing_stop`、`take_profit`、`time_limit`、
+`end_of_backtest`。
+
+錯誤：404（回測或策略不存在）、409 `BACKTEST_NOT_READY`（回測還沒有成功）。
+
+### `GET /api/v1/backtests/{job_id}/trades/{sequence}` — 單一筆交易
+
+上面的欄位，加上 `fills`（每一次成交：時間、種類、張數、成交價、沒有滑價時的價格、手續費、
+是不是吃單、註記）與 `setup`（Setup 成立當下規則引擎的輸出：條件與依據——為什麼進場）。
+查詢參數：`variant`。
+
+### `GET /api/v1/backtests/{job_id}/equity` — 權益曲線與回撤
+
+查詢參數：`variant`。最多約 2,000 個點；每個點是一段時間：`time`、`balance`（已實現的餘額）、
+`equity`（餘額加未實現損益，這一段最後的值）、`equity_low`（這一段最低的權益）、
+`drawdown_pct`（這一段最深的回撤）。
+
+### `GET /api/v1/backtests/{job_id}/metrics` — 分組績效
+
+查詢參數：`variant`、`dimension`（`overall`、`direction`、`symbol`、`definition`、`session`、
+`trend`、`volatility`、`month`、`exit_reason`；不給就是全部）。
+
+每一列：`dimension`、`key`、`trades`、`wins`、`losses`、`win_rate`、`win_rate_low`、`win_rate_high`
+（95% 區間）、`net_profit`、`gross_profit_before_costs`、`fees`、`slippage`、`funding`、
+`profit_factor`、`expectancy`、`average_r`、`average_r_before_costs`、`total_r`、`average_win_r`、
+`average_loss_r`、`average_holding_seconds`、`is_small_sample`（不到 30 筆，統計量只能當作參考）。
+
+---
+
+## 8. 尚未實作的 endpoint
 
 以下為規格書要求、但**目前不存在**的 API，會在對應階段加入本文件：
 
 | 分類 | 階段 |
 |---|---|
-| `/api/v1/backtests/*` | 6 |
 | `/api/v1/paper-trading/*` | 7 |

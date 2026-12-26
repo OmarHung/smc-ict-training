@@ -17,6 +17,13 @@ from app.models.analysis import (
     SwingPointRecord,
     TradingSessionRecord,
 )
+from app.models.backtest import (
+    BacktestEquityPoint,
+    BacktestJob,
+    BacktestMetric,
+    BacktestResult,
+    BacktestTrade,
+)
 from app.models.dataset import (
     DatasetVersion,
     DetectedSetupRecord,
@@ -45,6 +52,11 @@ from app.models.training import (
 __all__ = [
     "AnalysisRun",
     "AuditLog",
+    "BacktestEquityPoint",
+    "BacktestJob",
+    "BacktestMetric",
+    "BacktestResult",
+    "BacktestTrade",
     "Base",
     "DataQualityReport",
     "DataSyncJob",

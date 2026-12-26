@@ -99,7 +99,7 @@ def _check_versions(stored: Any) -> None:
         )
 
 
-def _moment(data: Mapping[str, Any], key: str) -> datetime:
+def parse_moment(data: Mapping[str, Any], key: str) -> datetime:
     value = data[key]
     problem = f"{key} 必須是帶時區的 ISO 8601 時間，例如 {_TIME_EXAMPLE}"
     if not isinstance(value, str):
@@ -113,7 +113,7 @@ def _moment(data: Mapping[str, Any], key: str) -> datetime:
     return moment
 
 
-def _definition(item: Any, location: str) -> SetupDefinition:
+def parse_definition(item: Any, location: str) -> SetupDefinition:
     if isinstance(item, str):
         builtin = builtin_definitions()
         if item not in builtin:
@@ -130,7 +130,7 @@ def _definition(item: Any, location: str) -> SetupDefinition:
         raise ValueError(f"{location}：{exc}") from exc
 
 
-def _rule_configs(value: Any) -> dict[Timeframe, SmcConfig]:
+def parse_rule_configs(value: Any) -> dict[Timeframe, SmcConfig]:
     if not isinstance(value, Mapping):
         raise ValueError("smc_configs 必須是物件（時間框架對應到規則設定）")
     supported = {timeframe.value: timeframe for timeframe in Timeframe}
@@ -152,8 +152,8 @@ def _adapter(schema: type) -> TypeAdapter[Any]:
     return TypeAdapter(schema)
 
 
-def _section(name: str, value: Any) -> Any:
-    schema = _SECTIONS[name]
+def parse_section(schema: type, name: str, value: Any) -> Any:
+    """把一段設定（JSON 物件）轉成 `schema` 這個 dataclass；任何問題都以 `ValueError` 回報。"""
     if not isinstance(value, Mapping):
         raise ValueError(f"{name} 必須是物件（參數名稱對應到值）")
     reject_unknown_keys(schema, value, name)
@@ -177,19 +177,24 @@ def recipe_from_dict(data: Mapping[str, Any]) -> DatasetRecipe:
     reject_malformed(data, "")
     _check_versions(data.get("versions"))
     definitions = tuple(
-        _definition(item, f"definitions[{index}]") for index, item in enumerate(data["definitions"])
+        parse_definition(item, f"definitions[{index}]")
+        for index, item in enumerate(data["definitions"])
     )
-    sections = {name: _section(name, data[name]) for name in _SECTIONS if name in data}
+    sections = {
+        name: parse_section(schema, name, data[name])
+        for name, schema in _SECTIONS.items()
+        if name in data
+    }
     label = sections.pop("label", LabelSettings())
     if "lower_timeframes" not in data.get("label", {}):
         label = replace(label, lower_timeframes=default_lower_timeframes(definitions))
     return DatasetRecipe(
         exchange=data["exchange"],
         symbols=tuple(data["symbols"]),
-        start=_moment(data, "start"),
-        end=_moment(data, "end"),
+        start=parse_moment(data, "start"),
+        end=parse_moment(data, "end"),
         definitions=definitions,
-        smc_configs=_rule_configs(data.get("smc_configs", {})),
+        smc_configs=parse_rule_configs(data.get("smc_configs", {})),
         warmup_days=data.get("warmup_days", DEFAULT_WARMUP_DAYS),
         label=label,
         **sections,

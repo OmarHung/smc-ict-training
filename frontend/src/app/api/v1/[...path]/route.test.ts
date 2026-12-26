@@ -3,7 +3,20 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { DELETE, GET, PATCH, POST, PUT } from "./route";
 
 const ORIGIN = "http://localhost:3000";
+const HOST = "localhost:3000";
 const ADMIN_KEY = "server-side-admin-key";
+
+/**
+ * 送到 proxy 的請求。真正的 HTTP 請求一定帶著 `Host`，測試裡的 `Request` 不會自動加上，
+ * 所以在這裡補；測試自己指定了 `Host` 時用它指定的。
+ */
+function requestTo(path: string, init: RequestInit = {}): Request {
+  const headers = new Headers(init.headers);
+  if (!headers.has("host")) {
+    headers.set("Host", HOST);
+  }
+  return new Request(`${ORIGIN}${path}`, { ...init, headers });
+}
 
 type UpstreamCall = [url: URL, init: RequestInit];
 
@@ -33,7 +46,7 @@ describe("/api/v1/[...path] route", () => {
       throw refused;
     });
 
-    const response = await GET(new Request(`${ORIGIN}/api/v1/health`));
+    const response = await GET(requestTo("/api/v1/health"));
 
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({
@@ -52,7 +65,7 @@ describe("/api/v1/[...path] route", () => {
     vi.stubEnv("BACKEND_INTERNAL_URL", "");
     const calls = stubUpstream(okEnvelope);
 
-    await GET(new Request(`${ORIGIN}/api/v1/system/info`));
+    await GET(requestTo("/api/v1/system/info"));
 
     expect(calls[0][0].toString()).toBe("http://localhost:8000/api/v1/system/info");
   });
@@ -61,7 +74,7 @@ describe("/api/v1/[...path] route", () => {
     vi.stubEnv("BACKEND_INTERNAL_URL", "http://backend:8000");
     const calls = stubUpstream(okEnvelope);
 
-    const response = await GET(new Request(`${ORIGIN}/api/v1/health`));
+    const response = await GET(requestTo("/api/v1/health"));
 
     expect(calls[0][0].toString()).toBe("http://backend:8000/api/v1/health");
     expect(response.status).toBe(200);
@@ -72,7 +85,7 @@ describe("/api/v1/[...path] route", () => {
     vi.stubEnv("ADMIN_API_KEY", ADMIN_KEY);
     const calls = stubUpstream(okEnvelope);
 
-    await GET(new Request(`${ORIGIN}/api/v1/health`, { headers: { "X-API-Key": "from-browser" } }));
+    await GET(requestTo("/api/v1/health", { headers: { "X-API-Key": "from-browser" } }));
 
     expect(new Headers(calls[0][1].headers).has("x-api-key")).toBe(false);
   });
@@ -85,7 +98,7 @@ describe("/api/v1/[...path] route", () => {
   ] as const)("adds the server-side admin key to a %s", async (method, handler) => {
     vi.stubEnv("ADMIN_API_KEY", ADMIN_KEY);
     const calls = stubUpstream(okEnvelope);
-    const request = new Request(`${ORIGIN}/api/v1/jobs/1`, {
+    const request = requestTo("/api/v1/jobs/1", {
       method,
       headers: { "X-API-Key": "from-browser", Cookie: "session=abc" },
     });
@@ -106,7 +119,7 @@ describe("/api/v1/[...path] route", () => {
     vi.stubEnv("ADMIN_API_KEY", ADMIN_KEY);
     const calls = stubUpstream(okEnvelope);
 
-    await POST(new Request(`${ORIGIN}${path}`, { method: "POST" }));
+    await POST(requestTo(path, { method: "POST" }));
 
     expect(calls[0][0].toString()).toBe(`http://backend:8000${path}`);
     expect(new Headers(calls[0][1].headers).get("x-api-key")).toBe(ADMIN_KEY);
@@ -127,7 +140,7 @@ describe("/api/v1/[...path] route", () => {
     );
 
     const response = await GET(
-      new Request(`${ORIGIN}/api/v1/datasets/5d2f1c9a/export?format=parquet&split=train`),
+      requestTo("/api/v1/datasets/5d2f1c9a/export?format=parquet&split=train"),
     );
 
     expect(calls[0][0].search).toBe("?format=parquet&split=train");
@@ -135,6 +148,19 @@ describe("/api/v1/[...path] route", () => {
     expect(response.headers.get("content-type")).toBe("application/vnd.apache.parquet");
     expect(response.headers.get("content-disposition")).toBe(disposition);
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
+  test("refuses a Host that is not on the allow-list before anything reaches the backend", async () => {
+    vi.stubEnv("ADMIN_API_KEY", ADMIN_KEY);
+    const calls = stubUpstream(okEnvelope);
+
+    const response = await POST(
+      requestTo("/api/v1/backtests", { method: "POST", headers: { Host: "evil.example:3000" } }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ success: false, error: { code: "INVALID_HOST" } });
+    expect(calls).toEqual([]);
   });
 
   test("never returns the admin key to the browser", async () => {
@@ -146,7 +172,7 @@ describe("/api/v1/[...path] route", () => {
       ),
     );
 
-    const response = await POST(new Request(`${ORIGIN}/api/v1/jobs`, { method: "POST" }));
+    const response = await POST(requestTo("/api/v1/jobs", { method: "POST" }));
 
     expect([...response.headers.keys()].sort()).toEqual(["cache-control", "content-type"]);
     expect(await response.text()).not.toContain(ADMIN_KEY);

@@ -1,4 +1,5 @@
 import type { AnalysisRunStatus } from "@/types/analysis";
+import type { BacktestJobStatus } from "@/types/backtest";
 import type { DatasetStatus } from "@/types/dataset";
 import type { QualityStatus, SyncJobStatus } from "@/types/market";
 import type {
@@ -69,6 +70,10 @@ export const DATASET_STATUS_PRESENTATION: Record<DatasetStatus, StatusPresentati
 
 /** 模型訓練也是同一種背景工作，狀態的呈現方式相同。 */
 export const TRAINING_JOB_STATUS_PRESENTATION: Record<TrainingJobStatus, StatusPresentation> =
+  SYNC_JOB_STATUS_PRESENTATION;
+
+/** 回測也是同一種背景工作，狀態的呈現方式相同。 */
+export const BACKTEST_JOB_STATUS_PRESENTATION: Record<BacktestJobStatus, StatusPresentation> =
   SYNC_JOB_STATUS_PRESENTATION;
 
 /** 連不上後端時一律視為離線，不沿用上一次成功的結果。 */

@@ -3,7 +3,7 @@
 > 只描述**已經存在於 migration 中**的資料表。後續階段的資料表在實作時才會加入本文件。
 > 規劃中的資料表分組見 [ARCHITECTURE.md §5.2](ARCHITECTURE.md)。
 
-最後更新：2026-12-26（migration head：`0005`）
+最後更新：2026-12-26（migration head：`0006`）
 
 ---
 
@@ -309,10 +309,68 @@ erDiagram
         float expected_r
         jsonb contributions
     }
+    backtest_jobs ||--o{ backtest_results : "job_id"
+    model_registry ||--o{ backtest_results : "model_id"
+    backtest_results ||--o{ backtest_trades : "result_id"
+    backtest_results ||--o{ backtest_equity_curves : "result_id"
+    backtest_results ||--o{ backtest_metrics : "result_id"
+    backtest_jobs {
+        uuid id PK
+        varchar status
+        varchar stage
+        varchar name
+        jsonb spec
+        varchar spec_fingerprint
+        jsonb source_data
+        varchar source_data_version
+        jsonb warnings
+    }
+    backtest_results {
+        uuid id PK
+        uuid job_id FK
+        varchar variant
+        bool is_baseline
+        uuid model_id FK
+        float threshold
+        int trade_count
+        float net_profit
+        float total_return_pct
+        varchar verdict
+        int in_sample_trades
+        jsonb metrics
+        jsonb comparison
+        varchar checksum
+    }
+    backtest_trades {
+        bigint id PK
+        uuid result_id FK
+        int sequence
+        varchar setup_id
+        float net_pnl
+        float r_net
+        varchar exit_reason
+        jsonb fills
+        jsonb setup
+    }
+    backtest_equity_curves {
+        bigint id PK
+        uuid result_id FK
+        timestamptz time
+        float equity
+        float drawdown_pct
+    }
+    backtest_metrics {
+        bigint id PK
+        uuid result_id FK
+        varchar dimension
+        varchar key
+        int trades
+        float average_r
+    }
 ```
 
 分析結果的十張資料表欄位較多，圖中只畫出關聯；欄位見 3.12–3.15。資料集的五張表見 3.16–3.20，
-模型訓練的五張表見 3.21–3.25。
+模型訓練的五張表見 3.21–3.25，回測的五張表見 3.26–3.30。
 
 ---
 
@@ -969,6 +1027,130 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 
 預測只用 Setup 成立當下的特徵；實際的結果在 `labels`，查詢時才併在一起對照，不存在這張表裡。
 
+### 3.26 `backtest_jobs`
+
+一次回測：一份設定加上資料庫裡已收盤的 K 線。概念見 [BACKTESTING.md](../backtesting/BACKTESTING.md)。
+
+回測的五張表裡，**價格、數量與金額一律用 `double precision`（float）而不是 `NUMERIC`**：
+回測的結果是浮點運算的產物，要能位元完全相同地讀回來，`checksum` 才驗證得了可重現性。
+這是第 1 節「價格 / 數量用 NUMERIC」的例外；市場資料本身仍然是 NUMERIC。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `status` | varchar(16) | NOT NULL，預設 `pending` | `pending` / `running` / `succeeded` / `failed` |
+| `name` | varchar(64) | NOT NULL | 方便辨識的名稱，可以重複 |
+| `spec` | jsonb | NOT NULL | 完整的回測設定（含補上的預設值與當時各模組的版本） |
+| `spec_fingerprint` | varchar(64) | NOT NULL | 設定的雜湊 |
+| `backtest_version` | varchar(16) | NOT NULL | 回測引擎的版本 |
+| `exchange` | varchar(32) | NOT NULL | |
+| `symbols` | jsonb | NOT NULL | 商品清單 |
+| `range_start` / `range_end` | timestamptz | NOT NULL | 回測的範圍 |
+| `stage` | varchar(16) | NULL | `loading` / `detecting` / `simulating` / `saving` |
+| `source_data` | jsonb | NULL | 實際使用的市場資料摘要（成功之後才有） |
+| `source_data_version` | varchar(64) | NULL | 市場資料的雜湊 |
+| `warnings` | jsonb | NULL | 對市場資料的提醒 |
+| `attempts` | int | NOT NULL，預設 0 | 執行過幾次 |
+| `error_message` | text | NULL | 失敗的原因（可以直接給使用者看的文字） |
+| `task_id` | varchar(64) | NULL | 佇列裡的工作編號 |
+| `requested_by` | varchar(64) | NOT NULL | |
+| `created_at` / `started_at` / `finished_at` | timestamptz | | |
+
+索引：`ix_backtest_jobs_status_created (status, created_at)`。
+
+### 3.27 `backtest_results`
+
+一個策略在一次回測裡的結果：純規則的基準（`variant = rule`），或加上一個模型的門檻
+（`variant = ai:<model_id>`）。結果與工作的「成功」在同一個交易裡寫入，失敗的回測沒有任何結果。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | uuid | PK | |
+| `job_id` | uuid | NOT NULL, FK → `backtest_jobs.id`（CASCADE） | `(job_id, variant)` 與 `(job_id, position)` 各自唯一 |
+| `variant` | varchar(64) | NOT NULL | |
+| `label` | varchar(128) | NOT NULL | 顯示用的名稱 |
+| `position` | int | NOT NULL | 顯示的順序；基準是 0 |
+| `is_baseline` | bool | NOT NULL | |
+| `model_id` | uuid | NULL, FK → `model_registry.id`（**RESTRICT**） | 回測用過的模型不可以刪除：結果的來源必須查得到 |
+| `threshold` | float | NULL | 模型分數的下限 |
+| `trade_count` | int | NOT NULL, ≥ 0 | |
+| `net_profit` / `total_return_pct` / `max_drawdown_pct` | float | NOT NULL | 都已扣除成本 |
+| `win_rate` / `profit_factor` / `average_r` / `sharpe` | float | NULL | 算不出來時是 NULL |
+| `verdict` | varchar(32) | NULL | 與基準相比的結論（只根據樣本外）；基準是 NULL |
+| `out_of_sample_from` | timestamptz | NULL | 這個時刻之前成立的 Setup，模型在訓練時看過 |
+| `in_sample_trades` | int | NULL | 這個策略的交易裡，Setup 成立在那個時刻之前的筆數 |
+| `metrics` | jsonb | NOT NULL | 完整的績效報告 |
+| `comparison` | jsonb | NULL | 與基準的比較；基準是 NULL |
+| `checksum` | varchar(64) | NOT NULL | 每一筆成交與每一個權益點的雜湊 |
+| `created_at` | timestamptz | NOT NULL | |
+
+CHECK：`is_baseline = (model_id IS NULL)`、`is_baseline = (verdict IS NULL)`、
+`in_sample_trades BETWEEN 0 AND trade_count`、`trade_count >= 0`。
+
+### 3.28 `backtest_trades`
+
+逐筆交易，依出場的先後編號。每一筆都連得回它的 Setup（`setup_id`）、進場當下規則引擎的輸出
+（`setup`）、模型的分數（`scores`）與每一次成交（`fills`）。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `result_id` | uuid | NOT NULL, FK → `backtest_results.id`（CASCADE） | `(result_id, sequence)` 唯一 |
+| `sequence` | int | NOT NULL | 從 1 開始 |
+| `setup_id` | varchar(32) | NOT NULL | Setup 的識別碼（由定義、商品、時間框架、方向與型態的錨點算出來的雜湊）：同一個 Setup 在資料集與回測裡是同一個值 |
+| `symbol` | varchar(64) | NOT NULL | |
+| `definition` / `model` | varchar(64) | NOT NULL | Setup 定義的名稱、進場模型 |
+| `timeframe` / `direction` | varchar(8) | NOT NULL | |
+| `detected_at` / `entry_time` / `exit_time` | timestamptz | NOT NULL | Setup 成立、進場成交、最後一次出場 |
+| `entry_price` / `exit_price` | float | NOT NULL | 實際的成交價（出場是依張數加權的平均） |
+| `contracts` / `notional` | float | NOT NULL | 張數（> 0）、以進場價計算的名目價值 |
+| `stop_loss` / `take_profit` | float | NOT NULL | 進場時的停損與停利 |
+| `initial_risk` | float | NOT NULL, > 0 | 1R 的金額 |
+| `gross_pnl` / `fees` / `slippage_cost` / `funding` / `net_pnl` | float | NOT NULL | `net_pnl = gross_pnl − fees − slippage_cost − funding` |
+| `r_gross` / `r_net` | float | NOT NULL | |
+| `exit_reason` | varchar(24) | NOT NULL | |
+| `sessions` | jsonb | NOT NULL | Setup 成立時所在的交易時段 |
+| `trend` / `volatility` | varchar(24) | NULL | Setup 成立時的市場狀態 |
+| `scores` | jsonb | NOT NULL | 模型名稱 → 分數 |
+| `setup` | jsonb | NOT NULL | Setup 成立當下規則引擎的輸出。不含之後才知道的失效資訊 |
+| `fills` | jsonb | NOT NULL | 每一次成交 |
+| `notes` | jsonb | NOT NULL | 撮合時的註記 |
+
+索引：`ix_backtest_trades_result_entry (result_id, entry_time)`。
+CHECK：`contracts > 0`、`initial_risk > 0`、`exit_time >= entry_time`、`entry_time > detected_at`
+（一張單不可能在 Setup 成立之前或當下成交）。
+
+### 3.29 `backtest_equity_curves`
+
+權益曲線，壓縮到最多約 2,000 個點。每一筆代表一段時間。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `result_id` | uuid | NOT NULL, FK（CASCADE） | `(result_id, time)` 唯一 |
+| `time` | timestamptz | NOT NULL | 這一段結束的時間 |
+| `balance` | float | NOT NULL | 已實現的餘額 |
+| `equity` | float | NOT NULL | 餘額加未實現損益：這一段最後的值 |
+| `equity_low` | float | NOT NULL | 這一段之內最低的權益 |
+| `drawdown_pct` | float | NOT NULL | 這一段之內最深的回撤 |
+
+### 3.30 `backtest_metrics`
+
+分組績效：整體（`overall` / `all`），以及依方向、商品、Setup 定義、時段、趨勢、波動、月份、
+出場原因分組。
+
+| 欄位 | 型別 | 約束 | 說明 |
+|---|---|---|---|
+| `id` | bigint | PK | |
+| `result_id` | uuid | NOT NULL, FK（CASCADE） | `(result_id, dimension, key)` 唯一 |
+| `dimension` | varchar(24) | NOT NULL | |
+| `key` | varchar(64) | NOT NULL | |
+| `trades` / `wins` / `losses` | int | NOT NULL | `trades >= 0` |
+| `win_rate` / `win_rate_low` / `win_rate_high` | float | NULL | 勝率與 95% Wilson 區間 |
+| `net_profit` / `gross_profit_before_costs` / `fees` / `slippage` / `funding` / `total_r` | float | NOT NULL | |
+| `profit_factor` / `expectancy` / `average_r` / `average_r_before_costs` / `average_win_r` / `average_loss_r` / `average_holding_seconds` | float | NULL | 算不出來時是 NULL |
+| `is_small_sample` | bool | NOT NULL | 不到 30 筆 |
+
 ---
 
 ## 4. 資料保留政策
@@ -983,6 +1165,7 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 | `data_sync_jobs`、`data_quality_reports` | 永久保留（資料來源的追溯紀錄）；**目前尚未有自動清除** |
 | `analysis_runs` 與十張結果資料表 | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由 K 線與設定重新算出來，所以它們不是不可取代的資料。資料集不參照分析（建置時以同一份規則引擎重新計算）。刪除一筆 `analysis_runs` 會連帶刪除它的全部結果（CASCADE） |
 | `feature_datasets`、`dataset_versions` 與 `detected_setups`、`feature_records`、`labels` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。內容可以由 K 線與配方重新算出來（`content_checksum` 可以驗證）。**有訓練工作或模型參照的版本不能刪除**（外鍵是 RESTRICT）；沒有被參照時，刪除一筆 `feature_datasets` 會連帶刪除它的所有版本與內容（CASCADE） |
+| `backtest_jobs`、`backtest_results`、`backtest_trades`、`backtest_equity_curves`、`backtest_metrics` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。結果可以由同一份設定與同一批市場資料重新算出來（`checksum` 可以驗證）。刪除一筆 `backtest_jobs` 會連帶刪除它的全部結果（CASCADE）。**被回測用過的模型不能刪除**（`backtest_results.model_id` 是 RESTRICT） |
 | `training_jobs`、`model_registry`、`model_artifacts`、`model_evaluations`、`prediction_records` | 目前全部保留，**沒有刪除的 API，也沒有自動清除**。模型可以由同樣的設定與資料集版本重新訓練出來（訓練是確定性的，`artifact_checksum` 可以驗證），但那需要當時的套件版本。刪除一筆 `model_registry` 會連帶刪除它的模型檔、指標與預測（CASCADE） |
 
 分析結果的資料量（實測，預設設定，BTC-USDT-SWAP）：
@@ -1001,4 +1184,4 @@ worker 異常終止時連線中斷，鎖會自動釋放，工作仍可被重新�
 
 模型訓練的資料量（實測，`btc-eth-2026` v2）：每個模型 `prediction_records` 1,031 筆（三段有成交的樣本）、`model_evaluations` 3 筆；模型檔從 7 KB（Logistic Regression）到 958 KB（Random Forest 的 Expected R 模型，四個目標各 300 棵樹）。
 
-回測等的保留政策，會在對應資料表建立時補上。
+模擬交易等的保留政策，會在對應資料表建立時補上。

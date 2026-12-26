@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.timeframes import Timeframe
@@ -106,13 +106,25 @@ def required_timeframes(recipe: DatasetRecipe) -> tuple[Timeframe, ...]:
     return tuple(sorted(needed, key=lambda timeframe: timeframe.seconds))
 
 
-def _load_series(
-    session: Session, symbol: TradingSymbol, timeframe: Timeframe, start: datetime, end: datetime
+def load_series(
+    session: Session,
+    symbol: TradingSymbol,
+    timeframe: Timeframe,
+    start: datetime,
+    end: datetime,
+    *,
+    closed_by: datetime | None = None,
 ) -> tuple[list[Bar], SeriesInfo]:
+    """讀出開盤時間落在 [start, end) 的已收盤 K 線，以及這一段資料的摘要與內容雜湊。
+
+    `closed_by`：有給的話，收盤時間晚於這一刻的 K 線不讀（也不算進雜湊）。
+    """
     digest = hashlib.sha256()
     bars: list[Bar] = []
     missing = 0
     for bar in iter_closed_bars(session, symbol.id, timeframe, start=start, end=end):
+        if closed_by is not None and bar.close_time > closed_by:
+            break
         if bar.close_time - bar.open_time != timeframe.delta:
             raise SourceDataError(
                 f"{symbol.symbol} {timeframe.value} 的 K 線 {bar.open_time.isoformat()} "
@@ -133,11 +145,27 @@ def _load_series(
     return bars, info
 
 
-def _load_funding(
-    session: Session, symbol: TradingSymbol, start: datetime, end: datetime
+def load_funding(
+    session: Session,
+    symbol: TradingSymbol,
+    start: datetime,
+    end: datetime,
+    *,
+    settled: bool = False,
 ) -> tuple[FundingRates, str]:
+    """讀出結算時間落在 [start, end) 的資金費率，以及它們的內容雜湊。
+
+    `settled`：False 是結算前公布的費率（特徵用的就是這個，資料集與回測要一致）；
+    True 是交易所事後回報的**實際結算費率**，沒有回報時才退回公布的費率——
+    計算持倉實際收付的金額要用這一個。
+    """
+    rate = (
+        func.coalesce(FundingRateRecord.realized_rate, FundingRateRecord.funding_rate)
+        if settled
+        else FundingRateRecord.funding_rate
+    )
     stmt = (
-        select(FundingRateRecord.funding_time, FundingRateRecord.funding_rate)
+        select(FundingRateRecord.funding_time, rate)
         .where(
             FundingRateRecord.symbol_id == symbol.id,
             FundingRateRecord.funding_time >= start,
@@ -161,7 +189,7 @@ def load_symbol_source(
     series: dict[Timeframe, Sequence[Bar]] = {}
     info: dict[Timeframe, SeriesInfo] = {}
     for timeframe in recipe.data_timeframes:
-        bars, loaded = _load_series(session, symbol, timeframe, start, end)
+        bars, loaded = load_series(session, symbol, timeframe, start, end)
         info[timeframe] = loaded
         if bars:
             series[timeframe] = bars
@@ -177,7 +205,7 @@ def load_symbol_source(
                 f"{symbol.symbol} {timeframe.value} 在指定的範圍（{recipe.start.isoformat()} ～ "
                 f"{recipe.end.isoformat()}）內沒有已收盤的 K 線，請先同步市場資料"
             )
-    funding, funding_checksum = _load_funding(session, symbol, recipe.warmup_start, recipe.end)
+    funding, funding_checksum = load_funding(session, symbol, recipe.warmup_start, recipe.end)
     return SymbolSource(
         symbol=symbol.symbol,
         symbol_id=symbol.id,

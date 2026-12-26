@@ -15,6 +15,18 @@ export function parseUtcInput(value: string): string | null {
   return Number.isNaN(Date.parse(iso)) ? null : iso;
 }
 
+/** 一般的十進位寫法：可以有負號與小數點，不接受 `0x10`、`1e3`、`Infinity` 這些 `Number()` 會讀成數值的寫法。 */
+const PLAIN_DECIMAL_PATTERN = /^-?(\d+(\.\d+)?|\.\d+)$/;
+
+/**
+ * 把使用者輸入的文字讀成數值；前後的空白會忽略，不是一般十進位寫法時回傳 null。
+ * 不直接用 `Number()`：它會把 `0x2710` 讀成 10000、`1e1` 讀成 10，使用者看到的與送出的不一樣。
+ */
+export function parseDecimalInput(text: string): number | null {
+  const trimmed = text.trim();
+  return PLAIN_DECIMAL_PATTERN.test(trimmed) ? Number(trimmed) : null;
+}
+
 /** 每個欄位的錯誤訊息；沒有錯誤的欄位不會出現。 */
 export type FieldErrors<Field extends string> = Partial<Record<Field, string>>;
 

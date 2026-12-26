@@ -214,6 +214,23 @@ def test_contract_volume_is_converted_using_the_synced_contract_value(
     assert stored.volume_contracts == 250.0
 
 
+def test_contract_volume_conversion_includes_the_contract_multiplier(
+    db_session: Session, settings: Settings, symbol: TradingSymbol, tmp_path: Path
+) -> None:
+    # 一張合約的 base asset 數量是「面值 × 乘數」；只乘面值會低估成交量
+    symbol.contract_value, symbol.contract_value_currency, symbol.base_asset = 0.01, "BTC", "BTC"
+    symbol.contract_multiplier = 10.0
+    db_session.flush()
+    path = candle_file(tmp_path, [make_candle(0, volume=250.0)])
+    request = request_for(symbol, settings, path, volume_unit=VolumeUnit.CONTRACTS)
+
+    import_candle_file(db_session, request, now=NOW)
+
+    (stored,) = load_candles(db_session, symbol.id, H1, T0, NOW)
+    assert stored.volume == pytest.approx(25.0)
+    assert stored.volume_contracts == 250.0
+
+
 def test_contract_volume_without_synced_spec_is_rejected(
     db_session: Session, settings: Settings, symbol: TradingSymbol, tmp_path: Path
 ) -> None:

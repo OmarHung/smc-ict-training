@@ -13,6 +13,8 @@ os.environ["ENVIRONMENT"] = "test"
 os.environ["ADMIN_API_KEY"] = TEST_ADMIN_KEY
 os.environ["RATE_LIMIT_PER_MINUTE"] = "0"
 os.environ["LIVE_TRADING_ENABLED"] = "false"
+# 測試的 client 用 http://test 連線
+os.environ["ALLOWED_HOSTS"] = "test"
 # 測試不可以寫到真的追蹤伺服器，即使 .env 裡設定了網址
 os.environ["MLFLOW_TRACKING_URI"] = ""
 

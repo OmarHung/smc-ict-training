@@ -18,7 +18,8 @@ from typing import Any
 
 import numpy as np
 
-from app.modules.training.metrics import interval, resampled_means, spearman
+from app.core.bootstrap import interval, resampled_means
+from app.modules.training.metrics import spearman
 from app.modules.training.samples import CLASSES, OutcomeClass
 
 TOP_SHARE = 0.2

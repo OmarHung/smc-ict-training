@@ -3,7 +3,6 @@
 全部寫在呼叫端的交易裡（不 commit）：任何一步失敗，這個模型就完全不存在。
 """
 
-import math
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -11,6 +10,7 @@ from typing import Any
 import numpy as np
 from sqlalchemy.orm import Session
 
+from app.core.jsonable import json_safe
 from app.models import DatasetVersion, ModelArtifact, ModelRecord, TrainingJob
 from app.modules.training.artifact import checksum, library_versions
 from app.modules.training.classifier import ClassifierResult
@@ -48,21 +48,6 @@ _EXPECTED_COLUMNS = {
 }
 
 type TrainingResult = ClassifierResult | RegressorResult
-
-
-def json_safe(value: Any) -> Any:
-    """轉成可以存成 JSON 的內容：numpy 的數值變成一般的數值，不是有限的數值變成空值。"""
-    if isinstance(value, Mapping):
-        return {str(key): json_safe(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [json_safe(item) for item in value]
-    if isinstance(value, np.ndarray):
-        return json_safe(value.tolist())
-    if isinstance(value, np.generic):
-        return json_safe(value.item())
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
 
 
 def _require_finite(values: np.ndarray, what: str) -> None:

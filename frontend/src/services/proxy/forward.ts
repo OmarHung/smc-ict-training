@@ -2,6 +2,7 @@ import "server-only";
 
 import { UPSTREAM_TIMEOUT_MS, type ProxyConfig } from "./config";
 import { buildDownstreamHeaders, buildUpstreamHeaders, isSafeMethod } from "./headers";
+import { isAllowedHost } from "./hostGuard";
 import { isCrossSiteRequest } from "./originGuard";
 import { proxyErrorResponse } from "./proxyError";
 import { buildUpstreamUrl } from "./target";
@@ -56,6 +57,10 @@ export async function forwardToBackend(
   config: ProxyConfig,
   fetchImpl: FetchLike = fetch,
 ): Promise<Response> {
+  // 先看 Host（讀取與寫入都檢查）：被改解析到本機的網域在瀏覽器眼中是同源，同源檢查擋不住。
+  if (!isAllowedHost(request.headers, config.allowedHosts)) {
+    return proxyErrorResponse("INVALID_HOST");
+  }
   const method = request.method.toUpperCase();
   if (!isSafeMethod(method) && isCrossSiteRequest(request.headers)) {
     return proxyErrorResponse("CROSS_SITE_REQUEST_BLOCKED");

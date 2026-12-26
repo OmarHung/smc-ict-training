@@ -89,10 +89,26 @@ describe("navigation config", () => {
     ]);
   });
 
+  test("lists the backtests page under the backtesting section", () => {
+    const backtesting = NAV_SECTIONS.find((section) => section.title === "回測 Backtesting");
+
+    expect(backtesting?.items.map(({ href, label }) => [href, label])).toEqual([
+      ["/backtests", "回測與績效 Backtests"],
+    ]);
+  });
+
   test("lists every page exactly once", () => {
     const hrefs = NAV_ITEMS.map((item) => item.href);
 
-    expect(hrefs).toEqual(["/", "/market", "/market/chart", "/analysis", "/datasets", "/training"]);
+    expect(hrefs).toEqual([
+      "/",
+      "/market",
+      "/market/chart",
+      "/analysis",
+      "/datasets",
+      "/training",
+      "/backtests",
+    ]);
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
@@ -114,5 +130,10 @@ describe("navigation config", () => {
   test("sends the model training module to the training page", () => {
     expect(MODULE_ROUTES.ml_training).toBe("/training");
     expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.ml_training);
+  });
+
+  test("sends the backtesting module to the backtests page", () => {
+    expect(MODULE_ROUTES.backtesting).toBe("/backtests");
+    expect(NAV_ITEMS.map((item) => item.href)).toContain(MODULE_ROUTES.backtesting);
   });
 });

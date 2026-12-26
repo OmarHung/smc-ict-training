@@ -18,18 +18,13 @@ import numpy as np
 from scipy.stats import spearmanr
 from sklearn.metrics import average_precision_score, roc_auc_score
 
+from app.core.bootstrap import bootstrap_mean
 from app.modules.training.samples import CLASSES, OutcomeClass
 
 LOG_LOSS_FLOOR = 1e-12
 """計算 Log Loss 時機率的下限：模型把實際發生的類別說成 0 時，損失是有限的大數而不是無限大。"""
 CALIBRATION_BINS = 10
 MIN_BIN_SIZE = 5
-BOOTSTRAP_ROUNDS = 2000
-BOOTSTRAP_SEED = 20261226
-"""拔靴法固定的亂數種子。同一段資料上的每個模型都用同一組重抽，比較才公平。"""
-MAX_BOOTSTRAP_CELLS = 2_000_000
-"""一次展開的「輪數 × 樣本數」上限；超過就分批，記憶體才不會隨樣本數成長。"""
-CONFIDENCE_LEVEL = 0.95
 HALF_NORMAL_MEAN = math.sqrt(2.0 / math.pi)
 """標準常態分布絕對值的平均。"""
 TP_INDEX = CLASSES.index(OutcomeClass.TP)
@@ -144,52 +139,6 @@ def classification_metrics(classes: np.ndarray, probabilities: np.ndarray) -> di
         # 列是實際的類別、欄是機率最高的類別，順序同 CLASSES
         "confusion_matrix": confusion.tolist(),
     }
-
-
-def block_length(count: int) -> int:
-    """區塊長度：樣本數的立方根（無條件進位）。"""
-    return max(1, math.ceil(count ** (1.0 / 3.0)))
-
-
-def resampled_means(columns: np.ndarray) -> np.ndarray:
-    """環狀的區塊拔靴法：每一輪重抽之後各欄的平均（形狀：輪數 × 欄數）。
-
-    `columns` 的列依時間排序。同一輪裡每一欄用的是同一組重抽的樣本，
-    所以可以拿各欄的平均再算比值或差。各輪分批展開，記憶體不隨樣本數成長。
-    """
-    count = len(columns)
-    length = block_length(count)
-    blocks = math.ceil(count / length)
-    starts = np.random.default_rng(BOOTSTRAP_SEED).integers(
-        0, count, size=(BOOTSTRAP_ROUNDS, blocks)
-    )
-    offsets = np.arange(length)
-    batch = max(1, MAX_BOOTSTRAP_CELLS // count)
-    means = np.empty((BOOTSTRAP_ROUNDS, columns.shape[1]), dtype=np.float64)
-    for first in range(0, BOOTSTRAP_ROUNDS, batch):
-        chosen = starts[first : first + batch]
-        index = ((chosen[:, :, None] + offsets) % count).reshape(len(chosen), -1)[:, :count]
-        means[first : first + batch] = columns[index].mean(axis=1)
-    return means
-
-
-def interval(point: float, draws: np.ndarray, count: int) -> dict[str, Any]:
-    """點估計與各輪重抽的結果 → 信賴區間。"""
-    tail = (1.0 - CONFIDENCE_LEVEL) / 2.0
-    return {
-        "mean": float(point),
-        "low": float(np.quantile(draws, tail)),
-        "high": float(np.quantile(draws, 1.0 - tail)),
-        "confidence_level": CONFIDENCE_LEVEL,
-        "block_length": block_length(count),
-        "rounds": BOOTSTRAP_ROUNDS,
-    }
-
-
-def bootstrap_mean(values: np.ndarray) -> dict[str, Any]:
-    """`values`（依時間排序）平均值的信賴區間。"""
-    draws = resampled_means(values[:, None])[:, 0]
-    return interval(float(values.mean()), draws, len(values))
 
 
 def improvement(baseline_loss: np.ndarray, model_loss: np.ndarray) -> dict[str, Any]:

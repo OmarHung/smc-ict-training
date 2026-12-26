@@ -1,0 +1,874 @@
+{
+ "id": "cda3dd74-af93-448a-be24-b314a8d8d792",
+ "status": "succeeded",
+ "stage": null,
+ "name": "ai-filter-2026-out-of-sample",
+ "exchange": "okx",
+ "symbols": [
+  "BTC-USDT-SWAP",
+  "ETH-USDT-SWAP"
+ ],
+ "range_start": "2026-10-29T00:00:00Z",
+ "range_end": "2026-12-25T00:00:00Z",
+ "spec_fingerprint": "2325686817be6193",
+ "backtest_version": "1.0.0",
+ "results": [
+  {
+   "id": "fd5a52b6-aa34-401b-9ae5-67e6bc203578",
+   "variant": "rule",
+   "label": "純規則策略",
+   "is_baseline": true,
+   "model_id": null,
+   "threshold": null,
+   "costs_included": true,
+   "trade_count": 106,
+   "is_small_sample": false,
+   "net_profit": -1163.4507702876185,
+   "total_return_pct": -11.634507702876217,
+   "max_drawdown_pct": 16.08009955621256,
+   "win_rate": 0.3490566037735849,
+   "profit_factor": 0.786909593551874,
+   "average_r": -0.23204932118289257,
+   "sharpe": -3.205079992720646,
+   "verdict": null,
+   "out_of_sample_from": null,
+   "in_sample_trades": null,
+   "checksum": "a68e5d39a62213a71a0d6ba1e868f03d93e59b75e038acd3914bdb3fd6f904a1",
+   "metrics": {
+    "days": 57.0,
+    "fees": 1062.4208292821202,
+    "long": {
+     "fees": 387.13391019572754,
+     "wins": 11,
+     "losses": 24,
+     "trades": 35,
+     "funding": 4.8498410487297825,
+     "total_r": -16.738450636364142,
+     "slippage": 120.09739254500064,
+     "win_rate": 0.3142857142857143,
+     "average_r": -0.4782414467532612,
+     "breakeven": 0,
+     "expectancy": -22.817083251127112,
+     "net_profit": -798.597913789449,
+     "average_win_r": 1.5842361850337545,
+     "profit_factor": 0.5610188786011303,
+     "average_loss_r": -1.4235436946556435,
+     "is_small_sample": false,
+     "win_rate_interval": {
+      "low": 0.18550844674265818,
+      "high": 0.4797976361206918
+     },
+     "average_r_before_costs": -0.12209558907952905,
+     "average_holding_seconds": 13654.285714285714,
+     "gross_profit_before_costs": -286.516769999991
+    },
+    "wins": 37,
+    "costs": {
+     "fees": 1062.4208292821202,
+     "total": 1362.1935602876342,
+     "funding": -1.5554463244928585,
+     "slippage": 301.32817733000684,
+     "average_cost_r": 0.2742607300159205,
+     "fees_return_pct": 10.624208292821201,
+     "total_return_pct": 13.621935602876341,
+     "funding_return_pct": -0.015554463244928584,
+     "slippage_return_pct": 3.0132817733000685,
+     "share_of_gross_profit_pct": 685.4052719535277
+    },
+    "short": {
+     "fees": 675.2869190863926,
+     "wins": 26,
+     "losses": 45,
+     "trades": 71,
+     "funding": -6.405287373222641,
+     "total_r": -7.858777409022468,
+     "slippage": 181.23078478500622,
+     "win_rate": 0.36619718309859156,
+     "average_r": -0.11068700576087984,
+     "breakeven": 0,
+     "expectancy": -5.1387726267347835,
+     "net_profit": -364.8528564981696,
+     "average_win_r": 1.8565265248951885,
+     "profit_factor": 0.8997845551495299,
+     "average_loss_r": -1.2472992679177193,
+     "is_small_sample": false,
+     "win_rate_interval": {
+      "low": 0.26370221333974514,
+      "high": 0.48242780203688757
+     },
+     "average_r_before_costs": 0.12320781625471097,
+     "average_holding_seconds": 10732.394366197183,
+     "gross_profit_before_costs": 485.25956000000645
+    },
+    "calmar": {
+     "value": -3.4022222295857927,
+     "reason": null
+    },
+    "losses": 69,
+    "orders": {
+     "filled": 106,
+     "expired": 22,
+     "invalidated": 3,
+     "end_of_backtest": 1,
+     "insufficient_margin": 9,
+     "target_before_entry": 39
+    },
+    "sharpe": {
+     "value": -3.205079992720646,
+     "reason": null
+    },
+    "trades": 106,
+    "funding": -1.5554463244928585,
+    "signals": 1033,
+    "sortino": {
+     "value": -4.115223976326526,
+     "reason": null
+    },
+    "total_r": -24.59722804538661,
+    "slippage": 301.32817733000684,
+    "warnings": [],
+    "win_rate": 0.3490566037735849,
+    "average_r": -0.23204932118289257,
+    "breakeven": 0,
+    "decisions": {
+     "buy": 74,
+     "sell": 106,
+     "reject:stop_loss": 5,
+     "reject:setup_rules": 638,
+     "reject:position_size": 10,
+     "wait:risk_limits:correlated_risk": 7,
+     "wait:risk_limits:symbol_exposure": 110,
+     "wait:risk_limits:consecutive_losses": 83
+    },
+    "halted_at": null,
+    "expectancy": -10.97595066309074,
+    "net_profit": -1163.4507702876185,
+    "depleted_at": null,
+    "unavailable": {},
+    "best_trade_r": 3.9072325814536213,
+    "final_equity": 8836.549229712378,
+    "forced_exits": 0,
+    "average_win_r": 1.7755753427742216,
+    "profit_factor": 0.786909593551874,
+    "worst_trade_r": -2.7434290763720655,
+    "average_loss_r": -1.3086016772178668,
+    "costs_included": true,
+    "initial_equity": 10000.0,
+    "is_small_sample": false,
+    "monthly_returns": [
+     {
+      "month": "2026-10",
+      "trades": 3,
+      "end_equity": 10186.747524860572,
+      "net_profit": 186.7475248605715,
+      "return_pct": 1.86747524860571,
+      "start_equity": 10000.0
+     },
+     {
+      "month": "2026-11",
+      "trades": 65,
+      "end_equity": 9450.015865686775,
+      "net_profit": -736.7316591737963,
+      "return_pct": -7.232256001003423,
+      "start_equity": 10186.747524860572
+     },
+     {
+      "month": "2026-12",
+      "trades": 38,
+      "end_equity": 8836.549229712378,
+      "net_profit": -613.4666359743969,
+      "return_pct": -6.491699534620976,
+      "start_equity": 9450.015865686775
+     }
+    ],
+    "max_drawdown_pct": 16.08009955621256,
+    "total_return_pct": -11.634507702876217,
+    "win_rate_interval": {
+     "low": 0.2650369085109662,
+     "high": 0.4436341129451763
+    },
+    "average_r_interval": {
+     "low": -0.49782023141955845,
+     "high": 0.04763783802193343,
+     "mean": -0.2320493211828926,
+     "rounds": 2000,
+     "block_length": 5,
+     "confidence_level": 0.95
+    },
+    "funding_settlements": 42,
+    "max_drawdown_amount": 1671.434210205598,
+    "max_consecutive_wins": 5,
+    "average_r_before_costs": 0.04221140883302795,
+    "max_consecutive_losses": 8,
+    "max_drawdown_peak_time": "2026-11-18T22:50:00+00:00",
+    "median_holding_seconds": 3000.0,
+    "average_holding_seconds": 11697.169811320755,
+    "max_drawdown_trough_time": "2026-12-23T15:20:00+00:00",
+    "gross_profit_before_costs": 198.74279000001542,
+    "max_drawdown_recovered_at": null,
+    "total_return_before_costs_pct": 1.9874279000001542
+   },
+   "comparison": null
+  },
+  {
+   "id": "8a506880-36d4-4bcd-84db-69822aae5433",
+   "variant": "ai:e081ceec-4a53-403b-b0e6-24e91e3f7302",
+   "label": "規則 + expected-r-lgbm v4（分數 ≥ 0）",
+   "is_baseline": false,
+   "model_id": "e081ceec-4a53-403b-b0e6-24e91e3f7302",
+   "threshold": 0.0,
+   "costs_included": true,
+   "trade_count": 43,
+   "is_small_sample": false,
+   "net_profit": 222.20804182976025,
+   "total_return_pct": 2.2220804182976464,
+   "max_drawdown_pct": 10.36344614525869,
+   "win_rate": 0.3953488372093023,
+   "profit_factor": 1.0936358939907855,
+   "average_r": 0.06512444088538659,
+   "sharpe": 0.8401743363641809,
+   "verdict": "inconclusive",
+   "out_of_sample_from": "2026-10-28T14:50:00Z",
+   "in_sample_trades": 0,
+   "checksum": "27668f097c565abfb57b5860d8096daa76a6f1c3438f149ac0dac4bd31931443",
+   "metrics": {
+    "days": 57.0,
+    "fees": 345.04893831116004,
+    "long": {
+     "fees": 140.03851002519627,
+     "wins": 5,
+     "losses": 11,
+     "trades": 16,
+     "funding": 2.5218293884810947,
+     "total_r": -2.3977675613713725,
+     "slippage": 43.784371607497995,
+     "win_rate": 0.3125,
+     "average_r": -0.14986047258571078,
+     "breakeven": 0,
+     "expectancy": -7.263491313823321,
+     "net_profit": -116.21586102117314,
+     "average_win_r": 2.021451845823143,
+     "profit_factor": 0.8781948875616843,
+     "average_loss_r": -1.1368206173170081,
+     "is_small_sample": true,
+     "win_rate_interval": {
+      "low": 0.14164643854782039,
+      "high": 0.5559564416525933
+     },
+     "average_r_before_costs": 0.019726050908666685,
+     "average_holding_seconds": 14587.5,
+     "gross_profit_before_costs": 70.12885000000226
+    },
+    "wins": 17,
+    "costs": {
+     "fees": 345.04893831116004,
+     "total": 438.17622817024255,
+     "funding": -1.1861156759160798,
+     "slippage": 94.3134055349986,
+     "average_cost_r": 0.16017320589144599,
+     "fees_return_pct": 3.4504893831116004,
+     "total_return_pct": 4.381762281702425,
+     "funding_return_pct": -0.011861156759160798,
+     "slippage_return_pct": 0.9431340553499858,
+     "share_of_gross_profit_pct": 66.35170582882608
+    },
+    "short": {
+     "fees": 205.01042828596377,
+     "wins": 12,
+     "losses": 15,
+     "trades": 27,
+     "funding": -3.7079450643971743,
+     "total_r": 5.198118519442996,
+     "slippage": 50.52903392750059,
+     "win_rate": 0.4444444444444444,
+     "average_r": 0.19252290812751838,
+     "breakeven": 0,
+     "expectancy": 12.534218624108645,
+     "net_profit": 338.4239028509334,
+     "average_win_r": 1.936398088895233,
+     "profit_factor": 1.2384955986577955,
+     "average_loss_r": -1.2025772364866534,
+     "is_small_sample": true,
+     "win_rate_interval": {
+      "low": 0.27585858177023004,
+      "high": 0.6268697548677552
+     },
+     "average_r_before_costs": 0.3471178517357458,
+     "average_holding_seconds": 29200.0,
+     "gross_profit_before_costs": 590.2554200000005
+    },
+    "calmar": {
+     "value": 1.4581784048518864,
+     "reason": null
+    },
+    "losses": 26,
+    "orders": {
+     "filled": 43,
+     "expired": 13,
+     "invalidated": 2,
+     "target_before_entry": 33
+    },
+    "sharpe": {
+     "value": 0.8401743363641809,
+     "reason": null
+    },
+    "trades": 43,
+    "funding": -1.1861156759160798,
+    "signals": 1033,
+    "sortino": {
+     "value": 1.348560682565631,
+     "reason": null
+    },
+    "total_r": 2.8003509580716233,
+    "slippage": 94.3134055349986,
+    "warnings": [
+     "expected-r-lgbm v4 沒有通過啟用門檻：它在測試集上沒有證明自己比基準好，這份比較只能當作研究，不能當作可以使用這個模型的依據。",
+     "expected-r-lgbm v4 的測試段（2026-10-28T14:50:00+00:00 ～ 2026-12-01T00:00:00+00:00）已經被用來評估模型、決定它有沒有通過門檻；完全沒有被用過的資料是 2026-12-01T00:00:00+00:00 之後的期間。"
+    ],
+    "win_rate": 0.3953488372093023,
+    "average_r": 0.06512444088538659,
+    "breakeven": 0,
+    "decisions": {
+     "buy": 43,
+     "sell": 48,
+     "reject:stop_loss": 5,
+     "reject:setup_rules": 638,
+     "reject:model_filter": 235,
+     "reject:position_size": 2,
+     "wait:risk_limits:correlated_risk": 6,
+     "wait:risk_limits:symbol_exposure": 49,
+     "wait:risk_limits:consecutive_losses": 7
+    },
+    "halted_at": null,
+    "expectancy": 5.167628879761867,
+    "net_profit": 222.20804182976025,
+    "depleted_at": null,
+    "unavailable": {},
+    "best_trade_r": 3.90723258145362,
+    "final_equity": 10222.208041829765,
+    "forced_exits": 0,
+    "average_win_r": 1.9614138997563828,
+    "profit_factor": 1.0936358939907855,
+    "worst_trade_r": -1.966250638254961,
+    "average_loss_r": -1.1747571283764187,
+    "costs_included": true,
+    "initial_equity": 10000.0,
+    "is_small_sample": false,
+    "monthly_returns": [
+     {
+      "month": "2026-10",
+      "trades": 3,
+      "end_equity": 10005.209193829132,
+      "net_profit": 5.209193829132346,
+      "return_pct": 0.05209193829132097,
+      "start_equity": 10000.0
+     },
+     {
+      "month": "2026-11",
+      "trades": 20,
+      "end_equity": 10072.819254609785,
+      "net_profit": 67.61006078065293,
+      "return_pct": 0.6757485972642474,
+      "start_equity": 10005.209193829132
+     },
+     {
+      "month": "2026-12",
+      "trades": 20,
+      "end_equity": 10222.208041829765,
+      "net_profit": 149.38878721997935,
+      "return_pct": 1.48308813494904,
+      "start_equity": 10072.819254609785
+     }
+    ],
+    "max_drawdown_pct": 10.36344614525869,
+    "total_return_pct": 2.2220804182976464,
+    "win_rate_interval": {
+     "low": 0.2636531475829744,
+     "high": 0.5442093693712609
+    },
+    "average_r_interval": {
+     "low": -0.35923490242657913,
+     "high": 0.49803559765858124,
+     "mean": 0.06512444088538656,
+     "rounds": 2000,
+     "block_length": 4,
+     "confidence_level": 0.95
+    },
+    "funding_settlements": 36,
+    "max_drawdown_amount": 1112.6683684995078,
+    "max_consecutive_wins": 5,
+    "average_r_before_costs": 0.2252976467768326,
+    "max_consecutive_losses": 5,
+    "max_drawdown_peak_time": "2026-11-17T16:55:00+00:00",
+    "median_holding_seconds": 6300.0,
+    "average_holding_seconds": 23762.79069767442,
+    "max_drawdown_trough_time": "2026-12-10T17:25:00+00:00",
+    "gross_profit_before_costs": 660.3842700000029,
+    "max_drawdown_recovered_at": null,
+    "total_return_before_costs_pct": 6.603842700000029
+   },
+   "comparison": {
+    "all": {
+     "kept": 24,
+     "added": 19,
+     "removed": {
+      "fees": 890.6263656907826,
+      "wins": 30,
+      "losses": 52,
+      "trades": 82,
+      "funding": -2.198134774870178,
+      "total_r": -21.013047509631843,
+      "slippage": 252.36425048500664,
+      "win_rate": 0.36585365853658536,
+      "average_r": -0.25625667694672977,
+      "breakeven": 0,
+      "expectancy": -12.739191602450063,
+      "net_profit": -1044.6137114009052,
+      "average_win_r": 1.6535245618117698,
+      "profit_factor": 0.7446601831211316,
+      "average_loss_r": -1.3580535454612486,
+      "is_small_sample": false,
+      "win_rate_interval": {
+       "low": 0.2697862503419967,
+       "high": 0.47392733162364004
+      },
+      "average_r_before_costs": 0.048079195032925626,
+      "average_holding_seconds": 9318.292682926829,
+      "gross_profit_before_costs": 96.17877000001383
+     },
+     "verdict": "inconclusive",
+     "baseline": {
+      "fees": 1062.4208292821202,
+      "wins": 37,
+      "losses": 69,
+      "trades": 106,
+      "funding": -1.5554463244928585,
+      "total_r": -24.59722804538661,
+      "slippage": 301.32817733000684,
+      "win_rate": 0.3490566037735849,
+      "average_r": -0.23204932118289257,
+      "breakeven": 0,
+      "expectancy": -10.97595066309074,
+      "net_profit": -1163.4507702876185,
+      "average_win_r": 1.7755753427742216,
+      "profit_factor": 0.786909593551874,
+      "average_loss_r": -1.3086016772178668,
+      "is_small_sample": false,
+      "win_rate_interval": {
+       "low": 0.2650369085109662,
+       "high": 0.4436341129451763
+      },
+      "average_r_before_costs": 0.04221140883302795,
+      "average_holding_seconds": 11697.169811320755,
+      "gross_profit_before_costs": 198.74279000001542
+     },
+     "filtered": {
+      "fees": 345.04893831116004,
+      "wins": 17,
+      "losses": 26,
+      "trades": 43,
+      "funding": -1.1861156759160798,
+      "total_r": 2.8003509580716233,
+      "slippage": 94.3134055349986,
+      "win_rate": 0.3953488372093023,
+      "average_r": 0.06512444088538659,
+      "breakeven": 0,
+      "expectancy": 5.167628879761867,
+      "net_profit": 222.20804182976025,
+      "average_win_r": 1.9614138997563828,
+      "profit_factor": 1.0936358939907855,
+      "average_loss_r": -1.1747571283764187,
+      "is_small_sample": false,
+      "win_rate_interval": {
+       "low": 0.2636531475829744,
+       "high": 0.5442093693712609
+      },
+      "average_r_before_costs": 0.2252976467768326,
+      "average_holding_seconds": 23762.79069767442,
+      "gross_profit_before_costs": 660.3842700000029
+     },
+     "selection_lift": {
+      "low": -0.4991837356300701,
+      "high": 0.6747414127432554,
+      "mean": 0.08270846552644387,
+      "rounds": 2000,
+      "block_length": 5,
+      "confidence_level": 0.95
+     },
+     "win_rate_change": 0.04629223343571742,
+     "average_r_change": 0.29717376206827917,
+     "net_profit_change": 1385.6588121173788
+    },
+    "verdict": "inconclusive",
+    "evidence": "out_of_sample",
+    "out_of_sample": {
+     "kept": 24,
+     "added": 19,
+     "removed": {
+      "fees": 890.6263656907826,
+      "wins": 30,
+      "losses": 52,
+      "trades": 82,
+      "funding": -2.198134774870178,
+      "total_r": -21.013047509631843,
+      "slippage": 252.36425048500664,
+      "win_rate": 0.36585365853658536,
+      "average_r": -0.25625667694672977,
+      "breakeven": 0,
+      "expectancy": -12.739191602450063,
+      "net_profit": -1044.6137114009052,
+      "average_win_r": 1.6535245618117698,
+      "profit_factor": 0.7446601831211316,
+      "average_loss_r": -1.3580535454612486,
+      "is_small_sample": false,
+      "win_rate_interval": {
+       "low": 0.2697862503419967,
+       "high": 0.47392733162364004
+      },
+      "average_r_before_costs": 0.048079195032925626,
+      "average_holding_seconds": 9318.292682926829,
+      "gross_profit_before_costs": 96.17877000001383
+     },
+     "verdict": "inconclusive",
+     "baseline": {
+      "fees": 1062.4208292821202,
+      "wins": 37,
+      "losses": 69,
+      "trades": 106,
+      "funding": -1.5554463244928585,
+      "total_r": -24.59722804538661,
+      "slippage": 301.32817733000684,
+      "win_rate": 0.3490566037735849,
+      "average_r": -0.23204932118289257,
+      "breakeven": 0,
+      "expectancy": -10.97595066309074,
+      "net_profit": -1163.4507702876185,
+      "average_win_r": 1.7755753427742216,
+      "profit_factor": 0.786909593551874,
+      "average_loss_r": -1.3086016772178668,
+      "is_small_sample": false,
+      "win_rate_interval": {
+       "low": 0.2650369085109662,
+       "high": 0.4436341129451763
+      },
+      "average_r_before_costs": 0.04221140883302795,
+      "average_holding_seconds": 11697.169811320755,
+      "gross_profit_before_costs": 198.74279000001542
+     },
+     "filtered": {
+      "fees": 345.04893831116004,
+      "wins": 17,
+      "losses": 26,
+      "trades": 43,
+      "funding": -1.1861156759160798,
+      "total_r": 2.8003509580716233,
+      "slippage": 94.3134055349986,
+      "win_rate": 0.3953488372093023,
+      "average_r": 0.06512444088538659,
+      "breakeven": 0,
+      "expectancy": 5.167628879761867,
+      "net_profit": 222.20804182976025,
+      "average_win_r": 1.9614138997563828,
+      "profit_factor": 1.0936358939907855,
+      "average_loss_r": -1.1747571283764187,
+      "is_small_sample": false,
+      "win_rate_interval": {
+       "low": 0.2636531475829744,
+       "high": 0.5442093693712609
+      },
+      "average_r_before_costs": 0.2252976467768326,
+      "average_holding_seconds": 23762.79069767442,
+      "gross_profit_before_costs": 660.3842700000029
+     },
+     "selection_lift": {
+      "low": -0.4991837356300701,
+      "high": 0.6747414127432554,
+      "mean": 0.08270846552644387,
+      "rounds": 2000,
+      "block_length": 5,
+      "confidence_level": 0.95
+     },
+     "win_rate_change": 0.04629223343571742,
+     "average_r_change": 0.29717376206827917,
+     "net_profit_change": 1385.6588121173788
+    },
+    "out_of_sample_from": "2026-10-28T14:50:00+00:00",
+    "in_sample_baseline_trades": 0,
+    "in_sample_filtered_trades": 0
+   }
+  }
+ ],
+ "attempts": 1,
+ "error_message": null,
+ "requested_by": "admin",
+ "created_at": "2026-12-26T04:22:41.382032Z",
+ "started_at": "2026-12-26T04:23:05.655931Z",
+ "finished_at": "2026-12-26T04:23:15.345323Z",
+ "spec": {
+  "end": "2026-12-25T00:00:00+00:00",
+  "risk": {
+   "max_leverage": 5.0,
+   "max_drawdown_pct": 20.0,
+   "correlation_groups": [],
+   "max_daily_loss_pct": 3.0,
+   "max_open_positions": 3,
+   "max_consecutive_losses": 4,
+   "max_total_exposure_pct": 300.0,
+   "max_correlated_risk_pct": 2.0,
+   "consecutive_loss_cooldown_hours": 24.0
+  },
+  "start": "2026-10-29T00:00:00+00:00",
+  "regime": {
+   "timeframe": "4H",
+   "trend_period": 30,
+   "trend_threshold": 0.3,
+   "volatility_period": 14,
+   "volatility_baseline": 90,
+   "low_volatility_ratio": 0.8,
+   "high_volatility_ratio": 1.25
+  },
+  "account": {
+   "sizing": {
+    "method": "fixed_fractional",
+    "risk_pct": 1.0,
+    "risk_amount": null
+   },
+   "leverage": 3.0,
+   "initial_equity": 10000.0
+  },
+  "symbols": [
+   "BTC-USDT-SWAP",
+   "ETH-USDT-SWAP"
+  ],
+  "decision": {
+   "filters": {
+    "trends": [],
+    "sessions": [],
+    "directions": [],
+    "volatilities": []
+   },
+   "min_risk_reward": 1.0,
+   "max_stop_distance_pct": 10.0,
+   "min_stop_distance_pct": 0.05,
+   "liquidation_buffer_pct": 20.0
+  },
+  "exchange": "okx",
+  "versions": {
+   "rule": "1.0.0",
+   "setup": "1.0.0",
+   "feature": "1.0.0",
+   "backtest": "1.0.0"
+  },
+  "execution": {
+   "fill_rule": "through",
+   "timeframe": "5m",
+   "spread_pct": 0.01,
+   "entry_order": "limit",
+   "slippage_pct": 0.02,
+   "apply_funding": true,
+   "maker_fee_pct": 0.02,
+   "taker_fee_pct": 0.05,
+   "max_holding_bars": 96,
+   "stop_entry_offset_r": 0.25,
+   "max_participation_pct": null
+  },
+  "ai_filters": [
+   {
+    "model_id": "90bf1bc3-2143-46e9-bb62-593908f5b35a",
+    "threshold": 0.3
+   },
+   {
+    "model_id": "097b1694-ccbf-48ad-8716-bc734b962db5",
+    "threshold": 0.3
+   },
+   {
+    "model_id": "e081ceec-4a53-403b-b0e6-24e91e3f7302",
+    "threshold": 0.0
+   }
+  ],
+  "management": {
+   "break_even": null,
+   "trailing_stop": null,
+   "partial_targets": []
+  },
+  "definitions": [
+   {
+    "name": "breaker_retest_1h",
+    "model": "breaker_retest",
+    "timeframe": "1H",
+    "version": "1.0.0",
+    "description": "1H：失效的 Order Block 轉成的 Breaker，順著 4H 的方向，在區域近端掛單等回測。",
+    "bias_timeframes": [
+     "4H"
+    ]
+   },
+   {
+    "name": "judas_swing_15m",
+    "model": "judas_swing",
+    "timeframe": "15m",
+    "version": "1.0.0",
+    "description": "15m：Kill Zone 裡對亞洲時段高低點的假突破，在被掃的價位掛單等回測，目標是時段另一端。",
+    "bias_timeframes": [
+     "4H"
+    ]
+   },
+   {
+    "name": "order_block_retest_1h",
+    "model": "order_block_retest",
+    "timeframe": "1H",
+    "version": "1.0.0",
+    "description": "1H：伴隨 Displacement 的 Order Block，順著 4H 的方向，在區域近端掛單等回測。",
+    "bias_timeframes": [
+     "4H"
+    ]
+   },
+   {
+    "name": "ote_entry_1h",
+    "model": "ote_entry",
+    "timeframe": "1H",
+    "version": "1.0.0",
+    "description": "1H：有 Displacement 的一段走勢，順著 4H 的方向，在 62%–79% 折返區掛單，目標是走勢終點。",
+    "bias_timeframes": [
+     "4H"
+    ]
+   },
+   {
+    "name": "silver_bullet_5m",
+    "model": "silver_bullet",
+    "timeframe": "5m",
+    "version": "1.0.0",
+    "description": "5m：Silver Bullet 時間窗內的第一個 FVG，順著 1H 的方向，必須在時間窗結束前成交。",
+    "bias_timeframes": [
+     "1H"
+    ]
+   },
+   {
+    "name": "sweep_mss_fvg_15m",
+    "model": "sweep_mss_fvg",
+    "timeframe": "15m",
+    "version": "1.0.0",
+    "description": "15m：掃流動性 → MSS → FVG，順著 4H 與 1H 的方向，在 FVG 中點掛單。",
+    "bias_timeframes": [
+     "4H",
+     "1H"
+    ]
+   }
+  ],
+  "smc_configs": {},
+  "warmup_days": 90
+ },
+ "source_data": {
+  "end": "2026-12-25T00:00:00+00:00",
+  "start": "2026-10-29T00:00:00+00:00",
+  "symbols": {
+   "BTC-USDT-SWAP": {
+    "series": {
+     "1H": {
+      "bars": 3528,
+      "checksum": "4d203db0283d8c1a4fce2e6bacf9dd0ae3ee83a6acdcb2dca14264c564e88133",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T23:00:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     },
+     "4H": {
+      "bars": 882,
+      "checksum": "fdb9fff9174074060d1c448ffb9782e3d6e6fc269763a3a4a6911f3c747a6cd8",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T20:00:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     },
+     "5m": {
+      "bars": 42336,
+      "checksum": "f2a059073b4510c8f6e3a025a8c2d6fbab50b73a77e649e84e99b880e8ffebdb",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T23:55:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     },
+     "15m": {
+      "bars": 14112,
+      "checksum": "069ac3d3cc0cf01b0d5a4d05953f51bfd04059327b31034ec6a35facf80cd9e0",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T23:45:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     }
+    },
+    "contract": {
+     "lot_size": 0.01,
+     "tick_size": 0.1,
+     "max_leverage": 100.0,
+     "contract_size": 0.01,
+     "min_order_size": 0.01
+    },
+    "funding_rates": {
+     "count": 281,
+     "checksum": "90589ef850bd84f9f8bda033b2106644c86953e2d39543708f18accc6bd2b3fb",
+     "last_time": "2026-12-25T00:00:00+00:00",
+     "first_time": "2026-09-22T16:00:00+00:00"
+    }
+   },
+   "ETH-USDT-SWAP": {
+    "series": {
+     "1H": {
+      "bars": 3528,
+      "checksum": "f7ee9f68a91a0e75576cd8e60dacc15776e033637104c88e0d01be8cbbbe5c2f",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T23:00:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     },
+     "4H": {
+      "bars": 882,
+      "checksum": "519b3ca11c953b094bc1e6482a9bcd7f3bcaa70f5759d7423997f8402b7db487",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T20:00:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     },
+     "5m": {
+      "bars": 42336,
+      "checksum": "275ebfa7730d96fb57beb0329b7e09934af14d5cbe387582d8be2f718fad0034",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T23:55:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     },
+     "15m": {
+      "bars": 14112,
+      "checksum": "2559a0b1db4f709cc96ac41e473c1302b2457ae0cefa9494bbfa2e62c4db120d",
+      "missing_bars": 0,
+      "last_bar_time": "2026-12-24T23:45:00+00:00",
+      "first_bar_time": "2026-07-31T00:00:00+00:00"
+     }
+    },
+    "contract": {
+     "lot_size": 0.01,
+     "tick_size": 0.01,
+     "max_leverage": 100.0,
+     "contract_size": 0.1,
+     "min_order_size": 0.01
+    },
+    "funding_rates": {
+     "count": 281,
+     "checksum": "a0e29e8a2a3b69d7b08585f8987bc3aab8d00a1cfb3b631902ce33862dea48a0",
+     "last_time": "2026-12-25T00:00:00+00:00",
+     "first_time": "2026-09-22T16:00:00+00:00"
+    }
+   }
+  },
+  "warmup_start": "2026-07-31T00:00:00+00:00",
+  "bars_processed": {
+   "BTC-USDT-SWAP": {
+    "1H": 3528,
+    "4H": 882,
+    "5m": 42336,
+    "15m": 14112
+   },
+   "ETH-USDT-SWAP": {
+    "1H": 3528,
+    "4H": 882,
+    "5m": 42336,
+    "15m": 14112
+   }
+  },
+  "execution_timeframe": "5m"
+ },
+ "source_data_version": "ec5a0f6d80f4cc6e98da281fb45f2f056e749459601d4afd3c6548a22c1a334b",
+ "warnings": []
+}
