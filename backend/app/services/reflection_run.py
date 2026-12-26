@@ -19,9 +19,10 @@ from app.modules.agents.reflection import ReflectionRecord, reflect
 from app.modules.agents.reports import REFLECTION
 from app.modules.agents.runner import RunLimits, StepStatus
 from app.modules.llm.provider import LLMError, LLMProvider
-from app.modules.llm.types import TokenPrices, Usage
+from app.modules.llm.types import TokenPrices
 from app.modules.tool_gateway.reflection import ReflectionContext
 from app.services.job_runner import run_job
+from app.services.llm_usage import add_usage, update_cost, usage_of
 from app.services.memory import DRAFT, PAPER, load_memory, memory_key
 from app.services.reflection_jobs import REFLECTION_JOB, ReflectionJobError
 from app.services.review_jobs import provider_problem
@@ -138,18 +139,9 @@ def reflection_context(session: Session, record: MemoryReflection) -> Reflection
 
 
 # ---- 執行 ----
-def _used(record: MemoryReflection) -> Usage:
-    return Usage(
-        record.input_tokens,
-        record.output_tokens,
-        record.cache_read_tokens,
-        record.cache_write_tokens,
-    )
-
-
 def _limits(record: MemoryReflection, limits: RunLimits) -> RunLimits:
     """重試時只能用剩下的 token。"""
-    remaining = record.max_total_tokens - _used(record).total_tokens
+    remaining = record.max_total_tokens - usage_of(record).total_tokens
     if remaining <= 0:
         raise ReflectionJobError("這份反思的 token 預算已經用完；請建立新的反思並提高上限")
     return replace(limits, max_tokens_per_run=min(remaining, limits.max_tokens_per_run))
@@ -158,13 +150,8 @@ def _limits(record: MemoryReflection, limits: RunLimits) -> RunLimits:
 def _keep_trace(
     record: MemoryReflection, found: ReflectionRecord, prices: TokenPrices | None
 ) -> None:
-    usage = _used(record) + found.step.usage
-    record.input_tokens = usage.input_tokens
-    record.output_tokens = usage.output_tokens
-    record.cache_read_tokens = usage.cache_read_tokens
-    record.cache_write_tokens = usage.cache_write_tokens
-    if prices is not None and not record.is_simulated:
-        record.estimated_cost_usd = prices.cost(usage)
+    add_usage(record, found.step.usage)
+    update_cost(record, prices)
     record.prompt_digest = found.step.prompt_digest
     record.transcript = storable(found.step.transcript)
     record.tool_calls = [

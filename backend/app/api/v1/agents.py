@@ -17,6 +17,7 @@ from app.schemas.common import ApiResponse, ok
 from app.schemas.review import (
     AgentRunDetailOut,
     AgentRunOut,
+    ReviewComparisonOut,
     ReviewOptionsOut,
     ReviewSetDetailOut,
     ReviewSetOut,
@@ -24,6 +25,7 @@ from app.schemas.review import (
 )
 from app.services import review_api
 from app.services.job_dispatch import JobDispatcher, get_job_dispatcher
+from app.services.review_compare import MAX_COMPARED
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -101,6 +103,23 @@ async def list_review_sets(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
 ) -> ApiResponse[list[ReviewSetOut]]:
     return ok(await review_api.list_reviews(db, job_status=job_status, limit=limit))
+
+
+# 要在 `/review-sets/{review_set_id}` 之前宣告，否則 compare 會被當作識別碼
+@router.get(
+    "/review-sets/compare",
+    response_model=ApiResponse[ReviewComparisonOut],
+    summary="比較同一組 Setup 的幾份審查，以及「全部照規則做」",
+)
+async def compare_review_sets(
+    db: Db,
+    ids: Annotated[
+        list[uuid.UUID],
+        Query(min_length=2, max_length=MAX_COMPARED, description="第一份是比較的基準"),
+    ],
+) -> ApiResponse[ReviewComparisonOut]:
+    """設定或行情資料不同、還沒完成的審查不能比較（409）。只讀取紀錄，不呼叫 LLM。"""
+    return ok(await review_api.compare_reviews(db, ids))
 
 
 @router.get(

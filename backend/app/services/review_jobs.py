@@ -1,6 +1,7 @@
 """LLM 審查工作：建立，以及它的各種錯誤。API 與 worker 共用，不載入 LLM 的 SDK。"""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.jobs import JobStatus
 from app.models import ReviewSet
-from app.modules.agents.types import Pipeline
+from app.modules.agents.types import EvidenceSource, Pipeline
 from app.modules.backtesting.config import BacktestSpec
 from app.modules.llm.provider import LLMProvider
 from app.services.backtest_jobs import cost_problem
@@ -99,6 +100,7 @@ def create_review_set(
     max_setups: int,
     max_total_tokens: int,
     requested_by: str,
+    disabled_sources: Sequence[EvidenceSource] = (),
 ) -> ReviewSet:
     """`ValueError` 的訊息可以直接告訴使用者。"""
     if spec.llm_reviews:
@@ -113,6 +115,7 @@ def create_review_set(
         spec=spec.to_dict(),
         spec_fingerprint=spec.fingerprint(),
         pipeline=pipeline.value,
+        disabled_sources=sorted({source.value for source in disabled_sources}),
         provider=identity.provider,
         model=identity.model,
         effort=identity.effort,

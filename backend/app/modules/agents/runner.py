@@ -31,6 +31,9 @@ MAX_TURNS = 12
 MIN_CALL_SECONDS = 1.0
 
 
+BUDGET_EXCEEDED = "token_budget_exceeded"
+
+
 class StepStatus(StrEnum):
     OK = "ok"
     ABSTAINED = "abstained"
@@ -81,7 +84,7 @@ class RunMeter:
     def call_timeout(self) -> float:
         """下一次呼叫最多可以等幾秒；預算用完時丟出 `_Stop`。"""
         if self.usage.total_tokens >= self.limits.max_tokens_per_run:
-            raise _Stop("token_budget_exceeded", "這次審查的 token 預算已經用完")
+            raise _Stop(BUDGET_EXCEEDED, "這次審查的 token 預算已經用完")
         remaining = self.limits.max_seconds_per_run - (self._clock() - self._started)
         if remaining < MIN_CALL_SECONDS:
             raise _Stop("deadline_exceeded", "這次審查超過時間上限")

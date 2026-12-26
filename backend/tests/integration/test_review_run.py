@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import REPO_ROOT, Settings
 from app.core.jobs import JobStatus
 from app.core.jsonable import storable
 from app.models import (
@@ -18,15 +18,19 @@ from app.models import (
     ToolCallRow,
     TradingSymbol,
 )
-from app.modules.agents.types import Outcome, Pipeline
+from app.modules.agents.types import EvidenceSource, Outcome, Pipeline
 from app.modules.llm.provider import LLMError
 from app.modules.llm.types import TokenPrices, Usage
 from app.services import review_run
 from app.services.backtest_jobs import BASELINE_VARIANT, BacktestJobError
+from app.services.job_runner import utc_now
+from app.services.knowledge import approve_source, ingest_source
 from app.services.review_jobs import ProviderIdentity, ReviewJobError
 from app.services.review_replay import OFFLINE_NOTE, UNKNOWN_CUTOFF_NOTE
+from scripts.seed_knowledge import DOCUMENTS, draft_of
 from tests.fixtures.agents import ScriptedProvider
 from tests.fixtures.backtest_db import execute, make_backtest_spec, new_backtest, results_of
+from tests.fixtures.evaluation import READ_EVERYTHING
 from tests.fixtures.review_db import (
     execute_review,
     new_review,
@@ -352,3 +356,46 @@ def test_statistics_include_history_from_before_the_range(
     # 第一個審查的 Setup 之前，範圍內還沒有任何 Setup：看得到的都是 start 之前的歷史
     assert data[0]["sample_count"] > 0
     assert data[0]["filled_count"] > 0
+
+
+class TestDisabledSources:
+    """關掉的來源查不到任何內容；工具本身還在。"""
+
+    @staticmethod
+    def searched(session: Session, record: ReviewSet) -> dict[str, int]:
+        """每個檢索工具一共回傳了幾筆。"""
+        counts = {"search_knowledge": 0, "search_memory": 0}
+        stmt = select(ToolCallRow).where(
+            ToolCallRow.run_id.in_([run.id for run in runs_of(session, record)]),
+            ToolCallRow.tool.in_(counts),
+        )
+        for call in session.scalars(stmt):
+            assert call.status == "ok"
+            data = call.result["data"]
+            counts[call.tool] += len(data.get("chunks", data.get("episodes", ())))
+        return counts
+
+    def test_only_the_disabled_source_is_empty(
+        self, db_session: Session, bitcoin: TradingSymbol
+    ) -> None:
+        source = ingest_source(db_session, draft_of(DOCUMENTS[1], REPO_ROOT), actor="tester")
+        approve_source(db_session, source.id, actor="tester")
+        execute_review(db_session, new_review(db_session, identity=SCRIPTED), ScriptedProvider())
+
+        def run(*disabled: EvidenceSource) -> dict[str, int]:
+            record = new_review(db_session, identity=SCRIPTED, disabled_sources=disabled)
+            # 測試在同一個交易裡，資料庫的 now() 不會前進：建立的時刻要晚於前一份審查的案例
+            record.created_at = utc_now()
+            db_session.commit()
+            execute_review(db_session, record, ScriptedProvider(tool_calls=READ_EVERYTHING))
+            return self.searched(db_session, record)
+
+        everything = run()
+        no_memory = run(EvidenceSource.MEMORY)
+        no_knowledge = run(EvidenceSource.KNOWLEDGE)
+
+        assert everything["search_knowledge"] > 0 and everything["search_memory"] > 0
+        assert no_memory["search_memory"] == 0
+        assert no_memory["search_knowledge"] == everything["search_knowledge"]
+        assert no_knowledge["search_knowledge"] == 0
+        assert no_knowledge["search_memory"] > 0

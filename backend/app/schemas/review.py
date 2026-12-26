@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.modules.agents.types import Pipeline
+from app.modules.agents.types import EvidenceSource, Pipeline
 from app.schemas.backtest import BACKTEST_NAME_PATTERN
 
 
@@ -20,6 +20,11 @@ class ReviewSetRequest(BaseModel):
     pipeline: Pipeline = Field(
         default=Pipeline.MULTI_AGENT,
         description="multi_agent：各角色分工；single_agent：一個 Agent 用同樣的工具（對照組）",
+    )
+    disabled_sources: list[EvidenceSource] = Field(
+        default_factory=list,
+        max_length=2,
+        description="關掉的資料來源，用來與開著的審查比較它們有沒有幫助",
     )
     max_setups: int = Field(
         default=100, ge=1, description="成立的 Setup 超過這個數量就不執行，避免意外的費用"
@@ -37,6 +42,7 @@ class ReviewSetOut(BaseModel):
     name: str
     spec_fingerprint: str
     pipeline: str
+    disabled_sources: list[str]
     provider: str
     model: str
     effort: str | None
@@ -128,3 +134,46 @@ class ReviewOptionsOut(BaseModel):
     pipelines: list[str]
     max_setups: int
     max_total_tokens: int
+
+
+class ReviewConditionsOut(BaseModel):
+    """一份審查的條件：只有一項不同時，差別才能歸因到那一項。"""
+
+    id: uuid.UUID
+    name: str
+    pipeline: str
+    disabled_sources: list[str]
+    provider: str
+    model: str
+    effort: str | None
+    is_simulated: bool
+    knowledge_cutoff: datetime | None
+    prompt_digest: str | None
+    knowledge_digest: str | None
+    tool_version: str | None
+
+
+class ReviewQualityOut(BaseModel):
+    """回答的品質與成本，與賺不賺錢無關。"""
+
+    review_set_id: uuid.UUID
+    analysed_count: int = Field(description="真的呼叫了 Agent 的 Setup")
+    usable_rate: float | None = Field(description="每個角色都交出有效報告的比例")
+    first_pass_rate: float | None = Field(description="沒有任何報告被退回重寫的比例")
+    abstain_rate: float | None
+    tool_call_count: int
+    tool_failure_rate: float | None
+    total_tokens: int
+    estimated_cost_usd: float | None
+    mean_duration_ms: float | None
+
+
+class ReviewComparisonOut(BaseModel):
+    spec_fingerprint: str
+    conditions: list[ReviewConditionsOut]
+    differing_conditions: list[str] = Field(description="這幾份審查之間不同的條件")
+    quality: list[ReviewQualityOut]
+    trading: dict[str, Any] = Field(
+        description="每個 Setup 的淨 R（不核准算 0）：after_cutoff 是模型知識截止日之後，all 是全部"
+    )
+    notes: list[str]

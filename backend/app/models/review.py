@@ -55,6 +55,10 @@ class ReviewSet(Base):
     spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     spec_fingerprint: Mapped[str] = mapped_column(String(CHECKSUM_LENGTH), nullable=False)
     pipeline: Mapped[str] = mapped_column(String(16), nullable=False)
+    # 關掉的資料來源（knowledge、memory），用來比較它們有沒有幫助
+    disabled_sources: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
 
     # ---- 誰回答的 ----
     provider: Mapped[str] = mapped_column(String(32), nullable=False)

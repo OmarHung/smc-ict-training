@@ -26,7 +26,7 @@ from app.models import AgentRun, AgentStepRecord, ReviewSet, ToolCallRow
 from app.modules.agents.orchestrator import ReviewRecord, review_setup
 from app.modules.agents.prompts import PromptBundle, load_prompts
 from app.modules.agents.runner import RunLimits
-from app.modules.agents.types import Outcome, Pipeline, RunState, Verdict
+from app.modules.agents.types import EvidenceSource, Outcome, Pipeline, RunState, Verdict
 from app.modules.backtesting.config import BacktestSpec
 from app.modules.backtesting.signals import SymbolSignals, generate_signals
 from app.modules.backtesting.spec_io import spec_from_dict
@@ -52,6 +52,7 @@ from app.services.backtest_source import (
 )
 from app.services.job_runner import run_job
 from app.services.knowledge import load_index
+from app.services.llm_usage import add_usage, update_cost, usage_of
 from app.services.memory import load_memory, review_episode
 from app.services.review_jobs import REVIEW_JOB, ReviewJobError, provider_problem
 
@@ -313,29 +314,13 @@ def _store(
         )
         for call in review.tool_calls
     )
-    _add_usage(record, review.usage)
-
-
-def _add_usage(record: ReviewSet, usage: Usage) -> None:
-    record.input_tokens += usage.input_tokens
-    record.output_tokens += usage.output_tokens
-    record.cache_read_tokens += usage.cache_read_tokens
-    record.cache_write_tokens += usage.cache_write_tokens
-
-
-def _usage_of(record: ReviewSet) -> Usage:
-    return Usage(
-        record.input_tokens,
-        record.output_tokens,
-        record.cache_read_tokens,
-        record.cache_write_tokens,
-    )
+    add_usage(record, review.usage)
 
 
 def _review(
     reviewer: _Reviewer, record: ReviewSet, context: ReviewContext, run_id: str
 ) -> ReviewRecord:
-    remaining = record.max_total_tokens - _usage_of(record).total_tokens
+    remaining = record.max_total_tokens - usage_of(record).total_tokens
     if remaining <= 0:
         detail = "整份審查的 token 預算已經用完，沒有審查這個 Setup"
         verdict = Verdict(Outcome.ABSTAIN, "total_token_budget", detail)
@@ -379,6 +364,18 @@ def _load_sources(
     return sources
 
 
+def _knowledge(session: Session, record: ReviewSet) -> KnowledgeIndex:
+    is_disabled = EvidenceSource.KNOWLEDGE.value in record.disabled_sources
+    return KnowledgeIndex(()) if is_disabled else load_index(session)
+
+
+def _memory(session: Session, record: ReviewSet) -> MemoryIndex:
+    """以審查建立的時刻為準：重試時看到的記憶與第一次相同。"""
+    if EvidenceSource.MEMORY.value in record.disabled_sources:
+        return MemoryIndex()
+    return load_memory(session, cutoff=record.created_at, include_simulated=record.is_simulated)
+
+
 def _execute(
     session: Session,
     record: ReviewSet,
@@ -400,11 +397,8 @@ def _execute(
         pipeline=Pipeline(record.pipeline),
         provider=provider,
         prompts=load_prompts(),
-        knowledge=load_index(session),
-        # 以審查建立的時刻為準：重試時看到的記憶與第一次相同
-        memory=load_memory(
-            session, cutoff=record.created_at, include_simulated=record.is_simulated
-        ),
+        knowledge=_knowledge(session, record),
+        memory=_memory(session, record),
         predictors={str(model.model_id): RegisteredPredictor(model) for model in models},
         limits=options.limits,
     )
@@ -441,8 +435,7 @@ def _execute(
             session.commit()
 
     record.outcome_counts = _outcome_counts(session, record)
-    if options.prices is not None and not record.is_simulated:
-        record.estimated_cost_usd = options.prices.cost(_usage_of(record))
+    update_cost(record, options.prices)
     logger.info(
         "LLM 審查完成 id=%s setups=%d outcomes=%s",
         record.id,

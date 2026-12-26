@@ -134,6 +134,8 @@ class Settings(BaseSettings):
     # 一次反思最多可以要求多少 token、同時最多幾個
     reflection_max_total_tokens: int = Field(default=300_000, ge=1)
     reflection_max_active_jobs: int = Field(default=2, ge=1)
+    # 一次 LLM 評估最多可以要求多少 token（同時只能有一份）
+    evaluation_max_total_tokens: int = Field(default=5_000_000, ge=1)
 
     # 實盤下單永遠預設關閉；本系統目前沒有任何實盤下單程式碼。
     live_trading_enabled: bool = False

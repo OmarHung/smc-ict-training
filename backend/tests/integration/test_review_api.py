@@ -80,6 +80,16 @@ class TestRequest:
         )
         assert entry is not None and entry.target_id == record["id"]
 
+    async def test_disabled_sources_are_recorded_once(
+        self, api_client: AsyncClient, async_db: AsyncSession, market: None
+    ) -> None:
+        record = await create(api_client, disabled_sources=["memory", "memory"])
+        assert record["disabled_sources"] == ["memory"]
+        entry = await async_db.scalar(
+            select(AuditLog).where(AuditLog.action == "agents.review.request")
+        )
+        assert entry is not None and entry.detail["disabled_sources"] == ["memory"]
+
     async def test_needs_the_admin_key(self, api_client: AsyncClient, market: None) -> None:
         response = await api_client.post(REVIEWS, json=payload())
         assert response.status_code == 401
@@ -96,6 +106,7 @@ class TestRequest:
             {"max_total_tokens": 10**12},
             {"max_setups": 0},
             {"pipeline": "free_form"},
+            {"disabled_sources": ["prices"]},
             {"spec": {}},
             {
                 "spec": {

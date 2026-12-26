@@ -38,6 +38,7 @@ def create_celery_app() -> Celery:
             "app.workers.paper_tasks",
             "app.workers.review_tasks",
             "app.workers.reflection_tasks",
+            "app.workers.evaluation_tasks",
         ],
     )
     app.conf.update(

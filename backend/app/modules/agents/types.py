@@ -9,6 +9,16 @@ class Pipeline(StrEnum):
     SINGLE_AGENT = "single_agent"
 
 
+class EvidenceSource(StrEnum):
+    """審查可以關掉的資料來源：與開著的審查比較，才知道它有沒有幫助。
+
+    關掉之後工具還在，但什麼都查不到；prompt 與工具清單不變，差別只來自內容。
+    """
+
+    KNOWLEDGE = "knowledge"
+    MEMORY = "memory"
+
+
 class RunState(StrEnum):
     CREATED = "created"
     CONTEXT_READY = "context_ready"

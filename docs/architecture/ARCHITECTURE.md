@@ -463,6 +463,7 @@ LLM（V2）是決策引擎裡另一道**只能否決**的關卡，見 3.10；它
 | `knowledge` | 清理、切分、檢索；來源要人工核准 | 檢索到分析時刻之後才有的內容 |
 | `memory` | 過去的決策案例與核准過的反思；依 `as_of` 檢索，同一個 Setup 只算一次 | 給出分析時刻還沒有結果的案例；讓結果的好壞影響排序 |
 | `tool_gateway` | 12 個唯讀工具（反思另有自己的 4 個）：參數驗證、角色權限、次數與時間上限、逐次紀錄 | 寫入、下單、執行 SQL、讀取快照時刻之後的資料 |
+| `llm_evaluation` | 固定的行為題庫與評分、幾份審查的成對比較；全部由程式評分 | 用 LLM 當評審；依成績啟用或停用任何東西 |
 | `agents` | 8 個審查角色（或 1 個，作為對照）、事後檢討的 Reflection、結構化報告、引用驗證、決定性關卡 | 讓沒有通過驗證的報告核准交易；改價位、部位或風險限制 |
 | `decision.modes` | `RULE_BASED` / `ML_ASSISTED` / `LLM_HYBRID` | |
 
@@ -826,7 +827,7 @@ Setup 與資料集的五張表已在 Phase 4 建立：`feature_datasets`、`data
 
 模擬交易的八張表已在 Phase 7 建立：`trading_strategies`、`strategy_versions`、`trading_accounts`、`trading_signals`、`trading_orders`、`trading_positions`、`trading_transactions`，以及比原本的規劃多的一張 `trading_equity_points`（每個時刻的餘額與權益）。
 
-V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`。
+V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_chunks`、`llm_review_sets`、`agent_runs`、`agent_steps`、`tool_calls`；交易記憶的兩張表由 0009 建立：`memory_episodes`、`memory_reflections`；LLM 評估的 `llm_evaluations` 由 0010 建立。
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|

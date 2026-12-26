@@ -32,6 +32,7 @@ from app.models.dataset import (
     LabelRecord,
 )
 from app.models.knowledge import KnowledgeChunkRecord, KnowledgeSource
+from app.models.llm_evaluation import LlmEvaluation
 from app.models.market import (
     DataQualityReport,
     DataSyncJob,
@@ -88,6 +89,7 @@ __all__ = [
     "LabelRecord",
     "LiquidityEventRecord",
     "LiquidityZoneRecord",
+    "LlmEvaluation",
     "MarketCandle",
     "MarketStructureRecord",
     "MemoryEpisode",

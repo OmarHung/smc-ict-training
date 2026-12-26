@@ -58,6 +58,9 @@
 | 409 | `BACKTEST_ALREADY_SUCCEEDED` | 要重新執行的回測已經完成 |
 | 409 | `LLM_NOT_CONFIGURED` | 要建立 LLM 審查，但沒有設定 `LLM_PROVIDER` |
 | 409 | `REVIEW_ALREADY_SUCCEEDED` | 要接著做的 LLM 審查已經完成 |
+| 409 | `REVIEWS_NOT_COMPARABLE` | 要比較的審查還沒完成、重複，或設定、行情資料的版本不同 |
+| 409 | `EVALUATION_ALREADY_SUCCEEDED` | 要接著做的 LLM 評估已經完成 |
+| 429 | `EVALUATION_IN_PROGRESS` | 已經有一份 LLM 評估在進行（同時只能有一份） |
 | 409 | `KNOWLEDGE_REJECTED` | 知識來源不能這樣操作（同一版本已匯入、已撤回、不是等待審核…），`message` 說明原因 |
 | 422 | `REVIEW_SET_NOT_FOUND` / `REVIEW_SET_NOT_USABLE` | 回測引用的審查不存在 / 還沒完成，或是針對另一份設定做的 |
 | 409 | `REFLECTION_CONFLICT` | 這個案例已經有進行中的反思，或反思目前的狀態不能做這個動作 |
@@ -97,7 +100,8 @@
 `POST /api/v1/models/{model_id}/deactivate`、`POST /api/v1/backtests`、
 `POST /api/v1/backtests/{job_id}/retry`、`POST /api/v1/paper-trading/start`、
 `POST /api/v1/paper-trading/stop`、`POST /api/v1/agents/review-sets`、
-`POST /api/v1/agents/review-sets/{id}/retry`、`POST /api/v1/knowledge/sources`、
+`POST /api/v1/agents/review-sets/{id}/retry`、`POST /api/v1/agents/evaluations`、
+`POST /api/v1/agents/evaluations/{id}/retry`、`POST /api/v1/knowledge/sources`、
 `POST /api/v1/knowledge/sources/{id}/approve`、`POST /api/v1/knowledge/sources/{id}/revoke`、
 `POST /api/v1/memory/episodes/{id}/reflections`、
 `POST /api/v1/memory/reflections/{id}/retry`、`…/approve`、`…/reject`、`…/revoke`。**被接受**的呼叫都會寫入一筆稽核紀錄（`audit_logs`）；
@@ -1915,12 +1919,16 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 | Endpoint | 說明 |
 |---|---|
 | `GET /api/v1/agents/options` | 是否啟用、供應商、模型、是不是離線 provider、上限 |
-| `POST /api/v1/agents/review-sets` 🔒 | 建立審查：`name`、`spec`（回測設定，不含 `llm_reviews`）、`pipeline`（`multi_agent` / `single_agent`）、`max_setups`（預設 100）、`max_total_tokens`（預設 5,000,000）。回 202。**使用真正的 LLM 會產生費用** |
+| `POST /api/v1/agents/review-sets` 🔒 | 建立審查：`name`、`spec`（回測設定，不含 `llm_reviews`）、`pipeline`（`multi_agent` / `single_agent`）、`disabled_sources`（關掉 `memory`、`knowledge`，做對照組用）、`max_setups`（預設 100）、`max_total_tokens`（預設 5,000,000）。回 202。**使用真正的 LLM 會產生費用** |
 | `POST /api/v1/agents/review-sets/{id}/retry` 🔒 | 接著做沒有完成的審查；做過的 Setup 不會再問一次。prompt、知識庫、工具、市場資料、模型或 effort 變過就會失敗並說明 |
 | `GET /api/v1/agents/review-sets` | 清單（`status`、`limit`） |
 | `GET /api/v1/agents/review-sets/{id}` | 設定、進度（`reviewed_count` / `setup_count`）、固定的版本、token 用量、估計費用 |
 | `GET /api/v1/agents/review-sets/{id}/runs` | 每個 Setup 的結論（`outcome` = `approve` / `wait` / `reject` / `abstain`、`limit`、`offset`） |
 | `GET /api/v1/agents/runs/{id}` | 一個 Setup 的完整紀錄：市場快照、每個 Agent 的報告與可見的對話、每一次工具呼叫 |
+| `GET /api/v1/agents/review-sets/compare?ids=&ids=` | 比較 2～6 份同一設定的審查（第一份是基準）：條件的差異、品質、交易。不呼叫 LLM。判讀方式見 [LLM_EVALUATION.md](../training/LLM_EVALUATION.md) |
+| `POST /api/v1/agents/evaluations` 🔒 | 用固定的題庫測目前的 LLM：`name`、`pipeline`（預設 `single_agent`）、`repeats`（1～5，預設 1）、`max_total_tokens`（預設 1,000,000）。回 202。**使用真正的 LLM 會產生費用** |
+| `POST /api/v1/agents/evaluations/{id}/retry` 🔒 | 接著做沒有完成的評估；做完的題目不會再問一次 |
+| `GET /api/v1/agents/evaluations`、`/{id}` | 清單（`limit`）；單一評估的總結（`summary.verdict` = `passed` / `failed` / `incomplete`）與每一題的紀錄 |
 | `POST /api/v1/knowledge/sources` 🔒 | 匯入一份 Markdown，狀態是 `pending`；`findings` 列出清理掉的可疑內容 |
 | `POST /api/v1/knowledge/sources/{id}/approve` 🔒 | 核准之後才檢索得到 |
 | `POST /api/v1/knowledge/sources/{id}/revoke` 🔒 | 不再被檢索；紀錄保留 |

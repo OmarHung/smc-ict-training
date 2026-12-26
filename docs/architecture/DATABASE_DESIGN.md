@@ -1457,6 +1457,15 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 
 被記住的審查與模擬帳戶因此不能再直接刪除。降級到 0008 時，有反思或審查案例就會停下來（模擬交易的案例可以重新產生）。
 
+### 3.41 V2：LLM 評估（migration 0010）
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `llm_evaluations` | 一次行為題庫的評估（背景工作）：供應商 / 模型、流程、題庫與 prompt 的版本、每一題的成績與對話（`results`）、總結（`summary`）、用量 | `pipeline` 是已知的兩種；`repeats >= 1`。題庫、prompt 或工具變過就不能接著做 |
+
+`llm_review_sets` 另外加上 `disabled_sources`（JSONB，預設 `[]`）：審查關掉的資料來源（`knowledge`、`memory`）。
+降級到 0009 時，有評估或關掉來源的審查就會停下來：少了這個欄位，它們看起來會和完整的審查一樣。
+
 ---
 
 ## 4. 資料保留政策

@@ -332,6 +332,7 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [FEATURE_ENGINEERING.md](docs/training/FEATURE_ENGINEERING.md) | 特徵清單、計算原則、已知限制 |
 | [LABEL_GENERATION.md](docs/training/LABEL_GENERATION.md) | Triple Barrier 標籤的判定規則、資料集的切分 / 權重 / 品質檢查、真實資料上的結果 |
 | [ML_TRAINING.md](docs/training/ML_TRAINING.md) | 模型、校準、評估指標與基準、SHAP、啟用檢查、MLflow、真實資料上的結果、限制 |
+| [LLM_EVALUATION.md](docs/training/LLM_EVALUATION.md) | LLM 評估：檢索測驗、行為題庫、有無 LLM / 記憶的成對比較，以及什麼情況不能下結論 |
 | [BACKTESTING.md](docs/backtesting/BACKTESTING.md) | 回測的流程、事件順序、撮合規則、成本、績效指標、與基準的比較、真實資料上的結果、限制 |
 | [RISK_MANAGEMENT.md](docs/backtesting/RISK_MANAGEMENT.md) | 決策流程、合約規格、部位大小、風險限制、限制 |
 | [PAPER_TRADING.md](docs/backtesting/PAPER_TRADING.md) | 模擬交易的運作方式、時間與資料完整性、留下的紀錄與追溯、停止與失敗、API、排程、安全、限制 |

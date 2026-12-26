@@ -1,6 +1,7 @@
 """LLM 審查 API 的應用層流程（async）。只建立、派送與查詢；API 行程不呼叫 LLM。"""
 
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import status
@@ -25,6 +26,7 @@ from app.schemas.review import (
     AgentRunDetailOut,
     AgentRunOut,
     AgentStepOut,
+    ReviewComparisonOut,
     ReviewOptionsOut,
     ReviewSetDetailOut,
     ReviewSetOut,
@@ -35,9 +37,11 @@ from app.services.audit import record_audit
 from app.services.backtest_api import require_models, require_symbols
 from app.services.job_dispatch import JobDispatcher, dispatch_all
 from app.services.job_runner import reopen_if_stopped
+from app.services.review_compare import ReviewComparisonError, compare_review_sets
 from app.services.review_jobs import (
     RUN_REVIEW_TASK,
     ReviewJobError,
+    ReviewSetNotFoundError,
     create_review_set,
     provider_identity,
 )
@@ -107,6 +111,7 @@ async def request_review(
                 name=request.name,
                 spec=spec,
                 pipeline=request.pipeline,
+                disabled_sources=request.disabled_sources,
                 identity=identity,
                 max_setups=request.max_setups,
                 max_total_tokens=request.max_total_tokens,
@@ -127,6 +132,7 @@ async def request_review(
             "provider": record.provider,
             "model": record.model,
             "pipeline": record.pipeline,
+            "disabled_sources": record.disabled_sources,
             "max_setups": record.max_setups,
             "max_total_tokens": record.max_total_tokens,
             "spec_fingerprint": record.spec_fingerprint,
@@ -188,6 +194,18 @@ async def get_review(db: AsyncSession, review_set_id: uuid.UUID) -> ReviewSetDet
         raise NotFoundError(f"找不到審查 {review_set_id}")
     reviewed = await db.scalar(reviewed_count_stmt(record.id)) or 0
     return ReviewSetDetailOut(**_fields(ReviewSetDetailOut, record, reviewed_count=reviewed))
+
+
+async def compare_reviews(
+    db: AsyncSession, review_set_ids: Sequence[uuid.UUID]
+) -> ReviewComparisonOut:
+    try:
+        found = await db.run_sync(lambda session: compare_review_sets(session, review_set_ids))
+    except ReviewSetNotFoundError as exc:
+        raise NotFoundError(str(exc)) from exc
+    except ReviewComparisonError as exc:
+        raise AppError("REVIEWS_NOT_COMPARABLE", str(exc), status_code=409) from exc
+    return ReviewComparisonOut(**found)
 
 
 async def list_runs(
