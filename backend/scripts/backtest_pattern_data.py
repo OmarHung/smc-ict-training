@@ -7,7 +7,7 @@ python -m scripts.backtest_pattern_data
 """
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 
 from app.core.timeframes import Timeframe
@@ -15,11 +15,13 @@ from app.modules.backtesting.config import BacktestSpec, EntryOrderType, Executi
 from app.modules.backtesting.metrics import average_r_interval, compute_metrics
 from app.modules.backtesting.signals import generate_signals
 from app.modules.backtesting.simulator import SimulationResult, SymbolMarket, simulate
-from app.modules.backtesting.types import Trade
+from app.modules.backtesting.types import Invalidation, Signal, Trade
 from app.modules.features.extractor import FundingRates
 from app.modules.pattern_study.path import resample
 from app.modules.risk_management.contract import ContractSpec
+from app.modules.setups.definition import SetupDefinition
 from app.modules.setups.definition_io import builtin_definitions
+from app.modules.smc.types import Bar
 from scripts.validate_patterns import PATH_TIMEFRAME, SYMBOLS, load
 
 DEFINITION = "displacement_bos_4h"
@@ -36,13 +38,13 @@ CONTRACTS = {
 }
 
 
-def build_spec() -> BacktestSpec:
+def build_spec(definition: SetupDefinition | None = None) -> BacktestSpec:
     return BacktestSpec(
         exchange="okx",
         symbols=SYMBOLS,
         start=START,
         end=END,
-        definitions=(builtin_definitions()[DEFINITION],),
+        definitions=(definition or builtin_definitions()[DEFINITION],),
         warmup_days=60,  # 本機資料從 2019-12-29 開始
         execution=ExecutionConfig(
             timeframe=PATH_TIMEFRAME,
@@ -101,11 +103,12 @@ def report(result: SimulationResult, spec: BacktestSpec) -> None:
     print({key: value for key, value in metrics.items() if not isinstance(value, list)})
 
 
-def main() -> None:
-    spec = build_spec()
-    bases, signals, invalidations = {}, [], []
-    for symbol in SYMBOLS:
-        base = load(symbol)
+def find_signals(
+    spec: BacktestSpec, bases: Mapping[str, Sequence[Bar]]
+) -> tuple[list[Signal], list[Invalidation]]:
+    signals: list[Signal] = []
+    invalidations: list[Invalidation] = []
+    for symbol, base in bases.items():
         series = {
             timeframe: base if timeframe is PATH_TIMEFRAME else resample(base, timeframe)
             for timeframe in {*spec.engine_timeframes, spec.regime.timeframe, Timeframe.H4}
@@ -113,7 +116,13 @@ def main() -> None:
         found = generate_signals(symbol, series, spec=spec)
         signals.extend(found.signals)
         invalidations.extend(found.invalidations)
-        bases[symbol] = base
+    return signals, invalidations
+
+
+def main() -> None:
+    spec = build_spec()
+    bases = {symbol: load(symbol) for symbol in SYMBOLS}
+    signals, invalidations = find_signals(spec, bases)
     print(f"訊號 {len(signals)}")
     for rate in FUNDING_SCENARIOS:
         funding = constant_funding(rate) if rate else ()
