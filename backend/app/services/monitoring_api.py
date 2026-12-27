@@ -10,15 +10,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AppError, NotFoundError
 from app.models import MonitoringAlert, MonitoringCheck
+from app.modules.monitoring.pattern_health import baseline_of
 from app.schemas.monitoring import (
     MonitoringAlertOut,
     MonitoringCheckOut,
     MonitoringOverviewOut,
+    PatternHealthOut,
 )
 from app.services.audit import record_audit
 from app.services.monitoring_checks import CHECKS
 from app.services.monitoring_notify import TEST_TEXT, NotificationError, send_text
 from app.services.monitoring_run import stale_after
+from app.services.pattern_health import latest_results
 
 
 async def get_overview(db: AsyncSession, settings: Settings) -> MonitoringOverviewOut:
@@ -51,6 +54,21 @@ async def get_overview(db: AsyncSession, settings: Settings) -> MonitoringOvervi
         ],
         alerts=[MonitoringAlertOut.model_validate(alert) for alert in alerts],
     )
+
+
+async def list_pattern_health(db: AsyncSession) -> list[PatternHealthOut]:
+    """最近一次每週計算的結果；還沒有算過時是空的。"""
+    found = []
+    for row in await db.scalars(latest_results()):
+        baseline = baseline_of(row.pattern, row.timeframe)
+        fields = PatternHealthOut.model_fields.keys() - {"label"}
+        found.append(
+            PatternHealthOut(
+                label=baseline.label if baseline else row.pattern,
+                **{name: getattr(row, name) for name in fields},
+            )
+        )
+    return found
 
 
 async def list_resolved(

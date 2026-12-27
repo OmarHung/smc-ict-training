@@ -1973,6 +1973,7 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 | Endpoint | 說明 |
 |---|---|
 | `GET /api/v1/monitoring` | `checks`（每一項檢查的結果）、`alerts`（進行中的警示，`critical` 在前）、`unacknowledged_count`、`notifications_enabled`。**`is_stale` 是 true 時監控本身停了，沒有警示不代表沒有問題** |
+| `GET /api/v1/monitoring/patterns` | 每種型態最近一次的每週結果：`status`（`holding` 仍比隨機好、`unclear` 區間包含 0、`worse` 明顯變差、`insufficient` 樣本不足）、`difference`、`low`、`high`、`baseline_difference`、`z_score`。還沒有算過時是空的 |
 | `GET /api/v1/monitoring/alerts/resolved` | 已經恢復的警示，最近恢復的在前；`limit`（預設 20，最多 100）、`offset`，總筆數在 `meta.total` |
 | `POST /api/v1/monitoring/alerts/{id}/acknowledge` 🔒 | 標示為看過了；重複呼叫不改變是誰、什麼時候看的 |
 | `POST /api/v1/monitoring/test-notification` 🔒 | 送出一則測試通知。沒有設定 `ALERT_WEBHOOK_URL` 時 409 `NOTIFICATIONS_NOT_CONFIGURED`；對方沒有收下時 502 `NOTIFICATION_FAILED` |

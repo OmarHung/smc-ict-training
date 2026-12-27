@@ -456,6 +456,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
 | `market_feed` | 進行中的帳戶用到的 K 線收盤後 15 分鐘還沒到、資金費率結算後 1 小時還沒到；最近 7 天的 K 線中間有缺漏 |
 | `strategy_performance` | 滿 `MONITORING_REVIEW_TRADES` 筆（預設 40）時，前幾筆的平均 R 不是正的；滿 20 筆之後虧損大到不太像運氣；回撤超過策略上限的一半，或風控已停止進場 |
 | `observations` | 進行中帳戶的 LLM 旁觀失敗（提醒保留 7 天） |
+| `pattern_health` | 型態最近兩年的命中率明顯低於當初（低 2.9 個標準誤以上）；或每週的計算超過 11 天沒有更新 |
 
 - 問題消失時警示自動結案；再發生是新的一筆。按「看過了」只是不再計入數量，問題還在時警示會留著。
 - **監控自己停了**（worker 或 scheduler 沒有在跑）時沒有人能送出通知：`is_stale` 變成 true，頁面與狀態列會顯示「監控已停止」。
@@ -463,6 +464,11 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
 - 電腦睡眠或服務重啟之後的第一輪不提醒「落後」：模擬交易也剛恢復，正在補資料。
 - 主動通知（選用）：在 `.env` 設定 `ALERT_WEBHOOK_URL`（Slack 或 Discord 的 incoming webhook），`docker compose up -d` 之後
   到「監控」頁按「送出測試通知」。網址是憑證，不會出現在 API、畫面與日誌裡。每個問題通知一次、恢復時再通知一次；送不出去下一輪再試。
+
+**型態準度**每週一 00:00 UTC 之後計算一次（排程每小時看一次，行情到齊才算，約半分鐘），標準與限制見
+[`PATTERN_VALIDATION.md`](../concepts/PATTERN_VALIDATION.md)「型態準度監控」。它需要研究資料的檔案（見下一節），
+以及資料庫裡持續更新的 BTC、ETH 5 分鐘 K 線。**行情只有在模擬交易進行時才會自動更新**；沒有進行中的帳戶時要自己同步，
+否則不會有新結果。從來沒有算過時不提醒。
 
 ### 策略研究（選用）
 
@@ -553,7 +559,7 @@ docker compose up -d --build
 `migrate` 會在 `backend` / `worker` / `scheduler` 啟動前自動套用新的 migration。
 有進行中的模擬交易時，先看上面「模擬交易」一節的「升級程式之後」。
 
-**從 V2 回到 V1**：V1 的映像不認得 migration 0008 ～ 0013，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
+**從 V2 回到 V1**：V1 的映像不認得 migration 0008 ～ 0014，要先用 V2 的映像降級，再換回 V1 的程式碼重新建置：
 
 ```bash
 docker compose run --rm migrate alembic downgrade 0007   # 先備份；有旁觀、評估、反思、審查案例或引用 LLM 審查的回測時會停下來說明

@@ -11,16 +11,18 @@ import type { ApiResult } from "@/services/apiClient";
 import {
   acknowledgeAlert,
   getMonitoring,
+  getPatternHealth,
   getResolvedAlerts,
   sendTestNotification,
 } from "@/services/monitoringApi";
-import type { MonitoringAlert, MonitoringOverview } from "@/types/monitoring";
+import type { MonitoringAlert, MonitoringOverview, PatternHealth } from "@/types/monitoring";
 
 import { useCommand } from "./useAgents";
 
 export const MONITORING_QUERY_KEYS = {
   all: ["monitoring"],
   overview: ["monitoring", "overview"],
+  patterns: ["monitoring", "patterns"],
   resolved: (offset: number) => ["monitoring", "resolved", offset],
 } as const;
 
@@ -33,6 +35,15 @@ export function useMonitoring(): UseQueryResult<MonitoringOverview> {
     queryKey: MONITORING_QUERY_KEYS.overview,
     queryFn: ({ signal }) => getMonitoring(signal),
     refetchInterval: MONITORING_POLL_INTERVAL_MS,
+    retry: false,
+  });
+}
+
+/** 每週才更新一次，不需要定時重新讀取。 */
+export function usePatternHealth(): UseQueryResult<PatternHealth[]> {
+  return useQuery({
+    queryKey: MONITORING_QUERY_KEYS.patterns,
+    queryFn: ({ signal }) => getPatternHealth(signal),
     retry: false,
   });
 }

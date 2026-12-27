@@ -7,10 +7,12 @@ from typing import Any
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    Float,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     func,
     text,
@@ -74,6 +76,40 @@ class MonitoringAlert(Base):
     # 主動通知送出的時刻；沒有設定通知時是 NULL
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     recovery_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class PatternHealthResult(Base):
+    """一種型態在某一週的準度：最近兩年比隨機好多少，以及和當初相比。寫入之後不再改變。"""
+
+    __tablename__ = "pattern_health_results"
+    __table_args__ = (
+        UniqueConstraint(
+            "as_of", "pattern", "timeframe", "policy_version", name="uq_pattern_health_results_week"
+        ),
+        CheckConstraint(
+            "status IN ('holding', 'unclear', 'worse', 'insufficient')", name="status_known"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    pattern: Mapped[str] = mapped_column(String(32), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(8), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(16), nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    event_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    # 命中率的差（比例，不是百分點）；沒有任何一次出現時是 NULL，區塊太少時沒有區間
+    hit_rate: Mapped[float | None] = mapped_column(Float)
+    expected_rate: Mapped[float | None] = mapped_column(Float)
+    difference: Mapped[float | None] = mapped_column(Float)
+    low: Mapped[float | None] = mapped_column(Float)
+    high: Mapped[float | None] = mapped_column(Float)
+    baseline_difference: Mapped[float] = mapped_column(Float, nullable=False)
+    z_score: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

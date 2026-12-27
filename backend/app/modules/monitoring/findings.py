@@ -18,6 +18,7 @@ class CheckName(StrEnum):
     MARKET_FEED = "market_feed"
     STRATEGY_PERFORMANCE = "strategy_performance"
     OBSERVATIONS = "observations"
+    PATTERN_HEALTH = "pattern_health"
 
 
 @dataclass(frozen=True, slots=True)

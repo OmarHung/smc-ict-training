@@ -57,7 +57,8 @@ class Measured:
     """每一年的筆數與平均差距。"""
 
 
-def _effect(items: Sequence[Observation]) -> Effect | None:
+def effect_of(items: Sequence[Observation]) -> Effect | None:
+    """這些觀察比隨機時刻好多少，區間以時間區塊重抽。"""
     return summarize([Score("", item.block, item.hit, item.expected) for item in items], SEED)
 
 
@@ -102,7 +103,7 @@ def measure(observations: Sequence[Observation], variant: Variant) -> Measured:
     inside = [item for item, matched in marked if matched]
     outside = [item for item, matched in marked if matched is False]
     return Measured(
-        effect=_effect(inside),
+        effect=effect_of(inside),
         improvement=_compare(inside, outside) if variant else None,
         years=_by_year(inside),
     )

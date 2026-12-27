@@ -11,6 +11,7 @@ import type { MonitoringOverview } from "@/types/monitoring";
 import { ActiveAlerts } from "./ActiveAlerts";
 import { ChecksList } from "./ChecksList";
 import { NotificationsCard } from "./NotificationsCard";
+import { PatternHealthCard } from "./PatternHealthCard";
 import { ResolvedAlerts } from "./ResolvedAlerts";
 
 function describeOverview(view: ResourceView<MonitoringOverview>): string {
@@ -54,6 +55,7 @@ export function MonitoringDashboard() {
           <ResourceCard errorTitle="無法取得警示" onRetry={retry} title="進行中的警示" view={view}>
             {(data) => <ActiveAlerts overview={data} />}
           </ResourceCard>
+          <PatternHealthCard />
           <ResolvedAlerts />
         </div>
         <div className="flex min-w-0 flex-col gap-gutter xl:col-span-5">

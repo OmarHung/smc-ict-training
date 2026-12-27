@@ -15,6 +15,7 @@ from app.schemas.monitoring import (
     MonitoringAlertOut,
     MonitoringOverviewOut,
     NotificationTestOut,
+    PatternHealthOut,
 )
 from app.services import monitoring_api
 
@@ -34,6 +35,16 @@ def _ip(request: Request) -> str | None:
 async def get_monitoring(db: Db, settings: AppSettings) -> ApiResponse[MonitoringOverviewOut]:
     """每一項檢查的結果與進行中的警示。`is_stale` 是 true 時監控本身停了。"""
     return ok(await monitoring_api.get_overview(db, settings))
+
+
+@router.get(
+    "/patterns",
+    response_model=ApiResponse[list[PatternHealthOut]],
+    summary="型態現在還準不準",
+)
+async def get_pattern_health(db: Db) -> ApiResponse[list[PatternHealthOut]]:
+    """最近兩年比隨機好多少，以及和當初相比有沒有明顯變差。每週更新。"""
+    return ok(await monitoring_api.list_pattern_health(db))
 
 
 @router.get(

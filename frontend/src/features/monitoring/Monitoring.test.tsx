@@ -74,6 +74,7 @@ function renderDashboard(overview: object, routes: Record<string, StubResponse> 
   const fetchMock = stubBackend({
     [PATH]: successResponse(overview),
     [resolvedPath(0)]: page([], 0),
+    [`${PATH}/patterns`]: successResponse([]),
     ...routes,
   });
   renderWithProviders(<MonitoringDashboard />);
@@ -196,5 +197,49 @@ describe("monitoringLabels", () => {
       "2 個問題",
     );
     expect(describeCheck("new_check")).toBe("new_check");
+  });
+});
+
+describe("PatternHealthCard", () => {
+  const PATTERN = {
+    pattern: "displacement",
+    label: "Displacement 後延續",
+    timeframe: "4H",
+    as_of: "2026-12-21T00:00:00Z",
+    window_start: "2024-12-21T00:00:00Z",
+    status: "worse",
+    event_count: 429,
+    difference: -0.0128,
+    low: -0.065,
+    high: 0.04,
+    baseline_difference: 0.0841,
+    z_score: -3.1,
+  };
+  const patterns = (data: object[]) => ({ [`${PATH}/patterns`]: successResponse(data) });
+
+  test("compares each pattern with how it did when it was validated", async () => {
+    const unknown = {
+      ...PATTERN,
+      timeframe: "1H",
+      status: "insufficient",
+      event_count: 0,
+      difference: null,
+      low: null,
+      high: null,
+      z_score: null,
+    };
+    renderDashboard(OVERVIEW, patterns([PATTERN, unknown]));
+
+    const list = within(await screen.findByRole("list", { name: "型態準度" }));
+    expect(list.getByText("明顯變差")).toBeTruthy();
+    expect(list.getByText("-1.3")).toBeTruthy();
+    expect(list.getAllByText("+8.4")).toHaveLength(2);
+    expect(list.getByText("樣本不足")).toBeTruthy();
+    expect(screen.getByText(/2026-12-21/)).toBeTruthy();
+  });
+
+  test("says so when nothing has been calculated yet", async () => {
+    renderDashboard(OVERVIEW);
+    expect(await screen.findByText(/還沒有結果/)).toBeTruthy();
   });
 });

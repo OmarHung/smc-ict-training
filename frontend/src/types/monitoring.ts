@@ -40,6 +40,22 @@ export const monitoringOverviewSchema = z.object({
   alerts: z.array(monitoringAlertSchema),
 });
 
+/** 一種型態最近兩年的準度；差距都是比例（0.05 = 5 個百分點）。 */
+export const patternHealthSchema = z.object({
+  pattern: z.string(),
+  label: z.string(),
+  timeframe: z.string(),
+  as_of: z.string(),
+  window_start: z.string(),
+  status: z.enum(["holding", "unclear", "worse", "insufficient"]),
+  event_count: z.number().int(),
+  difference: z.number().nullable(),
+  low: z.number().nullable(),
+  high: z.number().nullable(),
+  baseline_difference: z.number(),
+  z_score: z.number().nullable(),
+});
+
 export const alertPageMetaSchema = z.object({
   total: z.number().int(),
   limit: z.number().int(),
@@ -48,4 +64,5 @@ export const alertPageMetaSchema = z.object({
 
 export type MonitoringCheck = z.infer<typeof monitoringCheckSchema>;
 export type MonitoringAlert = z.infer<typeof monitoringAlertSchema>;
+export type PatternHealth = z.infer<typeof patternHealthSchema>;
 export type MonitoringOverview = z.infer<typeof monitoringOverviewSchema>;

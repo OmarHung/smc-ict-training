@@ -1,6 +1,11 @@
 import type { ResourceView } from "@/lib/resourceView";
 import type { StatusPresentation } from "@/lib/status";
-import type { MonitoringAlert, MonitoringCheck, MonitoringOverview } from "@/types/monitoring";
+import type {
+  MonitoringAlert,
+  MonitoringCheck,
+  MonitoringOverview,
+  PatternHealth,
+} from "@/types/monitoring";
 
 export const MONITORING_HREF = "/monitoring";
 
@@ -9,6 +14,7 @@ const CHECKS: Readonly<Record<string, { label: string; subject: string }>> = {
   market_feed: { label: "行情有沒有中斷或缺漏", subject: "組行情" },
   strategy_performance: { label: "策略表現有沒有變差", subject: "個帳戶" },
   observations: { label: "LLM 旁觀有沒有失敗", subject: "份旁觀" },
+  pattern_health: { label: "型態有沒有變得不準", subject: "種型態" },
 };
 
 /** 後端新增、這裡還不認得的檢查原樣顯示代碼。 */
@@ -42,6 +48,13 @@ export const SEVERITY_PRESENTATION: Record<MonitoringAlert["severity"], StatusPr
   warning: { label: "留意", tone: "warning" },
 };
 
+export const HEALTH_PRESENTATION: Record<PatternHealth["status"], StatusPresentation> = {
+  holding: { label: "仍然有效", tone: "positive" },
+  unclear: { label: "看不出來", tone: "neutral" },
+  worse: { label: "明顯變差", tone: "warning" },
+  insufficient: { label: "樣本不足", tone: "muted" },
+};
+
 /** 去哪裡處理這個警示；沒有對應的頁面時是 null。 */
 export function alertHref({ subject_type: type, subject_id: id }: MonitoringAlert): string | null {
   switch (type) {
@@ -51,6 +64,8 @@ export function alertHref({ subject_type: type, subject_id: id }: MonitoringAler
       return "/market";
     case "observation":
       return `/agents/observations/${encodeURIComponent(id)}`;
+    case "pattern":
+      return "/research";
     default:
       return null;
   }

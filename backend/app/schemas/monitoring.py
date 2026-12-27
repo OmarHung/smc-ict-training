@@ -50,5 +50,20 @@ class MonitoringOverviewOut(BaseModel):
     alerts: list[MonitoringAlertOut] = Field(description="進行中的警示，需要處理的在前")
 
 
+class PatternHealthOut(BaseModel):
+    pattern: str
+    label: str
+    timeframe: str
+    as_of: datetime = Field(description="算到什麼時候為止；每週一更新")
+    window_start: datetime
+    status: Literal["holding", "unclear", "worse", "insufficient"]
+    event_count: int
+    difference: float | None = Field(description="命中率比隨機時刻高多少（比例）")
+    low: float | None
+    high: float | None
+    baseline_difference: float = Field(description="當初通過檢驗時（2020-03～2025-01）的差")
+    z_score: float | None = Field(description="和當初相差幾個標準誤")
+
+
 class NotificationTestOut(BaseModel):
     sent: bool

@@ -5,8 +5,10 @@ import {
   alertPageMetaSchema,
   monitoringAlertSchema,
   monitoringOverviewSchema,
+  patternHealthSchema,
   type MonitoringAlert,
   type MonitoringOverview,
+  type PatternHealth,
 } from "@/types/monitoring";
 
 import { apiRequest, apiRequestWithMeta, type ApiResult } from "./apiClient";
@@ -19,6 +21,11 @@ export const RESOLVED_PAGE_SIZE = 20;
 /** 每一項檢查的結果與進行中的警示。 */
 export function getMonitoring(signal?: AbortSignal): Promise<MonitoringOverview> {
   return apiRequest(MONITORING_PATH, monitoringOverviewSchema, { signal });
+}
+
+/** 每種型態最近兩年還準不準；還沒有算過時是空的。 */
+export function getPatternHealth(signal?: AbortSignal): Promise<PatternHealth[]> {
+  return apiRequest(`${MONITORING_PATH}/patterns`, z.array(patternHealthSchema), { signal });
 }
 
 export function getResolvedAlerts(

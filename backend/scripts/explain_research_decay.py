@@ -6,6 +6,7 @@ python -m scripts.explain_research_decay explain
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -27,14 +28,16 @@ TARGETS = (
 EXPLANATIONS = ("atr_percent", "volatility_rank", "volume_ratio", "body_atr")
 
 
-def load_groups(pattern: str, timeframe: Timeframe) -> list[list[Observation]]:
+def load_groups(
+    pattern: str, timeframe: Timeframe, end: datetime = DEVELOPMENT.end
+) -> list[list[Observation]]:
     return [
         observe(
             load_development(DATA_DIR, symbol, digest),
             timeframe,
             PATTERNS[pattern],
             DEVELOPMENT.start,
-            DEVELOPMENT.end,
+            end,
         )
         for symbol, digest in DEVELOPMENT.digests
     ]

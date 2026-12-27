@@ -120,6 +120,10 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 
 `research_experiments`、`research_holdout_runs`：兩張新的表，不碰既有的資料，沒有外鍵。`downgrade` 遇到研究紀錄會停下說明。
 
+### `0014`（階段 16 的型態準度）
+
+`pattern_health_results`：一張新的表，不碰既有的資料，沒有外鍵。`downgrade` 直接刪除；內容可以由行情重新計算。
+
 ## 6. 回復
 
 | 情況 | 做法 |

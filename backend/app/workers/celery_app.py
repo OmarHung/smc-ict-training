@@ -21,6 +21,10 @@ PAPER_TICK_ALL_TASK = "paper_trading.tick_all"
 OBSERVE_ALL_TASK = "agents.observe_all"
 # 與 `services/monitoring_run.py` 的 MONITOR_TASK 相同（有測試確認）
 MONITOR_TASK = "monitoring.run"
+# 與 `services/pattern_health.py` 的 PATTERN_HEALTH_TASK 相同（有測試確認）
+PATTERN_HEALTH_TASK = "monitoring.pattern_health"
+# 每週只算一次；每小時看一次是為了等行情補齊，已經算過時什麼都不做
+PATTERN_HEALTH_INTERVAL_SECONDS = 60 * 60
 
 
 def create_celery_app() -> Celery:
@@ -46,6 +50,7 @@ def create_celery_app() -> Celery:
             "app.workers.observation_tasks",
             "app.workers.monitoring_tasks",
             "app.workers.research_tasks",
+            "app.workers.pattern_health_tasks",
         ],
     )
     app.conf.update(
@@ -84,6 +89,11 @@ def create_celery_app() -> Celery:
                 "task": MONITOR_TASK,
                 "schedule": settings.monitoring_interval_seconds,
                 "options": {"expires": settings.monitoring_interval_seconds},
+            },
+            "pattern-health": {
+                "task": PATTERN_HEALTH_TASK,
+                "schedule": PATTERN_HEALTH_INTERVAL_SECONDS,
+                "options": {"expires": PATTERN_HEALTH_INTERVAL_SECONDS},
             },
         },
     )

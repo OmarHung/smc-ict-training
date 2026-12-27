@@ -1496,6 +1496,14 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 沒有外鍵；行情存在本機檔案，不在資料庫。降級到 0012 時，有任何研究紀錄就會停下來：
 「試過幾次、打開過沒有」刪掉之後就無從得知。
 
+### 3.45 V2：型態準度（migration 0014）
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `pattern_health_results` | 每週一種型態一列：最近兩年比隨機時刻好多少、區間、和當初的差是幾個標準誤、結論 | （`as_of`、`pattern`、`timeframe`、`policy_version`）唯一；寫入之後不改變 |
+
+沒有外鍵。標準或基準改變時 `policy_version` 不同，舊的結果留著但不再顯示。
+
 ---
 
 ## 4. 資料保留政策

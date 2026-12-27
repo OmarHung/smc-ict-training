@@ -42,7 +42,7 @@ from app.models.market import (
     OrderBookSnapshotRecord,
 )
 from app.models.memory import MemoryEpisode, MemoryReflection
-from app.models.monitoring import MonitoringAlert, MonitoringCheck
+from app.models.monitoring import MonitoringAlert, MonitoringCheck, PatternHealthResult
 from app.models.reference import Exchange, TradingSymbol
 from app.models.research import ResearchExperiment, ResearchHoldoutRun
 from app.models.review import AgentRun, AgentStepRecord, ReviewSet, ToolCallRow
@@ -105,6 +105,7 @@ __all__ = [
     "OpeningPriceRecord",
     "OrderBlockRecord",
     "OrderBookSnapshotRecord",
+    "PatternHealthResult",
     "PredictionRecord",
     "PremiumDiscountZoneRecord",
     "ResearchExperiment",
