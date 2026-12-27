@@ -5,3 +5,5 @@ scikit-learn>=1.10
 tzdata
 pytest>=8.3
 pytest-asyncio>=1.5.0
+httpx>=0.28
+pydantic-settings>=2.6
