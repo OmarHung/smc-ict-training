@@ -10,7 +10,7 @@ from app.modules.pattern_net import spec as net_spec
 from app.modules.pattern_net.dataset import MIRROR_SIGN, bar_context, bar_windows, mirror
 from app.modules.pattern_net_trade.spec import DISTANCE_ATR, HORIZON_BARS, TIMEFRAME
 from app.modules.pattern_net_trade.trades import Candles, Exit
-from app.modules.pattern_study.hypotheses import find_events, trend_reader
+from app.modules.pattern_study.hypotheses import TrendAt, find_events, trend_reader
 from app.modules.pattern_study.path import average_true_range, resample
 from app.modules.pattern_study.scoring import STUDY_FRAMES
 from app.modules.research.catalog import PATTERNS
@@ -37,6 +37,13 @@ def find_signals(
     """收盤時刻在 `since` 之後、`until` 之前的型態。"""
     bars = resample(base, TIMEFRAME)
     trend_at = trend_reader(resample(base, STUDY_FRAMES[TIMEFRAME][0]))
+    return signals_from(bars, trend_at, since, until, window)
+
+
+def signals_from(
+    bars: Sequence[Bar], trend_at: TrendAt, since: float, until: float, window: int
+) -> Signals:
+    """同上，但直接使用已經合成好的 K 線。"""
     atr = average_true_range(bars)
     pattern = PATTERNS[net_spec.PATTERN].hypothesis
     events = sorted(
