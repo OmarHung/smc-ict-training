@@ -1,7 +1,9 @@
 import { formatPrice } from "../chartFormat";
 import { formatBarTime } from "../chartSummary";
+import { EvidenceBlock } from "./EvidenceBlock";
 import { describeOverlayItem, type DetailFact, type OverlayDetail } from "./overlayDetails";
 import type { OverlayItem } from "./overlayItems";
+import type { EvidenceScope } from "./patternEvidence";
 import type { AnalysisOverlayView } from "./useAnalysisOverlay";
 import type { OverlaySelection } from "./useOverlayScene";
 import type { SetupOverlayView } from "./useSetupOverlay";
@@ -66,6 +68,7 @@ function DetailCard({ detail }: { detail: OverlayDetail }) {
     <li className="flex flex-col gap-1 rounded-chip bg-raised px-3 py-2">
       <h4 className="font-medium text-ink">{detail.concept}</h4>
       <FactList facts={detail.rows} />
+      {detail.evidence !== undefined && <EvidenceBlock evidence={detail.evidence} />}
       <FactGroup facts={detail.basis} title="判斷依據" />
       <FactGroup facts={detail.status} title="狀態" />
       <HindsightGroup facts={detail.hindsight ?? []} />
@@ -114,6 +117,8 @@ type OverlayDetailPanelProps = {
   selection: OverlaySelection | null;
   /** 價格的小數位數；合約規格還沒同步時為 null。 */
   pricePrecision: number | null;
+  /** 圖上的標的與時間框架，決定要顯示哪一組歷史證據。 */
+  scope: EvidenceScope;
 };
 
 /**
@@ -126,6 +131,7 @@ export function OverlayDetailPanel({
   setups,
   selection,
   pricePrecision,
+  scope,
 }: OverlayDetailPanelProps) {
   if (view.kind !== "ready" && setups.kind !== "ready") {
     return null;
@@ -152,7 +158,7 @@ export function OverlayDetailPanel({
           <HitSources hits={hits} setups={setups} view={view} />
           <ul aria-label="這個位置的標記" className="flex flex-col gap-2">
             {hits.map((hit) => {
-              const detail = describeOverlayItem(hit, pricePrecision);
+              const detail = describeOverlayItem(hit, pricePrecision, scope);
               return <DetailCard detail={detail} key={detail.key} />;
             })}
           </ul>

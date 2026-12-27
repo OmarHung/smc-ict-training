@@ -24,7 +24,12 @@ import { CLOSED_CANDLES } from "@/test/marketFixtures";
 
 import { toCandleBar } from "../candleBars";
 import { createBarLookup, toEpochSeconds } from "./barLookup";
-import { buildOverlayDrawing, EMPTY_OVERLAY_DRAWING, type OverlayDrawing } from "./overlayDrawing";
+import {
+  buildOverlayDrawing,
+  EMPTY_OVERLAY_DRAWING,
+  type EvidenceDisplay,
+  type OverlayDrawing,
+} from "./overlayDrawing";
 import { listOverlayItems, type OverlayData, type OverlayItem } from "./overlayItems";
 import type { OverlayLayer } from "./overlayLayers";
 
@@ -43,21 +48,39 @@ const NOON = toEpochSeconds("2026-12-25T12:00:00Z");
 const ONE_PM = toEpochSeconds("2026-12-25T13:00:00Z");
 const TWO_PM = toEpochSeconds("2026-12-25T14:00:00Z");
 
+const HOURLY: EvidenceDisplay = {
+  scope: { symbol: "BTC-USDT-SWAP", timeframe: "1H" },
+  showsRates: true,
+};
+const FOUR_HOURLY: EvidenceDisplay = { ...HOURLY, scope: { ...HOURLY.scope, timeframe: "4H" } };
+
 function draw(layers: readonly OverlayLayer[], data: OverlayData = DATA): OverlayDrawing {
-  return buildOverlayDrawing(listOverlayItems(data, layers), LOOKUP);
+  return buildOverlayDrawing(listOverlayItems(data, layers), LOOKUP, HOURLY);
 }
 
-function drawItems(items: readonly OverlayItem[]): OverlayDrawing {
-  return buildOverlayDrawing(items, LOOKUP);
+function drawItems(items: readonly OverlayItem[], evidence = HOURLY): OverlayDrawing {
+  return buildOverlayDrawing(items, LOOKUP, evidence);
 }
 
 describe("buildOverlayDrawing", () => {
-  test("stars the breaks that passed the historical validation", () => {
+  test.each([
+    ["4H", FOUR_HOURLY, ["BOS ★ 57%"], ["FVG 47%"]],
+    ["1H", HOURLY, ["BOS ☆ 52%"], ["FVG 49%"]],
+    ["4H with the rates off", { ...FOUR_HOURLY, showsRates: false }, ["BOS ★"], ["FVG"]],
+  ])("writes the evidence of a pattern behind its name on %s", (_name, evidence, breaks, zones) => {
     const structureBreak = { ...BULLISH_BOS, with_displacement: true };
+    const zone = { ...ACTIVE_FVG, with_displacement: true };
 
-    const { markers } = drawItems([{ kind: "break", layer: "breaks", structureBreak }]);
+    const { markers, rects } = drawItems(
+      [
+        { kind: "break", layer: "breaks", structureBreak },
+        { kind: "zone", layer: "fvg", zone },
+      ],
+      evidence,
+    );
 
-    expect(markers.map((marker) => marker.text)).toEqual(["BOS ★"]);
+    expect(markers.map((marker) => marker.text)).toEqual(breaks);
+    expect(rects.map((rect) => rect.label)).toEqual(zones);
   });
 
   test("draws nothing when there is nothing to draw", () => {
@@ -177,7 +200,7 @@ describe("buildOverlayDrawing", () => {
 
     expect(rects).toEqual([
       expect.objectContaining({ label: "BRK", outline: "dashed", tone: "bearish", fillAlpha: 0.24 }),
-      expect.objectContaining({ label: "OB", outline: "solid", tone: "bullish", fillAlpha: 0.14 }),
+      expect.objectContaining({ label: "OB 47%", outline: "solid", tone: "bullish", fillAlpha: 0.14 }),
     ]);
     expect(rects[0]).toMatchObject({ top: BREAKER.top, bottom: BREAKER.bottom });
     expect(rects[1]).toMatchObject({ fromIndex: 0, toIndex: 2, top: ORDER_BLOCK.top });

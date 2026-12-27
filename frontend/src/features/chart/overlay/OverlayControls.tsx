@@ -52,6 +52,12 @@ const FILTER_OPTIONS: readonly ChoiceOption<OverlayFilter>[] = OVERLAY_FILTERS.m
   label: OVERLAY_FILTER_LABELS[filter],
 }));
 
+const RATES_OPTION = "rates";
+
+const RATES_OPTIONS: readonly ChoiceOption<typeof RATES_OPTION>[] = [
+  { value: RATES_OPTION, label: "顯示歷史成立率" },
+];
+
 const RELOAD_LABEL = "重新讀取分析";
 
 type ReadyView = Extract<AnalysisOverlayView, { kind: "ready" }>;
@@ -259,11 +265,20 @@ export function OverlayControls(props: OverlayControlsProps) {
       <ChoiceField
         disabled={isDisabled}
         hint={OVERLAY_FILTERS_HINT}
-        legend="區域篩選 Filter"
+        legend="標記篩選 Filter"
         name="overlay-filters"
         onChange={overlay.toggleFilter}
         options={FILTER_OPTIONS}
         selected={overlay.filters}
+        type="checkbox"
+      />
+      <ChoiceField
+        disabled={isDisabled}
+        legend="歷史證據 Evidence"
+        name="overlay-rates"
+        onChange={overlay.toggleRates}
+        options={RATES_OPTIONS}
+        selected={overlay.showsRates ? [RATES_OPTION] : []}
         type="checkbox"
       />
       <OverlayStatus {...props} />

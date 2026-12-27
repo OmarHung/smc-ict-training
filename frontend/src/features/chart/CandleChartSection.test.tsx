@@ -81,6 +81,8 @@ function makeOverlay(overrides: Partial<AnalysisOverlay> = {}): AnalysisOverlay 
     toggleLayer: vi.fn(),
     filters: [],
     toggleFilter: vi.fn(),
+    showsRates: true,
+    toggleRates: vi.fn(),
     reload: vi.fn(),
     ...overrides,
   };
@@ -253,7 +255,7 @@ describe("CandleChartSection analysis overlay", () => {
 
     const drawing = latestDrawing();
     expect(drawing.markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]);
-    expect(drawing.rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB"]);
+    expect(drawing.rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB 47%"]);
     expect(drawing.segments.map((segment) => segment.label)).toEqual(["", ""]);
   });
 
@@ -467,7 +469,7 @@ describe("CandleChartSection setup layer", () => {
       "IFVG",
       "FVG",
       "BRK",
-      "OB",
+      "OB 47%",
       "Long Setup",
       "Short Setup",
     ]);

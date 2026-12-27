@@ -38,7 +38,7 @@ export const OVERLAY_LAYER_LEGENDS: Record<OverlayLayer, string> = {
   swings: "Swing：圓點標在 Swing High 的上方、Swing Low 的下方，文字是它的標籤（HH、HL、LH、LL、EQH、EQL）。",
   breaks:
     "BOS 是箭頭、CHoCH 是圓點、MSS 是方塊，標在突破的那一根 K 線上；i 開頭的是 internal 結構，虛線是被突破的價位。" +
-    "★ 是通過歷史檢驗的型態（1H、4H 圖上帶 Displacement 的外部 BOS），其他的都還沒有證實能預測後續走勢。",
+    "百分比是這種型態過去的成立率，不是這一次的機率（隨機大約 46～48%）；★ 是比隨機好、☆ 是曾經有效，都不代表會賺。",
   fvg: "FVG 是沒有外框的色塊，IFVG（Inverse FVG）有虛線外框；顏色越淡表示已經被觸及或失效。",
   orderBlocks: "OB（Order Block）是實線外框的色塊，BRK（Breaker）是虛線外框。",
   liquidity: "流動性價位是點狀的水平線，畫到被取走的那一根 K 線為止，文字是它的標籤。",

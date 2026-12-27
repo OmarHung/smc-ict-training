@@ -166,7 +166,8 @@ function LoadedChart({
   includeUnclosed,
 }: LoadedChartProps) {
   const [hoveredBar, setHoveredBar] = useState<CandleBar | null>(null);
-  const { drawing, selection, pick } = useOverlayScene(overlay, bars);
+  const scope = useMemo(() => ({ symbol: symbol.symbol, timeframe }), [symbol.symbol, timeframe]);
+  const { drawing, selection, pick } = useOverlayScene(overlay, bars, scope);
   const overlayLayer = useOverlayLayer(drawing, pick);
   const pricePrecision = resolvePricePrecision(symbol.tick_size);
 
@@ -198,6 +199,7 @@ function LoadedChart({
       />
       <OverlayDetailPanel
         pricePrecision={pricePrecision}
+        scope={scope}
         selection={selection}
         setups={overlay.setups}
         view={overlay.view}

@@ -18,6 +18,7 @@ import type { CandleBar } from "./candleBars";
 import { CandleChartSection } from "./CandleChartSection";
 import { describeChart, DEFAULT_CHART_TIMEFRAME } from "./chartSummary";
 import { ChartToolbar } from "./ChartToolbar";
+import { PatternEvidenceCard } from "./overlay/PatternEvidenceCard";
 import { useAnalysisOverlay, type AnalysisOverlay } from "./overlay/useAnalysisOverlay";
 import { useCandleHistory, type CandleHistory, type CandleSelection } from "./useCandleHistory";
 
@@ -186,6 +187,9 @@ export function MarketChart() {
           <StaleNotice code={symbolsView.refreshError.code} />
         )}
       </Card>
+      {symbol !== null && (
+        <PatternEvidenceCard symbol={symbol.symbol} timeframe={choice.timeframe} />
+      )}
     </div>
   );
 }

@@ -16,7 +16,7 @@ import {
   resolveSessionSpan,
   resolveZoneSpan,
 } from "./overlaySpans";
-import { breakEvidence } from "./patternEvidence";
+import { evidenceSuffix, type EvidenceScope } from "./patternEvidence";
 import { drawSetup } from "./setupDrawing";
 
 /** Setup 的三種價位各有一個色調：進場、停損、停利。 */
@@ -76,6 +76,12 @@ export interface OverlayDrawing {
   segments: readonly OverlaySegment[];
 }
 
+/** 型態名稱後面要怎麼標示歷史證據；關掉成立率時只留記號。 */
+export interface EvidenceDisplay {
+  scope: EvidenceScope;
+  showsRates: boolean;
+}
+
 export const EMPTY_OVERLAY_DRAWING: OverlayDrawing = { markers: [], rects: [], segments: [] };
 
 const SWING_MARKER_SIZE = 0.5;
@@ -89,9 +95,6 @@ const ENDED_ZONE_ALPHA = 0.07;
 const OTE_BAND_ALPHA = 0.1;
 /** 時段的方框只是背景，底色比任何價格區域都淡。 */
 const SESSION_BOX_ALPHA = 0.06;
-
-/** 通過型態檢驗的突破，文字後面加上星號。 */
-const SUPPORTED_MARK = " ★";
 
 const BREAK_TEXT: Record<StructureBreak["kind"], string> = { bos: "BOS", choch: "CHoCH", mss: "MSS" };
 
@@ -139,14 +142,17 @@ function breakShape(structureBreak: StructureBreak): OverlayMarker["shape"] {
 }
 
 /** 突破：標在突破的那一根上，另外畫出被突破的價位（從它所屬的 Swing 到突破的那一根）。 */
-function drawBreak(structureBreak: StructureBreak, lookup: BarLookup): Partial<OverlayDrawing> {
+function drawBreak(
+  structureBreak: StructureBreak,
+  lookup: BarLookup,
+  suffix: string,
+): Partial<OverlayDrawing> {
   const breakIndex = findBarAtOpen(lookup, structureBreak.candle_time);
   if (breakIndex === null) {
     return {};
   }
   const { direction, level } = structureBreak;
   const prefix = structureBreak.scope === INTERNAL_SCOPE ? "i" : "";
-  const suffix = breakEvidence(structureBreak) === "supported" ? SUPPORTED_MARK : "";
   const marker: OverlayMarker = {
     time: toEpochSeconds(structureBreak.candle_time),
     position: direction === "bullish" ? "belowBar" : "aboveBar",
@@ -174,7 +180,7 @@ function zoneAlpha(status: string): number {
   return status === "mitigated" ? MITIGATED_ZONE_ALPHA : ENDED_ZONE_ALPHA;
 }
 
-function drawZone(zone: Zone, lookup: BarLookup): Partial<OverlayDrawing> {
+function drawZone(zone: Zone, lookup: BarLookup, suffix: string): Partial<OverlayDrawing> {
   const span = resolveZoneSpan(zone, lookup);
   if (span === null) {
     return {};
@@ -185,7 +191,8 @@ function drawZone(zone: Zone, lookup: BarLookup): Partial<OverlayDrawing> {
     bottom: zone.bottom,
     tone: zone.direction,
     fillAlpha: zoneAlpha(zone.status),
-    ...ZONE_STYLE[zone.kind],
+    outline: ZONE_STYLE[zone.kind].outline,
+    label: `${ZONE_STYLE[zone.kind].label}${suffix}`,
     labelPosition: "top",
   };
   return { rects: [rect] };
@@ -258,14 +265,18 @@ function drawSession(session: TradingSession, lookup: BarLookup): Partial<Overla
   return { rects: [box] };
 }
 
-function drawItem(item: OverlayItem, lookup: BarLookup): Partial<OverlayDrawing> {
+function drawItem(
+  item: OverlayItem,
+  lookup: BarLookup,
+  { scope, showsRates }: EvidenceDisplay,
+): Partial<OverlayDrawing> {
   switch (item.kind) {
     case "swing":
       return drawSwing(item.swing, lookup);
     case "break":
-      return drawBreak(item.structureBreak, lookup);
+      return drawBreak(item.structureBreak, lookup, evidenceSuffix(item, scope, showsRates));
     case "zone":
-      return drawZone(item.zone, lookup);
+      return drawZone(item.zone, lookup, evidenceSuffix(item, scope, showsRates));
     case "level":
       return drawLevel(item.level, lookup);
     case "dealingRange":
@@ -284,8 +295,9 @@ function drawItem(item: OverlayItem, lookup: BarLookup): Partial<OverlayDrawing>
 export function buildOverlayDrawing(
   items: readonly OverlayItem[],
   lookup: BarLookup,
+  evidence: EvidenceDisplay,
 ): OverlayDrawing {
-  const parts = items.map((item) => drawItem(item, lookup));
+  const parts = items.map((item) => drawItem(item, lookup, evidence));
   const markers = parts.flatMap((part) => part.markers ?? []);
   return {
     markers: [...markers].sort((a, b) => a.time - b.time),

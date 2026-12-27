@@ -73,6 +73,9 @@ export interface AnalysisOverlay {
   /** 目前開啟的顯示篩選。只影響已經取得的結果畫不畫，不會發出請求；同樣只存在記憶體裡。 */
   filters: readonly OverlayFilter[];
   toggleFilter: (filter: OverlayFilter) => void;
+  /** 型態名稱後面要不要寫歷史成立率；關掉時仍保留 ★、☆。 */
+  showsRates: boolean;
+  toggleRates: () => void;
   /** 重新找一次最新完成的分析，並重新取得它的結果；Setup 圖層開著的話也一起重新取得。 */
   reload: () => void;
 }
@@ -177,6 +180,7 @@ function useOverlaySources(base: ResultQuery | null, layers: readonly OverlayLay
 function useOverlaySwitches() {
   const [layers, setLayers] = useState<readonly OverlayLayer[]>(DEFAULT_OVERLAY_LAYERS);
   const [filters, setFilters] = useState<readonly OverlayFilter[]>(DEFAULT_OVERLAY_FILTERS);
+  const [showsRates, setShowsRates] = useState(true);
   const toggleLayer = useCallback((layer: OverlayLayer) => {
     setLayers((current) => toggleItem(current, layer));
   }, []);
@@ -184,7 +188,9 @@ function useOverlaySwitches() {
     setFilters((current) => toggleItem(current, filter));
   }, []);
 
-  return { layers, toggleLayer, filters, toggleFilter };
+  const toggleRates = useCallback(() => setShowsRates((current) => !current), []);
+
+  return { layers, toggleLayer, filters, toggleFilter, showsRates, toggleRates };
 }
 
 /**

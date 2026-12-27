@@ -12,8 +12,13 @@ import { listSetupItems } from "./overlayItems";
 /** 12:00、13:00、14:00 三根 1H K 線（位置 0、1、2）。 */
 const LOOKUP = createBarLookup(CLOSED_CANDLES.map(toCandleBar));
 
+const EVIDENCE = {
+  scope: { symbol: "BTC-USDT-SWAP", timeframe: "1H" },
+  showsRates: true,
+} as const;
+
 function draw(...setups: Setup[]): OverlayDrawing {
-  return buildOverlayDrawing(listSetupItems(setups), LOOKUP);
+  return buildOverlayDrawing(listSetupItems(setups), LOOKUP, EVIDENCE);
 }
 
 describe("drawing a setup", () => {

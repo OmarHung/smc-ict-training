@@ -43,7 +43,13 @@ function setup(
   setups: SetupOverlayView = SETUPS_OFF,
 ) {
   render(
-    <OverlayDetailPanel pricePrecision={1} selection={picked} setups={setups} view={view} />,
+    <OverlayDetailPanel
+      pricePrecision={1}
+      scope={{ symbol: "BTC-USDT-SWAP", timeframe: "1H" }}
+      selection={picked}
+      setups={setups}
+      view={view}
+    />,
   );
 }
 
@@ -61,6 +67,32 @@ function facts(container: HTMLElement): string[] {
     .getAllByRole("term")
     .map((term) => `${term.textContent}：${term.nextElementSibling?.textContent}`);
 }
+
+describe("OverlayDetailPanel evidence", () => {
+  test("gives the verdict, the numbers and the warning of a tested pattern", () => {
+    setup(READY, selection([{ kind: "zone", layer: "fvg", zone: { ...ACTIVE_FVG, with_displacement: true } }]));
+
+    const block = screen.getByRole("region", { name: "歷史證據" });
+    expect(block.textContent).toContain("沒有證據比隨便挑一個時間進場好。扣成本：過去平均是賠的。");
+    expect(block.textContent).toContain("這是過去的統計，不是這一次會成立的機率。");
+    expect(block.textContent).toContain("成立率從價格第一次回到區域、那根收盤時起算");
+    expect(facts(block)).toEqual([
+      "成立率：48.9%",
+      "隨機：46.7%",
+      "打平約需：55.0%",
+      "比隨機（百分點）：+2.1（-0.5～+4.9）",
+      "扣成本平均：-0.13R（-0.19R～-0.07R）",
+      "次數：1,893 次",
+    ]);
+  });
+
+  test("says there is no number for a pattern that was never tested", () => {
+    setup(READY, selection([{ kind: "zone", layer: "fvg", zone: ACTIVE_FVG }]));
+
+    expect(screen.queryByRole("region", { name: "歷史證據" })).toBeNull();
+    expect(screen.getByText(/歷史證據：沒有數字/)).toBeTruthy();
+  });
+});
 
 describe("OverlayDetailPanel", () => {
   test("is not shown while there is no analysis on the chart", () => {

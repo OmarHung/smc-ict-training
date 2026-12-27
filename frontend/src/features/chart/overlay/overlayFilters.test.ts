@@ -20,6 +20,8 @@ import {
 } from "./overlayFilters";
 import type { OverlayItem } from "./overlayItems";
 
+const SCOPE = { symbol: "BTC-USDT-SWAP", timeframe: "1H" } as const;
+
 function zoneItem(zone: Zone, layer: "fvg" | "orderBlocks" = "fvg"): OverlayItem {
   return { kind: "zone", layer, zone };
 }
@@ -43,9 +45,10 @@ const OTHERS: OverlayItem[] = [
 ];
 
 describe("overlay filters", () => {
-  test("offers one filter, which hides the zones that were already tested, and starts with it off", () => {
+  test("offers to hide tested zones and patterns without a star, and starts with both off", () => {
     expect(OVERLAY_FILTERS.map((filter) => OVERLAY_FILTER_LABELS[filter])).toEqual([
       "隱藏已回測的區域",
+      "只看 ★ 的型態",
     ]);
     expect(DEFAULT_OVERLAY_FILTERS).toEqual([]);
   });
@@ -55,11 +58,11 @@ describe("filterOverlayItems", () => {
   test("keeps every item while no filter is on", () => {
     const items = [...ZONES, ...OTHERS];
 
-    expect(filterOverlayItems(items, [])).toEqual(items);
+    expect(filterOverlayItems(items, [], SCOPE)).toEqual(items);
   });
 
   test("keeps only the zones that are still active once tested zones are hidden", () => {
-    const kept = filterOverlayItems(ZONES, ["activeZonesOnly"]);
+    const kept = filterOverlayItems(ZONES, ["activeZonesOnly"], SCOPE);
 
     expect(kept).toEqual([zoneItem(ACTIVE_FVG), zoneItem(INVERSE_FVG), zoneItem(BREAKER, "orderBlocks")]);
   });
@@ -67,17 +70,32 @@ describe("filterOverlayItems", () => {
   test.each(["mitigated", "invalidated", "expired"])("hides a zone whose status is %s", (status) => {
     const zone = zoneItem({ ...ACTIVE_FVG, status });
 
-    expect(filterOverlayItems([zone], ["activeZonesOnly"])).toEqual([]);
+    expect(filterOverlayItems([zone], ["activeZonesOnly"], SCOPE)).toEqual([]);
   });
 
   test("never hides anything that is not a zone", () => {
-    expect(filterOverlayItems(OTHERS, ["activeZonesOnly"])).toEqual(OTHERS);
+    expect(filterOverlayItems(OTHERS, ["activeZonesOnly"], SCOPE)).toEqual(OTHERS);
+  });
+
+  test("keeps only starred breaks and zones, and leaves the other layers alone", () => {
+    const starred: OverlayItem = {
+      kind: "break",
+      layer: "breaks",
+      structureBreak: { ...BULLISH_BOS, with_displacement: true },
+    };
+    const items = [starred, ...ZONES, ...OTHERS];
+    const others = OTHERS.filter((item) => item.kind !== "break");
+
+    const fourHourly = filterOverlayItems(items, ["supportedOnly"], { ...SCOPE, timeframe: "4H" });
+
+    expect(fourHourly).toEqual([starred, ...others]);
+    expect(filterOverlayItems(items, ["supportedOnly"], SCOPE)).toEqual(others);
   });
 
   test("returns a new list and leaves the given one as it was", () => {
     const items = [...ZONES];
 
-    const kept = filterOverlayItems(items, ["activeZonesOnly"]);
+    const kept = filterOverlayItems(items, ["activeZonesOnly"], SCOPE);
 
     expect(kept).not.toBe(items);
     expect(items).toEqual(ZONES);

@@ -6,11 +6,13 @@ import type { Setup } from "@/types/dataset";
 
 import { describeOverlayItem, type DetailFact, type OverlayDetail } from "./overlayDetails";
 
+const SCOPE = { symbol: "BTC-USDT-SWAP", timeframe: "1H" } as const;
+
 /** BTC-USDT-SWAP 的 tick size 是 0.1：價格顯示一位小數。 */
 const PRECISION = 1;
 
 function describe_(setup: Setup, precision: number | null = PRECISION): OverlayDetail {
-  return describeOverlayItem({ kind: "setup", layer: "setups", setup }, precision);
+  return describeOverlayItem({ kind: "setup", layer: "setups", setup }, precision, SCOPE);
 }
 
 function valueOf(facts: readonly DetailFact[] | undefined, label: string): string | undefined {
@@ -103,6 +105,7 @@ describe("describing an analysis marker", () => {
     const detail = describeOverlayItem(
       { kind: "break", layer: "breaks", structureBreak: BULLISH_BOS },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail.hindsight).toBeUndefined();

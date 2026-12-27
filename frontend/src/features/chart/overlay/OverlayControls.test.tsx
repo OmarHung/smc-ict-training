@@ -71,6 +71,8 @@ function setup(
     toggleLayer: vi.fn(),
     filters,
     toggleFilter: vi.fn(),
+    showsRates: true,
+    toggleRates: vi.fn(),
     reload: vi.fn(),
   };
   render(<OverlayControls bars={BARS} overlay={overlay} symbol="BTC-USDT-SWAP" timeframe="1H" />);
@@ -125,9 +127,22 @@ describe("OverlayControls layers", () => {
   });
 });
 
+describe("OverlayControls evidence", () => {
+  test("shows the historical rates by default and switches them when pressed", async () => {
+    const user = userEvent.setup();
+    const overlay = setup(readyView());
+    const input = screen.getByRole<HTMLInputElement>("checkbox", { name: "顯示歷史成立率" });
+
+    expect(input.checked).toBe(true);
+    await user.click(input);
+
+    expect(overlay.toggleRates).toHaveBeenCalledOnce();
+  });
+});
+
 describe("OverlayControls filters", () => {
   function filterSwitch(): HTMLInputElement {
-    const group = screen.getByRole("group", { name: "區域篩選 Filter" });
+    const group = screen.getByRole("group", { name: "標記篩選 Filter" });
     return within(group).getByRole<HTMLInputElement>("checkbox", { name: "隱藏已回測的區域" });
   }
 
@@ -140,7 +155,7 @@ describe("OverlayControls filters", () => {
   test("says exactly which zones are left once the filter is on", () => {
     setup(readyView());
 
-    const group = screen.getByRole("group", { name: "區域篩選 Filter" });
+    const group = screen.getByRole("group", { name: "標記篩選 Filter" });
     expect(group.textContent).toContain("只畫還沒被回測的區域（status = active）");
     expect(group.textContent).toContain("已回測（mitigated）、失效（invalidated）與過期（expired）的都不畫");
   });

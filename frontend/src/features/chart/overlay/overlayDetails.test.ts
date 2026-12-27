@@ -19,16 +19,17 @@ import {
 } from "@/test/analysisFixtures";
 
 import { describeOverlayItem } from "./overlayDetails";
-import { EVIDENCE_TEXT } from "./patternEvidence";
 
 /** BTC-USDT-SWAP 的 tick size 是 0.1：價格顯示一位小數。 */
 const PRECISION = 1;
+const SCOPE = { symbol: "BTC-USDT-SWAP", timeframe: "1H" } as const;
 
 describe("describeOverlayItem", () => {
   test("describes a break with its times, the broken level and the flags it was judged by", () => {
     const detail = describeOverlayItem(
       { kind: "break", layer: "breaks", structureBreak: BULLISH_BOS },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail).toEqual({
@@ -38,7 +39,6 @@ describe("describeOverlayItem", () => {
         { label: "發生時間", value: "2026-12-25 14:00 UTC" },
         { label: "確認時間", value: "2026-12-25 15:00 UTC" },
         { label: "被突破的價位", value: "49,030.0" },
-        { label: "檢驗結果", value: EVIDENCE_TEXT.unproven },
       ],
       basis: [
         { label: "scope", value: "external" },
@@ -48,6 +48,7 @@ describe("describeOverlayItem", () => {
         { label: "level_time", value: "2026-12-25 12:00 UTC" },
       ],
       status: [],
+      evidence: { kind: "untested" },
     });
   });
 
@@ -55,6 +56,7 @@ describe("describeOverlayItem", () => {
     const detail = describeOverlayItem(
       { kind: "break", layer: "breaks", structureBreak: BEARISH_MSS },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail.concept).toBe("Bearish MSS");
@@ -64,7 +66,7 @@ describe("describeOverlayItem", () => {
   test("leaves out the trend before a break when the backend did not know it", () => {
     const structureBreak = { ...BULLISH_BOS, trend_before: null };
 
-    const detail = describeOverlayItem({ kind: "break", layer: "breaks", structureBreak }, PRECISION);
+    const detail = describeOverlayItem({ kind: "break", layer: "breaks", structureBreak }, PRECISION, SCOPE);
 
     expect(detail.basis.map((fact) => fact.label)).not.toContain("trend_before");
   });
@@ -73,6 +75,7 @@ describe("describeOverlayItem", () => {
     const detail = describeOverlayItem(
       { kind: "swing", layer: "swings", swing: EXTERNAL_SWING_HIGH },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail).toEqual({
@@ -94,14 +97,14 @@ describe("describeOverlayItem", () => {
   test("leaves out the label of the first swing of a scope, which has none", () => {
     const swing = { ...INTERNAL_SWING_HIGH, kind: "low" as const, label: null };
 
-    const detail = describeOverlayItem({ kind: "swing", layer: "swings", swing }, PRECISION);
+    const detail = describeOverlayItem({ kind: "swing", layer: "swings", swing }, PRECISION, SCOPE);
 
     expect(detail.concept).toBe("Swing Low");
     expect(detail.basis).toEqual([{ label: "scope", value: "internal" }]);
   });
 
   test("describes a gap with its price range, the flags it has and its current state", () => {
-    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: ACTIVE_FVG }, PRECISION);
+    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: ACTIVE_FVG }, PRECISION, SCOPE);
 
     expect(detail).toEqual({
       key: "zone:11058",
@@ -110,7 +113,6 @@ describe("describeOverlayItem", () => {
         { label: "發生時間", value: "2026-12-25 13:00 UTC" },
         { label: "確認時間", value: "2026-12-25 15:00 UTC" },
         { label: "價格區間", value: "49,000.0 – 49,020.0" },
-        { label: "檢驗結果", value: EVIDENCE_TEXT.unproven },
       ],
       basis: [
         { label: "with_displacement", value: "否" },
@@ -120,11 +122,12 @@ describe("describeOverlayItem", () => {
         { label: "status", value: "active" },
         { label: "fill_ratio", value: "0%" },
       ],
+      evidence: { kind: "untested" },
     });
   });
 
   test("lists when a zone was mitigated, filled and invalidated", () => {
-    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: INVALIDATED_FVG }, PRECISION);
+    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: INVALIDATED_FVG }, PRECISION, SCOPE);
 
     expect(detail.concept).toBe("Bullish FVG");
     expect(detail.status).toEqual([
@@ -139,13 +142,13 @@ describe("describeOverlayItem", () => {
   test("lists when a zone expired", () => {
     const zone = { ...ACTIVE_FVG, status: "expired", expired_at: "2026-12-25T15:00:00Z" };
 
-    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone }, PRECISION);
+    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone }, PRECISION, SCOPE);
 
     expect(detail.status).toContainEqual({ label: "expired_at", value: "2026-12-25 15:00 UTC" });
   });
 
   test("names the zone a reversed zone came from", () => {
-    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: INVERSE_FVG }, PRECISION);
+    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: INVERSE_FVG }, PRECISION, SCOPE);
 
     expect(detail.concept).toBe("Bearish Inverse FVG");
     expect(detail.basis).toEqual([
@@ -158,6 +161,7 @@ describe("describeOverlayItem", () => {
     const detail = describeOverlayItem(
       { kind: "zone", layer: "orderBlocks", zone: ORDER_BLOCK },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail.concept).toBe("Bullish Order Block");
@@ -172,7 +176,7 @@ describe("describeOverlayItem", () => {
   });
 
   test("names a breaker", () => {
-    const detail = describeOverlayItem({ kind: "zone", layer: "orderBlocks", zone: BREAKER }, PRECISION);
+    const detail = describeOverlayItem({ kind: "zone", layer: "orderBlocks", zone: BREAKER }, PRECISION, SCOPE);
 
     expect(detail.concept).toBe("Bearish Breaker");
   });
@@ -181,6 +185,7 @@ describe("describeOverlayItem", () => {
     const detail = describeOverlayItem(
       { kind: "level", layer: "liquidity", level: SWEPT_LEVEL },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail).toEqual({
@@ -206,7 +211,7 @@ describe("describeOverlayItem", () => {
   test("shows the scope of a swing level and the band of a level made of equal highs", () => {
     const level = { ...INTACT_LEVEL, kind: "equal", label: "EQH", lower: 49038, touches: 2 };
 
-    const detail = describeOverlayItem({ kind: "level", layer: "liquidity", level }, PRECISION);
+    const detail = describeOverlayItem({ kind: "level", layer: "liquidity", level }, PRECISION, SCOPE);
 
     expect(detail.concept).toBe("Buy-side Liquidity（EQH）");
     expect(detail.rows).toContainEqual({ label: "價格區間", value: "49,038.0 – 49,040.0" });
@@ -222,6 +227,7 @@ describe("describeOverlayItem", () => {
     const detail = describeOverlayItem(
       { kind: "dealingRange", layer: "premiumDiscount", range: LATEST_DEALING_RANGE },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail).toEqual({
@@ -246,6 +252,7 @@ describe("describeOverlayItem", () => {
     const detail = describeOverlayItem(
       { kind: "session", layer: "sessions", session: NEW_YORK_SESSION },
       PRECISION,
+      SCOPE,
     );
 
     expect(detail).toEqual({
@@ -268,10 +275,12 @@ describe("describeOverlayItem", () => {
     const killzone = describeOverlayItem(
       { kind: "session", layer: "killzones", session: NEW_YORK_KILLZONE },
       PRECISION,
+      SCOPE,
     );
     const macro = describeOverlayItem(
       { kind: "session", layer: "killzones", session: SILVER_BULLET },
       PRECISION,
+      SCOPE,
     );
 
     expect(killzone.concept).toBe("Kill Zone new_york_killzone");
@@ -283,14 +292,14 @@ describe("describeOverlayItem", () => {
   test("tells two sessions of the same name on different days apart", () => {
     const nextDay = { ...NEW_YORK_SESSION, start_time: "2026-12-26T11:00:00Z" };
 
-    const first = describeOverlayItem({ kind: "session", layer: "sessions", session: NEW_YORK_SESSION }, PRECISION);
-    const second = describeOverlayItem({ kind: "session", layer: "sessions", session: nextDay }, PRECISION);
+    const first = describeOverlayItem({ kind: "session", layer: "sessions", session: NEW_YORK_SESSION }, PRECISION, SCOPE);
+    const second = describeOverlayItem({ kind: "session", layer: "sessions", session: nextDay }, PRECISION, SCOPE);
 
     expect(first.key).not.toBe(second.key);
   });
 
   test("shows prices as received when the tick size is unknown", () => {
-    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: ACTIVE_FVG }, null);
+    const detail = describeOverlayItem({ kind: "zone", layer: "fvg", zone: ACTIVE_FVG }, null, SCOPE);
 
     expect(detail.rows).toContainEqual({ label: "價格區間", value: "49,000 – 49,020" });
   });

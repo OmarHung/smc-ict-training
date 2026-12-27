@@ -12,7 +12,7 @@ import type {
 
 import { formatPrice } from "../chartFormat";
 import type { OverlayItem } from "./overlayItems";
-import { EVIDENCE_TEXT, itemEvidence } from "./patternEvidence";
+import { itemEvidence, type EvidenceScope, type ItemEvidence } from "./patternEvidence";
 import { describeSetup } from "./setupDetails";
 
 /** 明細裡的一項：名稱與已經格式化好的值。 */
@@ -38,6 +38,8 @@ export interface OverlayDetail {
    * 畫面上必須另外標示，不可以與成立當下已知的內容混在一起。
    */
   hindsight?: readonly DetailFact[];
+  /** 這種型態的歷史證據；只是描述、不預測走勢的標記沒有。 */
+  evidence?: ItemEvidence;
 }
 
 const PERCENT_SCALE = 100;
@@ -245,15 +247,14 @@ function describeItem(
  * 一個標記的明細：概念名稱、發生與確認的時間、價格、判斷依據與狀態；Setup 另外有事後資訊。
  *
  * @param pricePrecision 價格的小數位數；合約規格還沒同步時為 null，照實顯示後端回傳的數值。
+ * @param scope 圖上的標的與時間框架，決定有沒有檢驗過的數字
  */
 export function describeOverlayItem(
   item: OverlayItem,
   pricePrecision: number | null,
+  scope: EvidenceScope,
 ): OverlayDetail {
   const detail = describeItem(item, pricePrecision);
-  const evidence = itemEvidence(item);
-  if (evidence === null) {
-    return detail;
-  }
-  return { ...detail, rows: [...detail.rows, { label: "檢驗結果", value: EVIDENCE_TEXT[evidence] }] };
+  const evidence = itemEvidence(item, scope);
+  return evidence === null ? detail : { ...detail, evidence };
 }

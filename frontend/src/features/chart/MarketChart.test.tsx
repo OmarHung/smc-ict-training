@@ -325,7 +325,7 @@ describe("MarketChart analysis overlay", () => {
     expect(analysisRequests.sort()).toEqual(
       [latestRunPath(), resultPath("structure"), resultPath("fvg"), resultPath("order-blocks")].sort(),
     );
-    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB"]);
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB 47%"]);
     await waitFor(() =>
       expect(latestDrawing().markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]),
     );
@@ -367,7 +367,7 @@ describe("MarketChart analysis overlay", () => {
 
     expect(countRequests(fetchMock, resultPath("liquidity"))).toBe(1);
     await waitFor(() =>
-      expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["BRK", "OB"]),
+      expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["BRK", "OB 47%"]),
     );
   });
 
@@ -432,7 +432,7 @@ describe("MarketChart analysis overlay", () => {
     await user.click(screen.getByRole("checkbox", { name: "隱藏已回測的區域" }));
 
     expect(filtered).toEqual(["IFVG", "FVG", "BRK"]);
-    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB"]);
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB 47%"]);
     expect(fetchMock.mock.calls).toHaveLength(requestsBefore);
   });
 
