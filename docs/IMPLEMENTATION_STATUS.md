@@ -19,7 +19,7 @@
 | 7b | LLM 旁觀模擬交易 | 🟡 | 功能完成；**還沒有用真正的 LLM 啟動**，所以沒有任何成績 |
 | 16 | Continuous Learning | 🟡 | **只完成監控與警示**（模擬交易、行情、策略表現、旁觀）**與型態效果衰退的偵測**；模型漂移、重新訓練、champion / challenger 與回復都還沒有 |
 | 15 | Research Lab | 🟡 | 條件語言、事先登記、嘗試次數上限、封存資料與頁面完成；**還沒有由 LLM 提出假設**，封存資料還沒有打開 |
-| — | 看 K 線的神經網路 | 🟡 | 1.0.0 已正式訓練一次：1H 簡單模型就夠，不採用神經網路；**4H 是候選，還沒有用新資料驗證**，沒有用在任何策略（[`PATTERN_NET.md`](concepts/PATTERN_NET.md)） |
+| — | 看 K 線的神經網路 | 🟡 | 1.0.0 已正式訓練一次：1H 簡單模型就夠，不採用神經網路；**4H 是候選，還沒有用新資料驗證**，沒有用在任何策略（[`PATTERN_NET.md`](concepts/PATTERN_NET.md)）。扣成本後的檢查已寫好程式，還沒有正式執行（[`PATTERN_NET_TRADE.md`](concepts/PATTERN_NET_TRADE.md)） |
 | 11、14 | 其餘階段 | ⬜ | 見遷移計畫 |
 | 12 ～ 13 | LoRA / QLoRA、DPO | ⬜ | 正式訓練另外受 GPU 限制 ⛔ |
 
