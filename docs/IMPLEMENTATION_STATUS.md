@@ -179,6 +179,8 @@ BTC-USDT-SWAP 在 2026-09-17～11-01 已有結果的 Setup，扣除成本後的�
 - 內容與限制見 [`PATTERN_NET_TRADE.md`](concepts/PATTERN_NET_TRADE.md)。
 - 用新行情的模擬交易從 2026-12-27 04:08 UTC 開始，還沒有任何交易。它是獨立的帳本，不在系統的模擬交易頁面，也沒有用在既有策略。
   計畫、停用標準與使用方式見 [`PATTERN_NET_FORWARD.md`](concepts/PATTERN_NET_FORWARD.md)。新增 23 個測試，全部通過；沒有跑後端完整回歸。
+- 用沒看過的早期歷史（Bitfinex 現貨 2015～2018-02，353 次）檢查進行中的模型：高分減低分 −0.077R（−0.296～+0.145），**分不出高低**。
+  新增 5 個測試；沒有碰封存資料的期間。見 [`PATTERN_NET_HISTORY.md`](concepts/PATTERN_NET_HISTORY.md)。
 
 ## 進入下一階段之前
 
