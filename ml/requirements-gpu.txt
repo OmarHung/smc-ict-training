@@ -1,0 +1,7 @@
+# 訓練環境（獨立於 backend 與 Docker）。PyTorch 要依顯示卡另外安裝，見 docs/concepts/PATTERN_NET.md
+numpy>=2.5
+polars>=2.2.0
+scikit-learn>=1.10
+tzdata
+pytest>=8.3
+pytest-asyncio>=1.5.0

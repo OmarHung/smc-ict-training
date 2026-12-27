@@ -33,6 +33,8 @@ class Observation:
     hit: float
     expected: float
     values: Mapping[str, FeatureValue]
+    index: int = -1
+    side: int = 0
 
     @property
     def edge(self) -> float:
@@ -158,6 +160,8 @@ def observe(
             hit=score.hit,
             expected=score.expected,
             values=reader.read(score.index, score.side),
+            index=score.index,
+            side=score.side,
         )
         for score in market.score(chosen, allowed)
     ]

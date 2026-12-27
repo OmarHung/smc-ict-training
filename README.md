@@ -273,7 +273,7 @@ frontend/          Next.js 管理介面
 docs/              文件
 infra/             監控設定
 data/              資料集與匯出檔（不納入版控）
-ml/                保留給之後的階段（目前沒有程式寫入；模型存在 PostgreSQL，實驗紀錄的副本在 MLflow）
+ml/                GPU 訓練環境的套件清單與實驗結果（見 docs/concepts/PATTERN_NET.md；V1 的模型存在 PostgreSQL，實驗紀錄的副本在 MLflow）
 ```
 
 ---
