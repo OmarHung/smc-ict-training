@@ -1,6 +1,7 @@
 """研究可以使用的型態、條件、資料與檢驗標準。實驗只能從這裡選，不能自己帶程式或資料進來。
 
-改動任何一項都要遞增 `CATALOG_VERSION`：不同版本的結果不能放在一起比較。
+改動任何一項都要遞增 `CATALOG_VERSION`。會讓既有條件算出不同結果的改動，還要遞增
+`RESULT_VERSION`：不同結果版本的實驗不能放在一起比較，也不能一起送驗。只新增特徵時不用。
 """
 
 from dataclasses import dataclass
@@ -10,7 +11,8 @@ from enum import StrEnum
 from app.core.timeframes import Timeframe
 from app.modules.pattern_study import hypotheses
 
-CATALOG_VERSION = "1.0.0"
+CATALOG_VERSION = "1.1.0"
+RESULT_VERSION = "1.0.0"
 
 
 class FeatureKind(StrEnum):
@@ -111,6 +113,14 @@ FEATURES = {
             FeatureKind.NUMBER,
             0.0,
             1.0,
+        ),
+        Feature(
+            "atr_percent",
+            "波動幅度",
+            "ATR 是收盤價的百分之幾；和「波動高低」不同，可以跨年份比較",
+            FeatureKind.NUMBER,
+            0.0,
+            50.0,
         ),
         Feature(
             "range_position",

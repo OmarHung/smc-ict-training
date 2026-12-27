@@ -13,10 +13,10 @@ from app.core.timeframes import Timeframe
 from app.models import ResearchExperiment, ResearchHoldoutRun
 from app.modules.pattern_study.scoring import ROUNDS, StudySettings
 from app.modules.research.catalog import (
-    CATALOG_VERSION,
     DEVELOPMENT,
     HOLDOUT,
     POLICY,
+    RESULT_VERSION,
     DataWindow,
 )
 from app.modules.research.conditions import Variant, digest
@@ -72,7 +72,7 @@ HOLDOUT_JOB: JobKind[ResearchHoldoutRun] = _kind(ResearchHoldoutRun, "封存資�
 def current_plan(window: DataWindow) -> dict[str, Any]:
     """會影響結果的所有版本與標準。"""
     return {
-        "catalog_version": CATALOG_VERSION,
+        "catalog_version": RESULT_VERSION,
         "rule_version": RULE_VERSION,
         "policy": asdict(POLICY),
         "scoring": {**asdict(StudySettings()), "rounds": ROUNDS},

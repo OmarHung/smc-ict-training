@@ -131,8 +131,10 @@ def test_features_mirror_the_direction_and_admit_missing_history(walk: list[Bar]
     assert up["run_up_atr"] == pytest.approx(-down["run_up_atr"])  # type: ignore[operator]
     assert {up["direction"], down["direction"]} == {"bullish", "bearish"}
     early = reader.read(0, 1)
-    for key in ("body_atr", "volume_ratio", "volatility_rank", "range_position", "run_up_atr"):
+    for key in ("body_atr", "volume_ratio", "volatility_rank", "atr_percent"):
         assert early[key] is None
+    assert early["range_position"] is None and early["run_up_atr"] is None
+    assert up["atr_percent"] == down["atr_percent"]
     flat = replace(bars[300], high=1.0, low=1.0, open=1.0, close=1.0)
     changed = FeatureReader([*bars[:300], flat], trend_reader(bars[:1]), {}).read(300, 1)
     assert changed["close_strength"] is None

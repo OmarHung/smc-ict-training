@@ -67,6 +67,7 @@ class FeatureReader:
             "close_strength": _position(bar.close, bar.low, bar.high, side),
             "volume_ratio": self._volume_ratio(index),
             "volatility_rank": self._volatility_rank(index),
+            "atr_percent": self._atr_percent(index),
             "range_position": self._range_position(index, side),
             "run_up_atr": self._run_up(index, side),
             "higher_trend": self._trend(bar.close_time, side),
@@ -92,6 +93,10 @@ class FeatureReader:
             return None
         past = self._atr[index - RANK_BARS : index]
         return None if np.isnan(past).any() else float((past < self._atr[index]).mean())
+
+    def _atr_percent(self, index: int) -> float | None:
+        unit, close = self._atr[index], self._close[index]
+        return float(100 * unit / close) if unit > 0 and close > 0 else None
 
     def _range_position(self, index: int, side: int) -> float | None:
         if index + 1 < RANGE_BARS:
