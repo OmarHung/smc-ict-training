@@ -47,3 +47,23 @@
 - 開始之後不改模型、門檻、交易規則或停用標準。要改就是新版本，從頭計算。
 - 停用之後不恢復，也不因為「差一點」而延長。
 - 就算成立，也不會自動變成實盤；這個系統沒有實盤功能。
+
+## 開始紀錄
+
+- 開始時刻：**2026-12-27 04:08 UTC**。規則與程式先提交（`265dd2e`），再固定模型。
+- `manifest.json` 的 SHA-256：`feae62ce504af8fcdfee3214fc83f61553af2650adabe3fb4262b279372826c7`；五個模型檔的雜湊都記在裡面。
+- 高分門檻 0.5561（驗證期 94 次型態的中位數）。五個種子裡，打底階段都在第 0～1 輪就停了，比 1.0.0 各年都早：
+  這次的驗證期（2026 下半年）很快就沒有進步。這不影響規則，也不因此調整，但不是好的跡象。
+
+## 使用方式
+
+在 `backend/`，使用 `ml/.venv`（先執行 `python -m pip install -r ml/requirements-gpu.txt` 安裝新增的套件）：
+
+```powershell
+$env:PYTHONUTF8 = "1"
+..\ml\.venv\Scripts\python.exe -m scripts.forward_pattern_net update   # 可以隨時執行，建議至少每週一次
+..\ml\.venv\Scripts\python.exe -m scripts.forward_pattern_net status
+```
+
+模型與帳本在 `ml/experiments/pattern_net_forward/1.0.0/`，新行情在 `data/raw/pattern_forward/`，都不會提交到 git。
+**模型或 `manifest.json` 遺失就無法接著計算**，請備份。
