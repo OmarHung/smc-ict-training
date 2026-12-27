@@ -41,11 +41,15 @@ export function useOverlayScene(
   const data = view.kind === "ready" ? view.data : null;
   const loadedSetups = setups.kind === "ready" ? setups.setups : null;
 
+  const latestPrice = bars.at(-1)?.close ?? null;
+
   const lookup = useMemo(() => createBarLookup(bars), [bars]);
   const analysisItems = useMemo(
     () =>
-      data === null ? NO_ITEMS : filterOverlayItems(listOverlayItems(data, layers), filters, scope),
-    [data, layers, filters, scope],
+      data === null
+        ? NO_ITEMS
+        : filterOverlayItems(listOverlayItems(data, layers), filters, scope, latestPrice),
+    [data, layers, filters, scope, latestPrice],
   );
   const items = useMemo(
     () => (loadedSetups === null ? analysisItems : [...analysisItems, ...listSetupItems(loadedSetups)]),

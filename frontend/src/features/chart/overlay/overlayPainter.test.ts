@@ -19,6 +19,8 @@ const PAINT: OverlayPaint = {
   fontSize: 12,
 };
 
+const PANE_WIDTH = 400;
+
 const RECT: PixelRect = {
   left: 96,
   right: 124,
@@ -59,6 +61,7 @@ function createRecordingContext() {
       operations.push(`strokeRect ${x},${y},${width},${height} ${this.strokeStyle} [${dash}]`);
     },
     beginPath: () => undefined,
+    measureText: (text: string) => ({ width: text.length * 7 }),
     moveTo: (x: number, y: number) => operations.push(`moveTo ${x},${y}`),
     lineTo: (x: number, y: number) => operations.push(`lineTo ${x},${y}`),
     stroke() {
@@ -73,7 +76,7 @@ function createRecordingContext() {
 
 function paint(layout: Partial<OverlayLayout>) {
   const recording = createRecordingContext();
-  paintOverlay(recording.context, { rects: [], segments: [], ...layout }, PAINT);
+  paintOverlay(recording.context, { rects: [], segments: [], ...layout }, PAINT, PANE_WIDTH);
   return recording;
 }
 
@@ -130,6 +133,30 @@ describe("paintOverlay", () => {
     const { operations } = paint({ rects: [{ ...RECT, tone: "macro", labelPosition: "bottom" }] });
 
     expect(operations).toContain("fillText IFVG 99,997 #4fb0c6e6 left/bottom");
+  });
+
+  test("writes the label at the right end when asked to, and keeps it on screen", () => {
+    const { operations } = paint({
+      rects: [
+        { ...RECT, labelPosition: "topRight" },
+        { ...RECT, right: 900, top: 100, bottom: 120, labelPosition: "topRight" },
+      ],
+    });
+
+    expect(operations).toContain("fillText IFVG 121,983 #f6465de6 right/top");
+    expect(operations).toContain("fillText IFVG 397,103 #f6465de6 right/top");
+  });
+
+  test("keeps one of two overlapping labels: the level first, then the zone that stands out most", () => {
+    const faint = { ...RECT, label: "OB", fillAlpha: 0.1 };
+    const strong = { ...RECT, label: "FVG", top: 985 };
+    const labels = (layout: Partial<OverlayLayout>) =>
+      paint(layout).operations.filter((operation) => operation.startsWith("fillText"));
+
+    expect(labels({ rects: [faint, strong] })).toEqual(["fillText FVG 99,988 #f6465de6 left/top"]);
+    expect(labels({ rects: [strong], segments: [{ ...SEGMENT, y: 1003 }] })).toEqual([
+      "fillText HH 121,1000 #bdbdc0e6 right/bottom",
+    ]);
   });
 
   test("still shows a zone thinner than a pixel", () => {

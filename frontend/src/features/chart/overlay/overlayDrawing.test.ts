@@ -91,8 +91,8 @@ describe("buildOverlayDrawing", () => {
     const { markers, rects, segments } = draw(["swings"]);
 
     expect(markers).toEqual([
-      { time: NOON, position: "belowBar", shape: "circle", tone: "neutral", text: "HL", size: 0.5 },
-      { time: ONE_PM, position: "aboveBar", shape: "circle", tone: "neutral", text: "HH", size: 0.5 },
+      { time: NOON, position: "belowBar", shape: "circle", tone: "neutral", text: "HL", size: 0.5, textPriority: 0 },
+      { time: ONE_PM, position: "aboveBar", shape: "circle", tone: "neutral", text: "HH", size: 0.5, textPriority: 0 },
     ]);
     expect(rects).toEqual([]);
     expect(segments).toEqual([]);
@@ -110,8 +110,8 @@ describe("buildOverlayDrawing", () => {
     const { markers } = draw(["breaks"]);
 
     expect(markers).toEqual([
-      { time: ONE_PM, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1 },
-      { time: TWO_PM, position: "belowBar", shape: "arrowUp", tone: "bullish", text: "BOS", size: 1 },
+      { time: ONE_PM, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1, textPriority: 1 },
+      { time: TWO_PM, position: "belowBar", shape: "arrowUp", tone: "bullish", text: "BOS", size: 1, textPriority: 2 },
     ]);
   });
 
@@ -179,7 +179,7 @@ describe("buildOverlayDrawing", () => {
         fillAlpha: 0.24,
         outline: "dashed",
         label: "IFVG",
-        labelPosition: "top",
+        labelPosition: "topRight",
       },
       {
         fromIndex: 1,
@@ -190,7 +190,7 @@ describe("buildOverlayDrawing", () => {
         fillAlpha: 0.24,
         outline: null,
         label: "FVG",
-        labelPosition: "top",
+        labelPosition: "topRight",
       },
     ]);
   });

@@ -1,5 +1,6 @@
 import { withAlpha } from "../chartTheme";
 import type { LabelPosition, LineStyle, OverlayTone } from "./overlayDrawing";
+import { keepReadableLabels, type LabelBox } from "./overlayLabels";
 import type { OverlayLayout, PixelRect, PixelSegment } from "./overlayLayout";
 
 /** 畫圖形要用的顏色與字型，來自圖表的主題。 */
@@ -32,21 +33,90 @@ const LINE_DASHES: Record<LineStyle, number[]> = {
 /** 矩形的標籤對齊哪一條邊，以及文字的哪一側貼著那條邊。 */
 const LABEL_PLACEMENTS: Record<
   LabelPosition,
-  { baseline: CanvasTextBaseline; yOf: (rect: PixelRect) => number }
+  { align: "left" | "right"; baseline: CanvasTextBaseline; yOf: (rect: PixelRect) => number }
 > = {
-  above: { baseline: "bottom", yOf: (rect) => rect.top - LABEL_PADDING_PX },
-  top: { baseline: "top", yOf: (rect) => rect.top + LABEL_PADDING_PX },
-  bottom: { baseline: "bottom", yOf: (rect) => rect.bottom - LABEL_PADDING_PX },
+  above: { align: "left", baseline: "bottom", yOf: (rect) => rect.top - LABEL_PADDING_PX },
+  top: { align: "left", baseline: "top", yOf: (rect) => rect.top + LABEL_PADDING_PX },
+  bottom: { align: "left", baseline: "bottom", yOf: (rect) => rect.bottom - LABEL_PADDING_PX },
+  topRight: { align: "right", baseline: "top", yOf: (rect) => rect.top + LABEL_PADDING_PX },
 };
 
-function paintRectLabel(context: CanvasRenderingContext2D, rect: PixelRect, color: string): void {
-  const placement = LABEL_PLACEMENTS[rect.labelPosition];
+/** 準備好要寫、但還沒決定寫不寫的標籤。 */
+interface PendingLabel {
+  text: string;
+  tone: OverlayTone;
+  x: number;
+  y: number;
+  align: "left" | "right";
+  baseline: CanvasTextBaseline;
+  box: LabelBox;
+}
 
-  context.fillStyle = withAlpha(color, LABEL_ALPHA);
-  context.textAlign = "left";
-  context.textBaseline = placement.baseline;
-  // 區域從畫面左邊之外開始時，標籤貼著畫面的左緣，捲動時仍然看得到。
-  context.fillText(rect.label, Math.max(rect.left, 0) + LABEL_PADDING_PX, placement.yOf(rect));
+function withBox(
+  context: CanvasRenderingContext2D,
+  label: Omit<PendingLabel, "box">,
+  fontSize: number,
+): PendingLabel {
+  const { width } = context.measureText(label.text);
+  const left = label.align === "left" ? label.x : label.x - width;
+  const top = label.baseline === "top" ? label.y : label.y - fontSize;
+  return { ...label, box: { left, right: left + width, top, bottom: top + fontSize } };
+}
+
+function toRectLabel(rect: PixelRect, paneWidth: number): Omit<PendingLabel, "box"> {
+  const placement = LABEL_PLACEMENTS[rect.labelPosition];
+  return {
+    text: rect.label,
+    tone: rect.tone,
+    // 區域超出畫面時，標籤貼著畫面的邊緣，捲動時仍然看得到。
+    x:
+      placement.align === "left"
+        ? Math.max(rect.left, 0) + LABEL_PADDING_PX
+        : Math.min(rect.right, paneWidth) - LABEL_PADDING_PX,
+    y: placement.yOf(rect),
+    align: placement.align,
+    baseline: placement.baseline,
+  };
+}
+
+function toSegmentLabel(segment: PixelSegment): Omit<PendingLabel, "box"> {
+  return {
+    text: segment.label,
+    tone: segment.tone,
+    x: segment.right - LABEL_PADDING_PX,
+    y: segment.y - LABEL_PADDING_PX,
+    align: "right",
+    baseline: "bottom",
+  };
+}
+
+/** 重疊時先留價位線的名稱，再留顏色最明顯（還有效）的區域；一樣明顯時留比較新的。 */
+function listLabels(
+  { rects, segments }: OverlayLayout,
+  paneWidth: number,
+): Omit<PendingLabel, "box">[] {
+  const labelled = rects
+    .filter((rect) => rect.label !== "" && rect.right - rect.left >= MIN_LABEL_WIDTH_PX)
+    .toSorted((a, b) => b.fillAlpha - a.fillAlpha || b.left - a.left);
+  return [
+    ...segments.filter((segment) => segment.label !== "").map(toSegmentLabel),
+    ...labelled.map((rect) => toRectLabel(rect, paneWidth)),
+  ];
+}
+
+function paintLabels(
+  context: CanvasRenderingContext2D,
+  layout: OverlayLayout,
+  paint: OverlayPaint,
+  paneWidth: number,
+): void {
+  const labels = listLabels(layout, paneWidth).map((label) => withBox(context, label, paint.fontSize));
+  for (const label of keepReadableLabels(labels)) {
+    context.fillStyle = withAlpha(paint.colors[label.tone], LABEL_ALPHA);
+    context.textAlign = label.align;
+    context.textBaseline = label.baseline;
+    context.fillText(label.text, label.x, label.y);
+  }
 }
 
 function paintRect(context: CanvasRenderingContext2D, rect: PixelRect, color: string): void {
@@ -65,9 +135,6 @@ function paintRect(context: CanvasRenderingContext2D, rect: PixelRect, color: st
       height - LINE_WIDTH_PX,
     );
   }
-  if (rect.label !== "" && width >= MIN_LABEL_WIDTH_PX) {
-    paintRectLabel(context, rect, color);
-  }
 }
 
 function paintSegment(
@@ -83,19 +150,14 @@ function paintSegment(
   context.moveTo(segment.left, lineY);
   context.lineTo(segment.right, lineY);
   context.stroke();
-  if (segment.label !== "") {
-    context.fillStyle = withAlpha(color, LABEL_ALPHA);
-    context.textAlign = "right";
-    context.textBaseline = "bottom";
-    context.fillText(segment.label, segment.right - LABEL_PADDING_PX, segment.y - LABEL_PADDING_PX);
-  }
 }
 
-/** 把已經換算成像素的圖形畫到 canvas 上；畫完之後 canvas 的狀態與原本相同。 */
+/** 把已經換算成像素的圖形畫到 canvas 上，標籤最後才寫，重疊的只留一個；畫完之後 canvas 的狀態與原本相同。 */
 export function paintOverlay(
   context: CanvasRenderingContext2D,
   layout: OverlayLayout,
   paint: OverlayPaint,
+  paneWidth: number,
 ): void {
   context.save();
   context.font = `${paint.fontSize}px ${paint.fontFamily}`;
@@ -106,5 +168,6 @@ export function paintOverlay(
   for (const segment of layout.segments) {
     paintSegment(context, segment, paint.colors[segment.tone]);
   }
+  paintLabels(context, layout, paint, paneWidth);
   context.restore();
 }

@@ -211,6 +211,11 @@ BTC-USDT-SWAP 在 2026-09-17～11-01 已有結果的 Setup，扣除成本後的�
 - 數字由 `scripts/export_pattern_evidence.py` 從 3.0.0 的結果檔匯出，不會自動更新。沒有改偵測規則、API、資料庫、策略或監控頁。
 - 前端型別、lint、測試與建置全部通過，新增的後端測試 7 個通過；沒有跑後端完整回歸。見 [`PATTERN_EVIDENCE.md`](concepts/PATTERN_EVIDENCE.md)。
 
+## 圖表擁擠的改善（2026-12-27）
+
+- 預設只畫離現價最近、還有效的 FVG 與 Order Block／Breaker（上下各 5 個），可以關掉；名稱重疊時只留較重要的一個。
+- 只改前端顯示，沒有改偵測規則、API 或資料庫；前端型別、lint、測試與建置全部通過。見 [`PATTERN_EVIDENCE.md`](concepts/PATTERN_EVIDENCE.md)。
+
 ## 進入下一階段之前
 
 1. 使用真正的 LLM 做一次小範圍審查（例如 `max_setups=20`），確認報告通過驗證的比例、棄權率與實際費用。

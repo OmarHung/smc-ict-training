@@ -28,9 +28,9 @@ vi.mock("./overlayPrimitive", () => ({ createOverlayPrimitive: library.createOve
 
 const DRAWING: OverlayDrawing = {
   markers: [
-    { time: 100, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1 },
-    { time: 200, position: "belowBar", shape: "arrowUp", tone: "bullish", text: "BOS", size: 1 },
-    { time: 200, position: "aboveBar", shape: "circle", tone: "neutral", text: "HH", size: 0.5 },
+    { time: 100, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1, textPriority: 2 },
+    { time: 200, position: "belowBar", shape: "arrowUp", tone: "bullish", text: "BOS", size: 1, textPriority: 2 },
+    { time: 200, position: "aboveBar", shape: "circle", tone: "neutral", text: "HH", size: 0.5, textPriority: 0 },
   ],
   rects: [
     {
@@ -56,15 +56,26 @@ function createHandles(isChartOnPage = true) {
     document.body.append(element);
   }
   const candleSeries = { attachPrimitive: vi.fn(), detachPrimitive: vi.fn() };
+  const zoom = { barSpacing: 40, onChange: () => undefined as void };
+  const unsubscribe = vi.fn();
+  const timeScale = {
+    options: () => ({ barSpacing: zoom.barSpacing }),
+    timeToCoordinate: (time: number) => (time / 100) * zoom.barSpacing,
+    subscribeVisibleLogicalRangeChange: (handler: () => void) => {
+      zoom.onChange = handler;
+    },
+    unsubscribeVisibleLogicalRangeChange: unsubscribe,
+  };
   const handles = {
     chart: {
+      timeScale: () => timeScale,
       chartElement: () => element,
       options: () => ({ layout: { fontFamily: "monospace", fontSize: 12 } }),
     },
     candleSeries,
     colors: FAKE_CHART_COLORS,
   } as unknown as ChartHandles;
-  return { handles, candleSeries };
+  return { handles, candleSeries, zoom, unsubscribe };
 }
 
 beforeEach(() => {
@@ -148,6 +159,24 @@ describe("attachOverlay", () => {
     ]);
   });
 
+  test("drops crowded marker texts after zooming out, brings them back, and ignores plain scrolling", () => {
+    const { handles, zoom } = createHandles();
+    const [first, second] = DRAWING.markers;
+    const markers = [first, { ...second, position: "aboveBar" as const, textPriority: 3 }];
+    const texts = () => library.markers.setMarkers.mock.lastCall?.[0].map((m: { text: string }) => m.text);
+
+    attachOverlay(handles).setDrawing({ ...DRAWING, markers });
+    expect(texts()).toEqual(["iMSS", "BOS"]);
+    zoom.barSpacing = 6;
+    zoom.onChange();
+    expect(texts()).toEqual(["", "BOS"]);
+    zoom.onChange();
+    expect(library.markers.setMarkers).toHaveBeenCalledTimes(2);
+    zoom.barSpacing = 40;
+    zoom.onChange();
+    expect(texts()).toEqual(["iMSS", "BOS"]);
+  });
+
   test("hands the zones and the levels of a drawing to the canvas layer", () => {
     const { handles } = createHandles();
 
@@ -160,10 +189,11 @@ describe("attachOverlay", () => {
   });
 
   test("removes its markers and its shapes from the chart when detached", () => {
-    const { handles, candleSeries } = createHandles();
+    const { handles, candleSeries, unsubscribe } = createHandles();
 
     attachOverlay(handles).detach();
 
+    expect(unsubscribe).toHaveBeenCalledOnce();
     expect(library.markers.detach).toHaveBeenCalledOnce();
     expect(candleSeries.detachPrimitive).toHaveBeenCalledExactlyOnceWith(library.primitive);
   });

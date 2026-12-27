@@ -50,7 +50,9 @@ export function createOverlayPrimitive(paint: OverlayPaint): OverlayPrimitive {
         return;
       }
       const layout = layoutOverlay(geometry, readScale(attachedTo));
-      target.useMediaCoordinateSpace(({ context }) => paintOverlay(context, layout, paint));
+      target.useMediaCoordinateSpace(({ context, mediaSize }) =>
+        paintOverlay(context, layout, paint, mediaSize.width),
+      );
     },
   };
   const paneViews: IPrimitivePaneView[] = [{ zOrder: () => "bottom", renderer: () => renderer }];

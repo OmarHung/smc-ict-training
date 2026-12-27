@@ -30,8 +30,8 @@ export type OverlayTone = "bullish" | "bearish" | "neutral" | SessionCategory | 
 
 export type LineStyle = "solid" | "dashed" | "dotted";
 
-/** 矩形的標籤寫在哪裡：上緣的外側、上緣的內側，或下緣的內側。 */
-export type LabelPosition = "above" | "top" | "bottom";
+/** 矩形的標籤寫在哪裡：上緣的外側、上緣的內側、下緣的內側（都靠左），或上緣內側靠右。 */
+export type LabelPosition = "above" | "top" | "bottom" | "topRight";
 
 /** 標在某一根 K 線上方或下方的記號。 */
 export interface OverlayMarker {
@@ -43,6 +43,8 @@ export interface OverlayMarker {
   text: string;
   /** 相對於圖表預設記號大小的倍數。 */
   size: number;
+  /** 文字擠在一起時先留哪一個：數字大的優先。 */
+  textPriority: number;
 }
 
 /** 價格區域：橫跨幾根 K 線的矩形。 */
@@ -88,6 +90,10 @@ const SWING_MARKER_SIZE = 0.5;
 const BREAK_MARKER_SIZE = 1;
 const INTERNAL_SCOPE = "internal";
 
+/** 記號文字的重要性：有 ★、☆ 的突破最重要，其次是外部結構、內部結構，最後是 Swing。 */
+const TEXT_PRIORITY = { marked: 3, external: 2, internal: 1, swing: 0 } as const;
+const EVIDENCE_MARKS = /[★☆]/;
+
 /** 區域的填色濃度：還有效的最明顯，被觸及過的次之，失效或過期的最淡。 */
 const ACTIVE_ZONE_ALPHA = 0.24;
 const MITIGATED_ZONE_ALPHA = 0.14;
@@ -127,6 +133,7 @@ function drawSwing(swing: Swing, lookup: BarLookup): Partial<OverlayDrawing> {
     tone: "neutral",
     text: swing.label ?? (isHigh ? "SH" : "SL"),
     size: SWING_MARKER_SIZE,
+    textPriority: TEXT_PRIORITY.swing,
   };
   return { markers: [marker] };
 }
@@ -139,6 +146,13 @@ function breakShape(structureBreak: StructureBreak): OverlayMarker["shape"] {
     return "square";
   }
   return structureBreak.direction === "bullish" ? "arrowUp" : "arrowDown";
+}
+
+function breakPriority(structureBreak: StructureBreak, suffix: string): number {
+  if (EVIDENCE_MARKS.test(suffix)) {
+    return TEXT_PRIORITY.marked;
+  }
+  return structureBreak.scope === INTERNAL_SCOPE ? TEXT_PRIORITY.internal : TEXT_PRIORITY.external;
 }
 
 /** 突破：標在突破的那一根上，另外畫出被突破的價位（從它所屬的 Swing 到突破的那一根）。 */
@@ -160,6 +174,7 @@ function drawBreak(
     tone: direction,
     text: `${prefix}${BREAK_TEXT[structureBreak.kind]}${suffix}`,
     size: BREAK_MARKER_SIZE,
+    textPriority: breakPriority(structureBreak, suffix),
   };
   const fromIndex = findStartIndex(lookup, structureBreak.level_time) ?? breakIndex;
   const segment: OverlaySegment = {
@@ -193,7 +208,8 @@ function drawZone(zone: Zone, lookup: BarLookup, suffix: string): Partial<Overla
     fillAlpha: zoneAlpha(zone.status),
     outline: ZONE_STYLE[zone.kind].outline,
     label: `${ZONE_STYLE[zone.kind].label}${suffix}`,
-    labelPosition: "top",
+    // 左端是形成它的那幾根 K 線，文字會被蓋住；畫到最後一根的區域改寫在右端。
+    labelPosition: span.toIndex === lookup.lastIndex ? "topRight" : "top",
   };
   return { rects: [rect] };
 }

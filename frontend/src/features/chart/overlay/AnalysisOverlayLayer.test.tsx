@@ -19,7 +19,7 @@ const BARS: CandleBar[] = CLOSED_CANDLES.map(toCandleBar);
 
 const DRAWING: OverlayDrawing = {
   markers: [
-    { time: BARS[1].time, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1 },
+    { time: BARS[1].time, position: "aboveBar", shape: "square", tone: "bearish", text: "iMSS", size: 1, textPriority: 1 },
   ],
   rects: [],
   segments: [],

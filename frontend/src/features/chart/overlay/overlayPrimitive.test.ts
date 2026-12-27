@@ -58,9 +58,12 @@ function createTarget() {
     restore: vi.fn(),
     fillRect: vi.fn(),
     setLineDash: vi.fn(),
+    measureText: () => ({ width: 20 }),
   };
   const target = {
-    useMediaCoordinateSpace: (draw: (scope: { context: unknown }) => void) => draw({ context }),
+    useMediaCoordinateSpace: (
+      draw: (scope: { context: unknown; mediaSize: { width: number } }) => void,
+    ) => draw({ context, mediaSize: { width: 400 } }),
   } as unknown as DrawTarget;
   return { context, target };
 }

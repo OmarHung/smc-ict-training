@@ -325,7 +325,7 @@ describe("MarketChart analysis overlay", () => {
     expect(analysisRequests.sort()).toEqual(
       [latestRunPath(), resultPath("structure"), resultPath("fvg"), resultPath("order-blocks")].sort(),
     );
-    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB 47%"]);
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["IFVG", "FVG", "BRK", "OB 47%"]);
     await waitFor(() =>
       expect(latestDrawing().markers.map((marker) => marker.text)).toEqual(["iMSS", "BOS"]),
     );
@@ -432,8 +432,17 @@ describe("MarketChart analysis overlay", () => {
     await user.click(screen.getByRole("checkbox", { name: "隱藏已回測的區域" }));
 
     expect(filtered).toEqual(["IFVG", "FVG", "BRK"]);
-    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB 47%"]);
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["IFVG", "FVG", "BRK", "OB 47%"]);
     expect(fetchMock.mock.calls).toHaveLength(requestsBefore);
+  });
+
+  test("draws every zone of the loaded candles once the nearby filter is switched off", async () => {
+    const user = userEvent.setup();
+    await renderAnalysedChart();
+
+    await user.click(screen.getByRole("checkbox", { name: "只看現價附近的區域" }));
+
+    expect(latestDrawing().rects.map((rect) => rect.label)).toEqual(["FVG", "IFVG", "FVG", "BRK", "OB 47%"]);
   });
 
   test("says when the backend returned only the newest results of a layer", async () => {

@@ -221,7 +221,7 @@ describe("useAnalysisOverlay", () => {
     });
   });
 
-  test("starts with no filter and switches the tested-zone filter on and off without a request", async () => {
+  test("starts with only the zones near the price and switches the tested-zone filter on and off without a request", async () => {
     const fetchMock = stubBackend(online());
     const { result } = renderOverlay();
     await waitUntilSettled(result);
@@ -232,9 +232,9 @@ describe("useAnalysisOverlay", () => {
     const switchedOn = result.current.filters;
     act(() => result.current.toggleFilter("activeZonesOnly"));
 
-    expect(initial).toEqual([]);
-    expect(switchedOn).toEqual(["activeZonesOnly"]);
-    expect(result.current.filters).toEqual([]);
+    expect(initial).toEqual(["nearbyZonesOnly"]);
+    expect(switchedOn).toEqual(expect.arrayContaining(["nearbyZonesOnly", "activeZonesOnly"]));
+    expect(result.current.filters).toEqual(["nearbyZonesOnly"]);
     expect(fetchMock.mock.calls).toHaveLength(requestsBefore);
   });
 

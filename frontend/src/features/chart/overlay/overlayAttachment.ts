@@ -2,7 +2,13 @@ import { createSeriesMarkers, type SeriesMarker, type Time } from "lightweight-c
 
 import type { ChartHandles } from "../chartHandles";
 import type { ChartColors } from "../chartTheme";
-import type { OverlayDrawing, OverlayMarker, OverlayTone } from "./overlayDrawing";
+import { thinMarkerTexts } from "./markerTexts";
+import {
+  EMPTY_OVERLAY_DRAWING,
+  type OverlayDrawing,
+  type OverlayMarker,
+  type OverlayTone,
+} from "./overlayDrawing";
 import { createOverlayPrimitive } from "./overlayPrimitive";
 
 /** 已經附加到圖表上的分析疊加。 */
@@ -49,7 +55,7 @@ function toSeriesMarker(
 
 /**
  * 把分析疊加附加到圖表的 K 線上：記號用圖表的 marker，區域與水平線畫在自己的 canvas 圖層。
- * 顏色與字型取自圖表本身的主題。
+ * 顏色與字型取自圖表本身的主題。縮放之後 K 線的間距會變，記號要留哪些文字得重新算。
  */
 export function attachOverlay(handles: ChartHandles): OverlayAttachment {
   const { chart, candleSeries, colors } = handles;
@@ -58,10 +64,27 @@ export function attachOverlay(handles: ChartHandles): OverlayAttachment {
   const markers = createSeriesMarkers(candleSeries, []);
   const primitive = createOverlayPrimitive({ colors: toneColors, fontFamily, fontSize });
   candleSeries.attachPrimitive(primitive);
+  const timeScale = chart.timeScale();
+  let current = EMPTY_OVERLAY_DRAWING.markers;
+  let drawnSpacing: number | null = null;
+
+  const drawMarkers = () => {
+    drawnSpacing = timeScale.options().barSpacing;
+    const xOfTime = (time: number) => timeScale.timeToCoordinate(time as Time);
+    const readable = thinMarkerTexts(current, xOfTime, fontSize);
+    markers.setMarkers(readable.map((marker) => toSeriesMarker(marker, toneColors)));
+  };
+  const redrawAfterZoom = () => {
+    if (current.length > 0 && timeScale.options().barSpacing !== drawnSpacing) {
+      drawMarkers();
+    }
+  };
+  timeScale.subscribeVisibleLogicalRangeChange(redrawAfterZoom);
 
   return {
     setDrawing: (drawing) => {
-      markers.setMarkers(drawing.markers.map((marker) => toSeriesMarker(marker, toneColors)));
+      current = drawing.markers;
+      drawMarkers();
       primitive.setGeometry({ rects: drawing.rects, segments: drawing.segments });
     },
     detach: () => {
@@ -69,6 +92,7 @@ export function attachOverlay(handles: ChartHandles): OverlayAttachment {
       if (!chart.chartElement().isConnected) {
         return;
       }
+      timeScale.unsubscribeVisibleLogicalRangeChange(redrawAfterZoom);
       markers.detach();
       candleSeries.detachPrimitive(primitive);
     },
