@@ -904,6 +904,8 @@ Triggers：scheduled、new matured labels threshold、drift alert、manual。排
 
 ## 20. Phased Development Roadmap & Acceptance
 
+RTX 5070 Ti 16GB 的實作順序、驗收與現有功能對照見 [V2 遷移計畫](docs/V2_MIGRATION_PLAN.md#41-rtx-5070-ti-的後續交付順序) 與 [本地 AI 升級計畫](docs/V2_LOCAL_AI_PLAN.md)。
+
 不可只交規劃。每階段都按「plan → implementation → tests → actual execution → docs/status」進行。每階段 commit/patch summary、測試命令、pass/fail/skip、實際驗收證據、後續 blockers。可分 session 按 status.md 恢復，不得未完成 gate 就宣稱完成。
 
 | Phase | Build | 驗收（可實測） |

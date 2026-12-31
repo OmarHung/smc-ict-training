@@ -9,19 +9,22 @@
 | 0 | 稽核與計畫 | ✅ | V1 基準：後端 3,548 個測試通過（涵蓋率 90%）、前端 3,349 個通過 |
 | 1 | 架構相容性 | ✅ | V1 的六組回測 checksum 與三個 fingerprint 逐位元相同（`tests/unit/test_decision_modes.py`） |
 | 2 | LLM Provider | 🟡 | 介面、Anthropic adapter、離線 provider 完成，以假的 HTTP 傳輸測試。2026-12-26 已用真正的 API 呼叫成功 |
+| 2a | 本地 Ollama Provider | ✅ | RTX 5070 Ti 的 Qwen3.5 4B 已跑通單 Agent 審查、兩輪工具、報告存檔和回測重播 |
+| 2b | 單 GPU 資源管理 | ✅ | Redis FIFO、顯存額度、常駐模型卸載、同設定 OOM 復原及訓練互斥已驗證 |
 | 3 | RAG | ✅ | 來源要核准才檢索得到；字詞檢索（ADR-0003），沒有向量檢索 |
 | 4 | Tool Gateway | ✅ | 12 個唯讀工具；未授權、未來時間、超出預算都會被拒絕並留下紀錄 |
-| 5 ～ 6 | 多 Agent、推理 | 🟡 | 流程、報告驗證與決定性關卡完成；**prompt 的效果沒有用真正的 LLM 驗證過** |
+| 5 ～ 6 | 多 Agent、推理 | 🟡 | 9B 本地 8K 以 `bounded-v6` 重測，36/36 有效。應提案 6/6、誤提案 0/18，通過原行為門檻。六個歷史案例的量化支持有限，均回 WAIT |
 | 7 | Hybrid 決策（回測） | ✅ | 審查工作、API、重播。**只證明流程正確，不代表 LLM 有幫助** |
 | 8 | Trading Memory | ✅ | 審查與模擬交易的結果自動記成案例，Agent 以 `search_memory` 檢索；結果未知的查不到 |
 | 9 | Reflection | 🟡 | 背景工作、報告驗證、人工審核完成；**只用離線 provider 測過，沒有用真正的 LLM 寫過反思** |
 | 10 | LLM 評估 | ✅ | 檢索測驗、行為題庫、消融開關、成對比較完成；真正的 LLM（單一 Agent）題庫合格，**交易面有沒有幫助還沒有證據**（[`LLM_EVALUATION.md`](training/LLM_EVALUATION.md)） |
-| 7b | LLM 旁觀模擬交易 | 🟡 | 功能完成；**還沒有用真正的 LLM 啟動**，所以沒有任何成績 |
+| 10a | 本地模型成對評估 | ✅ | `snapshot-v4` 的 9B 單 Agent 通過，4B 未達應提案門檻。9B 的 `bounded-v6` 多 Agent 通過原 36 筆快照的行為門檻。結果見 [評估紀錄](training/LLM_EVALUATION.md) |
+| 7b | LLM 旁觀模擬交易 | 🟡 | 9B 多 Agent 已用隔離模擬重播存下首筆 WAIT，帳本與重查結果已核對。部署後已啟動 OKX BTC／ETH 旁觀，等待開始後首個合格 Setup |
 | 16 | Continuous Learning | 🟡 | **只完成監控與警示**（模擬交易、行情、策略表現、旁觀）**與型態效果衰退的偵測**；模型漂移、重新訓練、champion / challenger 與回復都還沒有 |
 | 15 | Research Lab | 🟡 | 條件語言、事先登記、嘗試次數上限、封存資料與頁面完成；**還沒有由 LLM 提出假設**，封存資料還沒有打開 |
 | — | 看 K 線的神經網路 | 🟡 | 1.0.0 已正式訓練一次：1H 簡單模型就夠，不採用神經網路；**4H 是候選，還沒有用新資料驗證**，沒有用在任何策略（[`PATTERN_NET.md`](concepts/PATTERN_NET.md)）。扣成本後的檢查也已執行一次：高分交易 +0.117R（+0.006～+0.222），四項標準都符合，**但用的是同一段看過的行情，不代表能獲利**（[`PATTERN_NET_TRADE.md`](concepts/PATTERN_NET_TRADE.md)） |
 | 11、14 | 其餘階段 | ⬜ | 見遷移計畫 |
-| 12 ～ 13 | LoRA / QLoRA、DPO | ⬜ | 正式訓練另外受 GPU 限制 ⛔ |
+| 12 ～ 13 | LoRA / QLoRA、DPO | ⬜ | Windows RTX 5070 Ti 的 BF16 反向傳播已驗證；LLM 訓練管線及 4-bit 核心尚待 smoke test |
 
 前端：旁觀、審查、評估、知識庫與交易記憶都有頁面（清單、建立、明細），會花錢的操作都要再確認一次；回測明細會列出重播的審查。
 
@@ -216,8 +219,32 @@ BTC-USDT-SWAP 在 2026-09-17～11-01 已有結果的 Setup，扣除成本後的�
 - 預設只畫離現價最近、還有效的 FVG 與 Order Block／Breaker（上下各 5 個），可以關掉；名稱重疊時只留較重要的一個。
 - 只改前端顯示，沒有改偵測規則、API 或資料庫；前端型別、lint、測試與建置全部通過。見 [`PATTERN_EVIDENCE.md`](concepts/PATTERN_EVIDENCE.md)。
 
+## RTX 5070 Ti 本地 AI 稽核（2026-12-30）
+
+- 基準 `691e35f`。Windows 安裝 32 GiB RAM，RTX 5070 Ti 有 16,303 MiB。現有 `ml/.venv` 以 PyTorch `2.16.0+cu132` 在 `sm_120` 通過 BF16 矩陣正向與反向傳播 smoke。
+- Provider、Agent、評估、工具、既有決策、風險、反思、研究、傳統訓練演算法共 281 個指定單元測試通過。這次是架構與規格稽核，後端整合、實際本地 LLM 推理和 QLoRA 驗收另列在後續階段。
+- 本地 Provider、跨工作顯存管理和候選評估列入 2a、2b、10a。詳細缺口、模型候選、量測門檻與後續資料工廠見 [本地 AI 升級計畫](V2_LOCAL_AI_PLAN.md)。
+
+### Phase 2a 首筆本地驗收（2026-12-30）
+
+- Windows Ollama 0.40.26、`qwen3.5:4b`（Q4_K_M，digest 縮寫 `d8b0f5e9760c`）、8,192 context、2,048 生成 token 上限。Docker Desktop 容器已驗證可連到主機 API。模型在 RTX 5070 Ti 上的 Ollama residency 回報約 3.15 GiB。
+- 以隔離 PostgreSQL 測試資料庫中的合成 BTC-USDT-SWAP 行情跑過真實 worker 審查。成功取得 `get_setups` 和 `risk_preview`，報告通過 schema、證據與決策關卡，結論 `approve`。單 Agent 約 14.5 秒，兩次回測重播的 checksum 一致。
+- 230 個指定後端單元測試、6 個資料庫整合回歸測試和 33 個前端測試通過。另以本機 GPU 通過上述審查 smoke。本地推理的 API 費用提示獨立於離線規則和雲端 Provider。
+- 本次用合成行情驗證推理、存檔和重播。候選模型的長時間運行與交易效用仍在 10a／7b 評估範圍。重現命令見 [本地部署方式](operations/DEPLOYMENT.md#在-windows-使用本地-ollama)。
+
+### Phase 2b 單 GPU 驗收（2026-12-30）
+
+- 跨 Redis client 驗證 FIFO、佇列上限、等待逾時、取消、獨立 worker 程序中斷及租約到期。中斷後的復原標記會保留，下一個工作須先確認 Ollama 卸載。無法確認時採人工重啟後清除標記。
+- 真實 Ollama／Qwen3.5 4B 用注入的 OOM 驗證實際卸載、確認、同請求重試一次。獨立 CUDA BF16 反向傳播 smoke 在持有同一租約且 Ollama 模型已卸載時通過。這次沒有對桌機實際施加顯存耗盡負載。
+- 真實本地模型的合成行情審查兩次約 13.2 秒和 22.8 秒，工具、報告與重播 checksum 均通過。242 個指定單元與 Redis 整合測試、2 個真實 Ollama smoke 通過。操作命令及 Docker 無實體 GPU probe 時的量測範圍見 [單 GPU 排隊與復原](operations/DEPLOYMENT.md#單-gpu-排隊與復原)。
+
+### 9B 本機部署與 Phase 7b 首筆驗收（2026-12-31）
+
+- 本機 PostgreSQL 先備份，再由 `0014` 升至 `0015`，三張表新增可空的 `provider_profile`。遷移前後的既有資料筆數已核對。重建 Web 與 worker，啟用固定 digest 的 Qwen3.5 9B Q4_K_M、Ollama 0.40.26、8,192 context 與 `bounded-v6`。Web readiness 及 Docker worker 到主機 Ollama 的連線已驗證。
+- 以真實 9B 在隔離 PostgreSQL 上重播合成模擬行情。八個角色完成並存下 `WAIT`，使用 27,107 個輸入與 4,877 個輸出 token，旁觀前後帳本相同、重查無重複紀錄。這筆是旁觀流程驗收。執行方式見 [LLM 旁觀模擬交易](training/LLM_EVALUATION.md#4-旁觀模擬交易)。
+- 部署後透過 API 建立 OKX BTC／ETH 永續純規則模擬帳戶及正式的 9B 旁觀，旁觀上限設為 1 個 Setup。Celery 排程已啟用。建立時尚未出現開始之後的合格訊號。
+
 ## 進入下一階段之前
 
-1. 使用真正的 LLM 做一次小範圍審查（例如 `max_setups=20`），確認報告通過驗證的比例、棄權率與實際費用。
-   7b、10 都建立在這些結果上。
-2. 宣告 `LLM_KNOWLEDGE_CUTOFF`，並收集截止日之後的行情；在那之前，任何 LLM 的回測都不能下結論。
+1. 以本地 runtime 跑固定的小範圍審查，驗證多輪工具、報告、棄權、延遲與顯存。用同條件的單 Agent／多 Agent 分數決定後續旁觀配置。
+2. 有可證明的知識截止日才設定 `LLM_KNOWLEDGE_CUTOFF`。使用截止日後的行情或事先存下的旁觀判斷評估交易效用。

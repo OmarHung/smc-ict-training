@@ -238,6 +238,26 @@ def test_invented_risk_numbers_are_rejected() -> None:
     assert record.verdict.reason == "risk:value_mismatch"
 
 
+def test_risk_preview_rejects_swapped_real_numbers() -> None:
+    def change(report: dict[str, Any]) -> None:
+        payload = report["payload"]
+        payload["approved_preview_quantity"] = payload["max_estimated_loss"]
+
+    record = review(edited(change, "risk"), pipeline=MULTI)
+    assert record.verdict.reason == "risk:value_mismatch"
+    assert "risk_preview.quantity" in record.steps[-1].error_detail
+
+
+def test_statistics_rejects_a_real_number_from_the_wrong_field() -> None:
+    def change(report: dict[str, Any]) -> None:
+        estimate = report["payload"]["estimates"][0]
+        estimate["expected_net_r"] = estimate["sample_count"]
+
+    record = review(edited(change, "quantitative"), pipeline=MULTI)
+    assert record.verdict.reason == "quantitative:value_mismatch"
+    assert "expected_net_r" in record.steps[-1].error_detail
+
+
 # ---- 決定性的關卡 ----
 @pytest.mark.parametrize(
     ("changes", "outcome", "reason"),

@@ -338,5 +338,6 @@ make frontend-check  # 前端：lint + 測試 + 建置
 | [PAPER_TRADING.md](docs/backtesting/PAPER_TRADING.md) | 模擬交易的運作方式、時間與資料完整性、留下的紀錄與追溯、停止與失敗、API、排程、安全、限制 |
 | [DEPLOYMENT.md](docs/operations/DEPLOYMENT.md) | 安裝、設定、操作、備份 |
 | [V2_GAP_ANALYSIS.md](docs/V2_GAP_ANALYSIS.md)、[V2_MIGRATION_PLAN.md](docs/V2_MIGRATION_PLAN.md)、[IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | V2 的差異分析、遷移計畫與實際進度 |
+| [V2 本地 AI 升級計畫](docs/V2_LOCAL_AI_PLAN.md)、[Coding Agent Prompt](docs/V2_LOCAL_AI_CODING_AGENT_PROMPT.md) | RTX 5070 Ti 16GB 的模型候選、單 GPU 架構、訓練與增量驗收 |
 | [THREAT_MODEL.md](docs/THREAT_MODEL.md)、[adr/](docs/adr/) | LLM 的威脅模型、設計決策 |
 

@@ -241,7 +241,10 @@ async def get_run(db: AsyncSession, run_id: uuid.UUID) -> AgentRunDetailOut:
 
 def review_options(settings: Settings) -> ReviewOptionsOut:
     is_enabled = settings.llm_provider != "disabled"
-    identity = provider_identity(settings) if is_enabled else None
+    try:
+        identity = provider_identity(settings) if is_enabled else None
+    except ReviewJobError as exc:
+        raise AppError("LLM_NOT_CONFIGURED", str(exc), status_code=409) from exc
     return ReviewOptionsOut(
         is_enabled=is_enabled,
         provider=settings.llm_provider,

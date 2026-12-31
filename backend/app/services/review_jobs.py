@@ -8,12 +8,13 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.adapters.llm.ollama_profile import ollama_profile
 from app.core.config import Settings
 from app.core.jobs import JobStatus
 from app.models import ReviewSet
 from app.modules.agents.types import EvidenceSource, Pipeline
 from app.modules.backtesting.config import BacktestSpec
-from app.modules.llm.provider import LLMProvider
+from app.modules.llm.provider import LLMNotConfiguredError, LLMProvider
 from app.services.backtest_jobs import cost_problem
 from app.services.job_runner import JobKind, fail_interrupted_jobs
 
@@ -56,15 +57,29 @@ class ProviderIdentity:
     effort: str | None
     is_simulated: bool
     knowledge_cutoff: datetime | None
+    profile: dict[str, str | int | bool | None] | None = None
 
 
 def provider_identity(settings: Settings) -> ProviderIdentity:
     if settings.llm_provider == "disabled":
         raise ReviewJobError(
-            "沒有啟用 LLM：請設定 LLM_PROVIDER（anthropic，或只供展示與測試的 offline）"
+            "沒有啟用 LLM：請設定 LLM_PROVIDER（anthropic、ollama，或只供展示與測試的 offline）"
         )
     if settings.llm_provider == OFFLINE:
         return ProviderIdentity(OFFLINE, OFFLINE_MODEL, None, True, None)
+    if settings.llm_provider == "ollama":
+        try:
+            profile = ollama_profile(settings)
+        except LLMNotConfiguredError as exc:
+            raise ReviewJobError(str(exc)) from exc
+        return ProviderIdentity(
+            settings.llm_provider,
+            settings.llm_model,
+            None,
+            False,
+            settings.llm_knowledge_cutoff,
+            profile,
+        )
     return ProviderIdentity(
         settings.llm_provider,
         settings.llm_model,
@@ -87,6 +102,8 @@ def provider_problem(record: Any, provider: LLMProvider, *, noun: str) -> str | 
             f"這份{noun}的 effort 是 {record.effort}，但 worker 目前是 {effort}；"
             f"請改回原本的設定，或建立新的{noun}"
         )
+    if provider.name == "ollama" and getattr(provider, "profile", None) != record.provider_profile:
+        return f"這份{noun}的 Ollama 模型或推理設定已改變，請改回原本的設定，或建立新的{noun}"
     return None
 
 
@@ -119,6 +136,7 @@ def create_review_set(
         provider=identity.provider,
         model=identity.model,
         effort=identity.effort,
+        provider_profile=identity.profile,
         is_simulated=identity.is_simulated,
         knowledge_cutoff=identity.knowledge_cutoff,
         max_setups=max_setups,

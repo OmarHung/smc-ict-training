@@ -51,51 +51,50 @@ def parse_report(role: str, text: str) -> AgentReport:
         raise ReportRejected("invalid_schema", problems) from exc
 
 
-def _numbers(value: Any) -> Iterable[float]:
-    if isinstance(value, bool):
-        return
-    if isinstance(value, int | float):
-        yield float(value)
-    elif isinstance(value, Mapping):
-        for item in value.values():
-            yield from _numbers(item)
-    elif isinstance(value, list | tuple):
-        for item in value:
-            yield from _numbers(item)
-
-
-def _matches(value: float, allowed: Iterable[float]) -> bool:
-    return any(
-        math.isclose(value, item, rel_tol=RELATIVE_TOLERANCE, abs_tol=ABSOLUTE_TOLERANCE)
-        for item in allowed
+def _matches(value: float, expected: Any) -> bool:
+    return (
+        type(expected) in (int, float)
+        and math.isfinite(expected)
+        and math.isclose(value, expected, rel_tol=RELATIVE_TOLERANCE, abs_tol=ABSOLUTE_TOLERANCE)
     )
 
 
 def _estimate_problems(item: Estimate, gateway: ToolGateway) -> Iterable[str]:
-    results = (
-        gateway.result(item.statistics_result_id, "get_setup_statistics"),
-        gateway.result(item.prediction_result_id, "predict_setup"),
-    )
-    allowed = [number for found in results if found for number in _numbers(found.data)]
-    stated = {name: getattr(item, name) for name in _ESTIMATE_NUMBERS}
+    statistics = gateway.result(item.statistics_result_id, "get_setup_statistics")
+    prediction = gateway.result(item.prediction_result_id, "predict_setup")
+    stats = statistics.data if statistics and statistics.data is not None else {}
+    predicted = prediction.data if prediction and prediction.data is not None else {}
+    if item.statistics_result_id is not None and not stats:
+        yield "statistics_result_id must reference get_setup_statistics"
+    if item.prediction_result_id is not None and predicted.get("setup_id") != item.setup_id:
+        yield "prediction_result_id must reference predict_setup for this setup"
+        predicted = {}
+    for name in _ESTIMATE_NUMBERS:
+        value = getattr(item, name)
+        if value is not None and not any(
+            _matches(value, source.get(name)) for source in (stats, predicted)
+        ):
+            yield f"{name} must match the same field in the referenced tool results"
+    if item.sample_count != stats.get("sample_count", 0):
+        yield "sample_count must match get_setup_statistics, or be zero without statistics"
     if item.interval is not None:
-        stated |= {"interval.low": item.interval.low, "interval.high": item.interval.high}
-    if item.sample_count:
-        stated["sample_count"] = float(item.sample_count)
-    for name, value in stated.items():
-        if value is not None and not _matches(value, allowed):
-            yield f"{name} does not match any value in the referenced tool results"
-    if item.calibration_status == "calibrated" and results[1] is None:
+        interval = stats.get("expected_net_r_interval") or {}
+        for name in ("low", "high"):
+            if not _matches(getattr(item.interval, name), interval.get(name)):
+                yield f"interval.{name} must match expected_net_r_interval.{name}"
+    if item.calibration_status == "calibrated" and not predicted:
         yield "calibration_status is calibrated without a prediction result"
 
 
 def _risk_problems(payload: RiskPayload, gateway: ToolGateway) -> Iterable[str]:
     preview = eligible_preview(gateway, payload.risk_preview_id, needs_eligible=False)
-    allowed = [] if preview is None else list(_numbers(preview))
-    for name in ("approved_preview_quantity", "max_estimated_loss"):
+    for name, source_field in (
+        ("approved_preview_quantity", "quantity"),
+        ("max_estimated_loss", "max_estimated_loss"),
+    ):
         value = getattr(payload, name)
-        if value is not None and not _matches(value, allowed):
-            yield f"{name} does not match the risk_preview result"
+        if value is not None and not _matches(value, (preview or {}).get(source_field)):
+            yield f"{name} must match risk_preview.{source_field}"
     if payload.status == "pass" and (preview is None or not preview["is_eligible"]):
         yield "status is pass but there is no eligible risk_preview result"
 
@@ -125,9 +124,13 @@ def _payload_problems(report: AgentReport, gateway: ToolGateway) -> Iterable[str
     elif isinstance(payload, ReflectionPayload):
         yield from _reflection_problems(payload, gateway)
     elif isinstance(payload, DecisionPayload):
-        is_calibrated = payload.confidence_kind == "calibrated_statistic"
-        if is_calibrated and gateway.result(payload.prediction_result_id, "predict_setup") is None:
-            yield "confidence_kind is calibrated_statistic without a prediction result"
+        result = gateway.result(payload.prediction_result_id, "predict_setup")
+        if payload.prediction_result_id and (
+            result is None or (result.data or {}).get("setup_id") != payload.setup_id
+        ):
+            yield "prediction_result_id must reference predict_setup for this setup"
+        if payload.confidence_kind == "calibrated_statistic" and result is None:
+            yield "Use qualitative or unknown confidence without a prediction result"
 
 
 def eligible_preview(

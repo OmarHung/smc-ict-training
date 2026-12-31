@@ -82,4 +82,21 @@ describe("ReviewPage", () => {
     press("確定繼續");
     await waitFor(() => expect(postedBody(fetchMock, RETRY_PATH)).toBeNull());
   });
+
+  test("describes Ollama retry as local inference without API charges", async () => {
+    stubBackend({
+      ...ROUTES,
+      [AGENT_PATHS.options]: successResponse({
+        ...PAID_OPTIONS,
+        provider: "ollama",
+        model: "qwen3.5:4b",
+      }),
+    });
+    renderWithProviders(<ReviewPage reviewId={RAW_REVIEW_FAILED.id} />);
+    await screen.findByRole("button", { name: "接著做完" });
+    press("接著做完");
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "會用本機 Ollama 執行 qwen3.5:4b，不會產生 API 費用",
+    );
+  });
 });

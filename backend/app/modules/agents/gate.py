@@ -35,7 +35,13 @@ def _expired(expires_at: str | None, setup: DetectedSetup) -> bool:
     return moment.tzinfo is None or moment <= setup.detected_at
 
 
-def judge(report: AgentReport, setup: DetectedSetup, gateway: ToolGateway) -> Verdict:
+def judge(
+    report: AgentReport,
+    setup: DetectedSetup,
+    gateway: ToolGateway,
+    *,
+    evidence_blockers: tuple[str, ...] = (),
+) -> Verdict:
     payload = report.payload
     if not isinstance(payload, DecisionPayload) or report.status != "ok":
         return Verdict(Outcome.ABSTAIN, "no_decision", "Agent 沒有提出可以使用的決策")
@@ -43,6 +49,12 @@ def judge(report: AgentReport, setup: DetectedSetup, gateway: ToolGateway) -> Ve
     if side is None:
         outcome = Outcome.WAIT if payload.decision == "WAIT" else Outcome.REJECT
         return Verdict(outcome, f"agent_{outcome.value}", report.summary)
+    if evidence_blockers:
+        return Verdict(
+            Outcome.REJECT,
+            f"evidence:{evidence_blockers[0]}",
+            "程式檢查未通過：" + "、".join(evidence_blockers),
+        )
     problems = (
         (payload.setup_id != setup.setup_id, "setup_mismatch", "決策引用的不是要審查的 Setup"),
         (side is not setup.direction, "direction_mismatch", "決策的方向與 Setup 的方向相反"),

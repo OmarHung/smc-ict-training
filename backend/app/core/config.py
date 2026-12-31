@@ -6,6 +6,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -116,10 +117,31 @@ class Settings(BaseSettings):
 
     # ---- LLM 與 Agent 審查 ----
     # disabled：不呼叫任何 LLM（預設）。offline：寫死的規則，只供測試與展示，不是 LLM
-    llm_provider: Literal["disabled", "offline", "anthropic"] = "disabled"
+    llm_provider: Literal["disabled", "offline", "anthropic", "ollama"] = "disabled"
     anthropic_api_key: SecretStr | None = None
     llm_model: str = Field(default="claude-opus-5-6", min_length=1, max_length=100)
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_model_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    ollama_runtime_version: str | None = Field(default=None, max_length=64)
+    ollama_context_tokens: int = Field(default=8192, ge=4096, le=32768)
+    ollama_output_tokens: int = Field(default=2048, ge=256, le=4096)
+    ollama_tool_rounds: int = Field(default=2, ge=1, le=4)
+    ollama_review_evidence: bool = True
+    ollama_review_evidence_version: Literal["snapshot-v2", "snapshot-v3", "snapshot-v4"] = (
+        "snapshot-v4"
+    )
+    ollama_multi_agent_context: Literal[
+        "native", "bounded-v2", "bounded-v3", "bounded-v4", "bounded-v5", "bounded-v6"
+    ] = "bounded-v6"
+    ollama_gpu_slot: str = Field(default="gpu0", pattern=r"^[a-zA-Z0-9_-]{1,48}$")
+    ollama_queue_size: int = Field(default=8, ge=1, le=64)
+    ollama_queue_wait_seconds: int = Field(default=60, ge=1, le=600)
+    ollama_recovery_seconds: int = Field(default=15, ge=1, le=60)
+    ollama_keep_alive_seconds: int = Field(default=300, ge=1, le=3600)
+    ollama_gpu_budget_mib: int = Field(default=12288, ge=1)
+    ollama_gpu_headroom_mib: int = Field(default=1024, ge=0)
+    ollama_gpu_index: int = Field(default=0, ge=0)
     # 模型訓練資料的截止日（含時區）。這之後的行情才算樣本外；沒有設定時，審查的結果一律不下結論
     llm_knowledge_cutoff: AwareDatetime | None = None
     # 每百萬 token 的價格（USD），用來估計費用。四個都設定才會計算
@@ -159,6 +181,8 @@ class Settings(BaseSettings):
     @field_validator(
         "alert_webhook_url",
         "anthropic_api_key",
+        "ollama_model_digest",
+        "ollama_runtime_version",
         "llm_knowledge_cutoff",
         "llm_price_input",
         "llm_price_output",
@@ -170,6 +194,22 @@ class Settings(BaseSettings):
     def _blank_is_unset(cls, value: object) -> object:
         """`.env` 與 Compose 裡留空的選填設定當作沒有設定。"""
         return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def _local_ollama_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        if (
+            url.scheme != "http"
+            or url.hostname not in {"127.0.0.1", "::1", "localhost", "host.docker.internal"}
+            or url.port is None
+            or url.username is not None
+            or url.path not in {"", "/"}
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError("OLLAMA_BASE_URL 必須是本機或 Docker 主機的 HTTP 入口，並包含 port")
+        return value.rstrip("/")
 
     @field_validator("alert_webhook_url")
     @classmethod

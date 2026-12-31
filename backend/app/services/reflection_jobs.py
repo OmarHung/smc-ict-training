@@ -78,6 +78,7 @@ def create_reflection(
         provider=identity.provider,
         model=identity.model,
         effort=identity.effort,
+        provider_profile=identity.profile,
         is_simulated=identity.is_simulated,
         max_total_tokens=max_total_tokens,
         status=JobStatus.PENDING.value,

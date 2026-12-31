@@ -122,6 +122,7 @@ class MemoryReflection(Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)
     effort: Mapped[str | None] = mapped_column(String(16))
+    provider_profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False)
     prompt_digest: Mapped[str | None] = mapped_column(String(CHECKSUM_LENGTH))
     max_total_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False)

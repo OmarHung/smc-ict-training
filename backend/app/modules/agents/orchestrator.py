@@ -11,12 +11,26 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from app.modules.agents.gate import critic_verdict, judge
+from app.modules.agents.local_multi_agent import collect_role_evidence
 from app.modules.agents.prompts import PromptBundle
 from app.modules.agents.reports import AgentReport
+from app.modules.agents.review_evidence import (
+    collect_review_evidence,
+    ground_local_report,
+    local_review_policy,
+)
 from app.modules.agents.runner import AgentRunner, AgentStep, RunLimits, RunMeter, StepStatus
 from app.modules.agents.types import Outcome, Pipeline, RunState, Verdict
+from app.modules.agents.verified_review import (
+    critic_outcome,
+    decision_brief,
+    empty_history_report,
+    market_outcome,
+    trusted_statistics,
+    verified_checks,
+)
 from app.modules.llm.provider import LLMProvider
-from app.modules.llm.types import Usage
+from app.modules.llm.types import REVIEW_EVIDENCE_VERSION, Usage
 from app.modules.tool_gateway.catalog import build_gateway
 from app.modules.tool_gateway.context import ReviewContext
 from app.modules.tool_gateway.types import ToolBudget, ToolCallRecord
@@ -83,6 +97,23 @@ def review_setup(
 ) -> ReviewRecord:
     used = limits or RunLimits()
     run_context = {"run_id": run_id, "mode": "historical_research", **context.brief()}
+    evidence_version = getattr(provider, "review_evidence_version", None)
+    with_evidence = pipeline is Pipeline.SINGLE_AGENT and bool(evidence_version)
+    multi_context = (
+        getattr(provider, "multi_agent_context", None) if pipeline is Pipeline.MULTI_AGENT else None
+    )
+    bounded_multi = multi_context in {
+        "bounded-v2",
+        "bounded-v3",
+        "bounded-v4",
+        "bounded-v5",
+        "bounded-v6",
+    }
+    verified_multi = multi_context in {"bounded-v3", "bounded-v4", "bounded-v5", "bounded-v6"}
+    if with_evidence:
+        run_context["review_evidence"] = evidence_version
+    if bounded_multi:
+        run_context["multi_agent_context"] = multi_context
     record = ReviewRecord(
         run_id=run_id,
         verdict=Verdict(Outcome.ABSTAIN, "not_started", "審查還沒有開始"),
@@ -99,24 +130,99 @@ def review_setup(
     default = SINGLE_AGENT_BUDGET if pipeline is Pipeline.SINGLE_AGENT else ToolBudget()
     gateway = build_gateway(context, run_id=run_id, budget=tool_budget or default)
     meter = RunMeter(used)
-    runner = AgentRunner(
-        provider,
-        prompts,
-        gateway,
-        meter,
-        run_id=run_id,
-        as_of=context.as_of,
-        run_context=run_context,
+    evidence = collect_review_evidence(context, gateway) if with_evidence else ()
+    policy = (
+        local_review_policy(context, gateway)
+        if with_evidence and evidence_version in ("snapshot-v3", REVIEW_EVIDENCE_VERSION)
+        else None
     )
     reports: dict[str, AgentReport] = {}
     steps: list[AgentStep] = []
     states = [*record.states]
     verdict: Verdict | None = None
+    prefetched_risk = ()
     for role, visible in _SEQUENCES[pipeline].items():
         state = _STATES.get(role, states[-1] if role == "decision" else RunState.ANALYZING)
         if states[-1] is not state:
             states.append(state)
-        step = runner.run(role, [reports[name] for name in visible if name in reports])
+        if prefetched_risk and role == "risk":
+            role_evidence = prefetched_risk
+        else:
+            role_evidence = (
+                collect_role_evidence(role, context, gateway) if bounded_multi else evidence
+            )
+        verified = None
+        if verified_multi and role == "market_structure":
+            verified = market_outcome(context, gateway, run_id)
+        if verified_multi and role == "critic":
+            prefetched_risk = collect_role_evidence("risk", context, gateway)
+            policy = local_review_policy(context, gateway)
+            run_context["verified_checks"] = verified_checks(gateway, policy)
+            verified = critic_outcome(context, gateway, policy, run_id)
+        if bounded_multi and role == "decision":
+            policy = local_review_policy(context, gateway)
+            if multi_context == "bounded-v6":
+                brief = decision_brief(context, gateway, policy)
+                run_context["decision_brief"] = brief
+                if brief["proposal_support"] == "unavailable":
+                    policy = replace(
+                        policy,
+                        blockers=(*policy.blockers, "unverified_candidate_plan"),
+                        allowed_decisions=("WAIT", "REJECT"),
+                    )
+        if policy is not None:
+            run_context["local_review_policy"] = {
+                "allowed_decisions": list(policy.allowed_decisions),
+                "blockers": list(policy.blockers),
+            }
+        statistics_source = (
+            trusted_statistics(context, gateway)
+            if multi_context in {"bounded-v5", "bounded-v6"} and role == "quantitative"
+            else None
+        )
+        if statistics_source and all(
+            item.result_id != statistics_source.result_id for item in role_evidence
+        ):
+            statistics_source = None
+        runner = AgentRunner(
+            provider,
+            prompts,
+            gateway,
+            meter,
+            run_id=run_id,
+            as_of=context.as_of,
+            run_context=run_context,
+            review_evidence=role_evidence,
+            local_decisions=(
+                policy.allowed_decisions if policy and role in {"decision", "single_agent"} else ()
+            ),
+            bounded_context=bounded_multi,
+            verified_review=verified_multi,
+            statistics_source=statistics_source,
+        )
+        if verified is not None:
+            steps.append(runner.record_verified(verified.report, error_code=verified.error_code))
+            verdict = verified.verdict
+            break
+        history_gap = (
+            empty_history_report(context, gateway, run_id, role_evidence)
+            if multi_context in {"bounded-v4", "bounded-v5", "bounded-v6"}
+            and role == "quantitative"
+            else None
+        )
+        step = (
+            runner.record_verified(history_gap)
+            if history_gap is not None
+            else runner.run(role, [reports[name] for name in visible if name in reports])
+        )
+        if (
+            policy is not None
+            and (bounded_multi or evidence_version == REVIEW_EVIDENCE_VERSION)
+            and role in {"decision", "single_agent"}
+            and step.status is not StepStatus.FAILED
+            and step.report is not None
+        ):
+            step = replace(step, report=ground_local_report(step.report, policy))
         steps.append(step)
         if step.status is StepStatus.FAILED or step.report is None:
             code = step.error_code or "failed"
@@ -128,7 +234,12 @@ def review_setup(
         if verdict is not None:
             break
     if verdict is None:
-        verdict = judge(steps[-1].report, context.signal.setup, gateway)  # type: ignore[arg-type]
+        verdict = judge(
+            steps[-1].report,  # type: ignore[arg-type]
+            context.signal.setup,
+            gateway,
+            evidence_blockers=policy.blockers if policy else (),
+        )
     is_abstained = verdict.outcome is Outcome.ABSTAIN
     states.append(RunState.ABSTAINED if is_abstained else RunState.DECIDED)
     return replace(
@@ -138,4 +249,7 @@ def review_setup(
         steps=tuple(steps),
         tool_calls=gateway.records,
         usage=meter.usage,
+        run_context=(
+            {**run_context, "verified_numbers": policy.verified_numbers} if policy else run_context
+        ),
     )

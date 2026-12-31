@@ -6,7 +6,7 @@ import { EMPTY_VALUE, formatUtcMinute } from "@/lib/format";
 import type { ResourceView } from "@/lib/resourceView";
 import type { AgentOptions } from "@/types/agents";
 
-/** 目前的 LLM 會不會花錢。三種情況的說法只寫在這裡。 */
+/** 目前的 LLM 會不會花 API 費用。 */
 export function describeLlmCost(options: AgentOptions): string {
   if (!options.is_enabled) {
     return "目前沒有啟用 LLM，不能執行。要在伺服器的 .env 設定 LLM_PROVIDER。";
@@ -14,18 +14,21 @@ export function describeLlmCost(options: AgentOptions): string {
   if (options.is_simulated) {
     return "目前是離線 provider（寫死的規則），不是 LLM：不會產生費用，結果也不能當作 LLM 能力的證據。";
   }
+  if (options.provider === "ollama") {
+    return `會用本機 Ollama 執行 ${options.model ?? "模型"}，不會產生 API 費用。`;
+  }
   return `會呼叫 ${options.provider} 的 ${options.model ?? "模型"}，依用量向你的 API 帳戶收費。`;
 }
 
 type CostWarningProps = {
   options: AgentOptions;
-  /** 估計的費用；離線 provider 時不顯示。 */
+  /** 付費 API 的用量估計。 */
   estimate?: string;
 };
 
 /** 放在確認區塊裡：這次會不會花錢、大約多少。 */
 export function CostWarning({ options, estimate }: CostWarningProps) {
-  const isPaid = options.is_enabled && !options.is_simulated;
+  const isPaid = options.is_enabled && !options.is_simulated && options.provider !== "ollama";
   return (
     <div className={isPaid ? "text-warning" : "text-secondary"}>
       <p>{describeLlmCost(options)}</p>
@@ -58,6 +61,9 @@ function OptionsBody({ options }: { options: AgentOptions }) {
 function LlmBadge({ options }: { options: AgentOptions }) {
   if (!options.is_enabled) {
     return <StatusBadge label="沒有啟用" tone="muted" />;
+  }
+  if (options.provider === "ollama") {
+    return <StatusBadge label="本地推理" tone="neutral" />;
   }
   return options.is_simulated ? (
     <StatusBadge label="離線" tone="neutral" />

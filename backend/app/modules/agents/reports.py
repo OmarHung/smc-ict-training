@@ -339,6 +339,15 @@ class DecisionReport(AgentReport):
     payload: DecisionPayload
 
 
+class SupportedDecisionIntent(_Strict):
+    """Wire format for an explicit proposal or abstention on an evidence-supported plan."""
+
+    action: Literal["LONG", "SHORT", "ABSTAIN"]
+    rationale: Text
+    evidence_ids: Refs
+    concerns: Texts
+
+
 class SingleAgentReport(AgentReport):
     role: Literal["single_agent"]
     payload: DecisionPayload

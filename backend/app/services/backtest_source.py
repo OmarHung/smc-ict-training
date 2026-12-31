@@ -190,13 +190,16 @@ def load_market_source(
     symbol: TradingSymbol,
     *,
     requires_bars_in_range: bool = True,
+    contract_override: ContractSpec | None = None,
 ) -> MarketSource:
     """讀取一個商品回測所需的全部資料；任何一個時間框架沒有資料就丟出 `BacktestSourceError`。
 
     `requires_bars_in_range`：Setup 所在的時間框架與撮合用的時間框架，在 `start` 之後必須有 K 線。
     回測一定要（否則整段範圍沒有東西可以算）；模擬交易剛開始時還沒有，所以不檢查。
     """
-    contract = contract_spec(symbol)
+    contract = contract_override or contract_spec(symbol)
+    if contract.symbol != symbol.symbol:
+        raise BacktestSourceError("指定的合約規格與行情商品不同")
     series: dict[Timeframe, Sequence[Bar]] = {}
     info: dict[Timeframe, SeriesInfo] = {}
     for timeframe in spec.data_timeframes:

@@ -498,6 +498,57 @@ curl -s -X POST -H "X-API-Key: $ADMIN_API_KEY" -H 'Content-Type: application/jso
 審查中斷或失敗時已完成的 Setup 會保留，用 `POST /agents/review-sets/{id}/retry` 接著做。
 沒有自動重試，因為重試會再花錢。審查與回測、同步共用同一批 worker，跑很久的審查會占用一個位置。
 
+#### 在 Windows 使用本地 Ollama
+
+用 [Ollama Windows 版](https://docs.ollama.com/windows) 啟動本地服務。可用 standalone 版在目前的終端執行 `ollama serve`。在啟動的終端設定 `OLLAMA_HOST=127.0.0.1:11434`、`OLLAMA_NO_CLOUD=1`、`OLLAMA_NUM_PARALLEL=1`、`OLLAMA_MAX_LOADED_MODELS=1` 與 `OLLAMA_MAX_QUEUE=1`。目前單卡驗收使用 [Qwen3.5 4B](https://ollama.com/library/qwen3.5:4b)。
+
+```powershell
+ollama pull qwen3.5:4b
+$api = 'http://127.0.0.1:11434'
+(Invoke-RestMethod "$api/api/version").version
+(Invoke-RestMethod "$api/api/tags").models |
+  Where-Object name -eq 'qwen3.5:4b' |
+  Select-Object name,digest,@{n='quantization';e={$_.details.quantization_level}}
+```
+
+在 `.env` 設定 `LLM_PROVIDER=ollama`、`LLM_MODEL=qwen3.5:4b`，並把查到的版本及完整 digest 分別填入 `OLLAMA_RUNTIME_VERSION` 與 `OLLAMA_MODEL_DIGEST`。直接執行 backend 時使用 `OLLAMA_BASE_URL=http://127.0.0.1:11434`。Docker Desktop 可用 `OLLAMA_BASE_URL=http://host.docker.internal:11434`，先確認容器能連到 Windows 主機的 API。更新程式時依一般流程重建並套用遷移，再從原有審查頁或 API 建立工作。
+
+工作會保存模型 digest 和推理設定。模型或 runtime 升級後，以新設定建立新工作。本地單 Agent 預設由 Tool Gateway 先查 Setup、風險預覽、同方向成熟歷史統計、已收盤行情、核准知識與成熟記憶。工具與證據依照 `as_of` 過濾。原始工具稽核照常保存。模型從使用者訊息收到有界摘錄，Ollama 接受輸入後記下結果 ID 與內容雜湊。
+
+`snapshot-v4` 預設只接受定性信心。程式把統計與風險數字連同來源 ID 存入 `run_context.verified_numbers`，並由工具數值產生正式報告的量化陳述。模型撰寫的統計陳述及含獨立數字的文字留在稽核原文，K 線週期名稱可保留在報告。觸發週期行情缺失、風險預覽未過、扣成本後的目標淨報酬風險比不為正、缺少候選統計工具結果，或同方向成熟歷史至少 30 筆成交且平均淨 R 不為正時，程式關卡會阻擋方向性提案。知識和記憶供模型解讀行情，交易許可由程式關卡判定。
+
+續跑舊工作時，可設定 `OLLAMA_REVIEW_EVIDENCE_VERSION=snapshot-v2` 以符合該工作的 profile，或用 `OLLAMA_REVIEW_EVIDENCE=false` 重現最初由模型呼叫工具的配置。由模型呼叫工具的流程使用 `OLLAMA_TOOL_ROUNDS`。
+
+本地多 Agent 預設使用 `OLLAMA_MULTI_AGENT_CONTEXT=bounded-v6`。各角色由 Tool Gateway 在權限內預取自己的資料。行情保留 Setup 觸發週期和下一個較高週期，每個週期至多兩根已收盤 K 線，另提供近期結構事件與必要的流動性層級。市場區域全表保留於工具稽核。單筆工具摘錄上限為 1,900 UTF-8 bytes，每份上游交接摘要上限為 780 UTF-8 bytes。若 Ollama 仍因 context 拒絕，該角色保留自己的工具輸入及上游角色狀態，縮短交接後再試一次。
+
+反證前先核對風險預覽與成熟統計。已確認缺少觸發週期行情時，程式記錄 WAIT。風險預覽不合格、目標淨報酬不為正，或成熟歷史平均淨 R 不為正時，程式依已核對的證據記錄 REJECT。未登記預測器時，由候選統計工具判定資料是否可用。零筆樣本記為資料不足；工具成功回報的假設性虧損仍是有效資料。必要工具失效時，中止審查並記錄錯誤。
+
+決策角色收到實際的必須條件、選配條件和時段篩選。候選仍有效、風險預覽通過、成熟成交樣本達工具門檻且淨 R 信賴區間下界為正時，模型可明確選擇提出符合 Setup 的方向或棄權。決策交接保留直接引用行情工具的反證警告，程式把原計畫識別碼、停損停利所屬的進場計畫與有效期限綁到模型明確提出的方向，再套用原風險關卡。其餘案例使用一般決策格式。續跑舊工作時，使用原本保存的 `bounded-v5` 至 `bounded-v2`，或 `native` profile。
+
+#### 單 GPU 排隊與復原
+
+- Windows 原生 worker、Docker worker 和訓練包裝器須連到同一個 Redis DB、使用同一個 `OLLAMA_GPU_SLOT`（預設 `gpu0`）及同一個 Ollama 實例。預設同時執行一份推理，最多 8 份等待，等待最長 60 秒並受原呼叫時限限制。Celery 中斷可取消等待，程序直接退出後票券會到期。需要受控排隊的工作由此入口送出。
+- 後端維護一個常駐模型，切換模型或 context 時先卸載，再用 `/api/ps` 確認。預設模型顯存預算 12,288 MiB。在能執行 `nvidia-smi` 的 worker 上，另檢查整張卡有至少 1,024 MiB 的保留量，並在冷載入前考量模型檔案大小。Docker worker 若沒有 NVIDIA 工具，只能檢查 Ollama 回報的常駐顯存。Context 超限直接記錄錯誤，避免靜默捨棄交易證據。 [Ollama 模型狀態](https://docs.ollama.com/api/ps) · [Ollama 載入與卸載](https://docs.ollama.com/faq)
+- OOM 發生時，卸載確認並仍有原本的呼叫時間，才允許同一輪以同樣的模型與參數重試一次。逾時或 worker 死亡會保留復原標記。如果能觀察到舊 runner，再確認卸載，才繼續受理。若是冷載入中斷而無法確認，先重啟專用 Ollama，並確認訓練程序已結束，再由主機執行 `uv run python -m scripts.local_gpu acknowledge-reset`。Redis 資料若被清空或還原，也先重啟專用 Ollama 並確認舊訓練結束後再接收新工作。
+- 訓練命令透過 `uv run python -m scripts.local_gpu train --timeout-seconds 14400 -- <Python 執行檔> <訓練參數>` 進入同一佇列。程式先取得租約並卸載 Ollama，再啟動命令。訓練應以前景程序執行並負責結束其子程序。已在執行的獨立訓練，需等它完成後再測單卡排程。
+
+在 `backend/` 執行下列 smoke。測試只使用隔離的測試資料庫與合成行情。選填 `OLLAMA_SMOKE_REPORT` 可將驗收報告匯出到既有的 git 忽略目錄。
+
+```powershell
+$api = 'http://127.0.0.1:11434'
+$env:PYTHONUTF8 = '1'
+$env:RUN_OLLAMA_SMOKE = '1'
+$env:OLLAMA_BASE_URL = $api
+$env:LLM_MODEL = 'qwen3.5:4b'
+$env:OLLAMA_RUNTIME_VERSION = (Invoke-RestMethod "$api/api/version").version
+$env:OLLAMA_MODEL_DIGEST = (
+  (Invoke-RestMethod "$api/api/tags").models | Where-Object name -eq $env:LLM_MODEL
+).digest
+$env:OLLAMA_SMOKE_REPORT = '../ml/experiments/local_llm/phase_2b_smoke.json'
+uv run pytest -q -s tests/integration/test_ollama_smoke.py
+uv run pytest -q tests/integration/test_gpu_queue.py tests/unit/test_ollama_gpu.py
+```
+
 ### 匯入與匯出 K 線檔案
 
 支援 CSV（含 TradingView 匯出）與 Parquet。目前只提供命令列工具，沒有上傳檔案的 API。

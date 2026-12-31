@@ -72,6 +72,7 @@ class ReviewSetOut(BaseModel):
 
 class ReviewSetDetailOut(ReviewSetOut):
     spec: dict[str, Any]
+    provider_profile: dict[str, Any] | None = None
     reviewed_count: int = Field(description="已經完成的 Setup 數量（執行中的進度）")
     prompt_digest: str | None
     knowledge_digest: str | None

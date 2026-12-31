@@ -10,6 +10,17 @@ def create_llm_provider(settings: Settings) -> LLMProvider:
         from app.adapters.llm.offline import OfflineProvider
 
         return OfflineProvider()
+    if settings.llm_provider == "ollama":
+        from app.adapters.llm.ollama_profile import ollama_profile
+        from app.adapters.llm.ollama_provider import OllamaProvider
+
+        return OllamaProvider(
+            base_url=settings.ollama_base_url,
+            model=settings.llm_model,
+            profile=ollama_profile(settings),
+            knowledge_cutoff=settings.llm_knowledge_cutoff,
+            gpu_settings=settings,
+        )
     if settings.llm_provider == "anthropic":
         key = settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else ""
         if not key.strip():
@@ -24,5 +35,5 @@ def create_llm_provider(settings: Settings) -> LLMProvider:
             knowledge_cutoff=settings.llm_knowledge_cutoff,
         )
     raise LLMNotConfiguredError(
-        "沒有啟用 LLM：請設定 LLM_PROVIDER（anthropic，或只供展示與測試的 offline）"
+        "沒有啟用 LLM：請設定 LLM_PROVIDER（anthropic、ollama，或只供展示與測試的 offline）"
     )

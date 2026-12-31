@@ -66,6 +66,7 @@ def create_evaluation(
         provider=identity.provider,
         model=identity.model,
         effort=identity.effort,
+        provider_profile=identity.profile,
         is_simulated=identity.is_simulated,
         suite_version=SUITE_VERSION,
         suite_digest=suite_digest(),

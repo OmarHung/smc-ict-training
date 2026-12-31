@@ -7,7 +7,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from hashlib import sha256
 from typing import Any
+
+REVIEW_EVIDENCE_VERSION = "snapshot-v4"
 
 
 class StopReason(StrEnum):
@@ -43,6 +46,17 @@ class ToolOutput:
     call_id: str
     content: str
     is_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewEvidence:
+    result_id: str | None
+    content: str
+    refs: tuple[str, ...] = ()
+
+    @property
+    def sha256(self) -> str:
+        return sha256(self.content.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +108,18 @@ class LLMRequest:
     tools: tuple[ToolSpec, ...] = ()
     response_schema: Mapping[str, Any] | None = None
     max_output_tokens: int = 16_000
+    report_context: Mapping[str, str] = field(default_factory=dict)
+    """由呼叫端固定的報告欄位，可供本地模型的輸出 grammar 使用。"""
+    evidence_ids: tuple[str, ...] | None = None
+    tool_result_ids: tuple[str, ...] | None = None
+    preferred_tool_order: tuple[str, ...] = ()
+    review_evidence: tuple[ReviewEvidence, ...] = ()
+    local_decisions: tuple[str, ...] = ()
+    """Allowed decisions for a prefetched review without a prediction tool."""
+    bounded_report: bool = False
+    typed_references: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    advisory_critic: bool = False
+    grounded_quantitative: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +131,8 @@ class LLMResponse:
     usage: Usage = field(default_factory=Usage)
     detail: str | None = None
     """沒有正常結束時的補充說明。"""
+    evidence_receipts: tuple[tuple[str, str], ...] = ()
+    """模型接受的輸入所包含的 (result_id, payload SHA-256)。"""
 
 
 @dataclass(frozen=True, slots=True)

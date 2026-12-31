@@ -76,6 +76,7 @@ class ReviewSet(Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     model: Mapped[str] = mapped_column(String(MODEL_NAME_LENGTH), nullable=False)
     effort: Mapped[str | None] = mapped_column(String(16))
+    provider_profile: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     # 離線 provider：不是 LLM，結果不可以當作 LLM 能力的證據
     is_simulated: Mapped[bool] = mapped_column(Boolean, nullable=False)
     # 使用者宣告的模型知識截止日；沒有宣告時不知道哪些行情是模型看過的

@@ -33,6 +33,8 @@ HARD_LIMIT_GRACE_SECONDS = SOFT_LIMIT_GRACE_SECONDS + 240
 
 
 def token_prices(settings: Settings) -> TokenPrices | None:
+    if settings.llm_provider == "ollama":
+        return None
     values = (
         settings.llm_price_input,
         settings.llm_price_output,

@@ -2,6 +2,7 @@
 
 > 建立於 2026-12-26，根據 [`V2_GAP_ANALYSIS.md`](V2_GAP_ANALYSIS.md)。
 > 進度見 [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md)；長期 Roadmap 見 [`DEVELOPMENT_ROADMAP.md`](DEVELOPMENT_ROADMAP.md)。
+> RTX 5070 Ti 本地推理、訓練與後續階段的功能驗收見 [本地 AI 升級計畫](V2_LOCAL_AI_PLAN.md)。
 
 ## 1. 不變的事
 
@@ -84,6 +85,22 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 7b 後來改成**旁觀**：原本的設計是在 tick 內讓 LLM 過濾進場，但還沒有證據顯示 LLM 有幫助，而且會讓正在驗收的帳戶
 依賴 LLM。旁觀得到同樣的證據（判斷在結果出現之前就存下來），帳戶完全不變。有證據之後再決定要不要讓 LLM 參與進場。
 
+### 4.1 RTX 5070 Ti 的後續交付順序
+
+沿用上表編號。2a、2b、10a 是已開發模組的增量交付，完成後沿用現有 API、重播和旁觀。
+
+| 順序 | 遷移階段 | 新增交付與驗收 |
+|---|---|---|
+| 1 | 2a 本地 Provider | Ollama adapter 與固定模型識別。從既有 LLM 介面跑通兩輪工具與有效報告，保留 cloud／offline 的相容性。 |
+| 2 | 2b GPU 管理 | 同時只載入一個模型並處理一個 GPU 推理請求。驗收佇列、context、載入與卸載、OOM 復原、推理與訓練互斥，以及多 worker 的重啟。 |
+| 3 | 10a 本地評估 | 版本化候選實測，依行為門檻和 VRAM、延遲選擇 profile。先同條件比單 Agent／多 Agent，再測使用成本。 |
+| 4 | 7b、8–9 | 本地旁觀、RAG／Memory 消融與核准反思。驗證到期與帳本一致性，累積 forward 資料。 |
+| 5 | 11 與 15 草案 | 訓練資料匯出及時序／授權檢查，並行驗證 Agent 研究草案。正式研究由既有 DSL 與註冊服務控管開發資料和預算。 |
+| 6 | 12 | 獨立環境做 QLoRA 小模型 smoke，量測 7–9B 至 12–14B，驗證 optimizer step、存檔／恢復及 Base／adapter 對照。 |
+| 7 | 13、14、15、16 | 依 QLoRA 與既有評估結果推進 DPO、蒸餾、受限研究執行與模型生命週期。小規模 RL 保留為獨立研究。 |
+
+實作指令見 [Coding Agent 增量升級 Prompt](V2_LOCAL_AI_CODING_AGENT_PROMPT.md)。對應原始 V2 規格的 P7、P9–P14。
+
 ## 5. 資料庫遷移（`0008`）
 
 | 動作 | 內容 | 對既有資料的影響 |
@@ -123,6 +140,10 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 ### `0014`（階段 16 的型態準度）
 
 `pattern_health_results`：一張新的表，不碰既有的資料，沒有外鍵。`downgrade` 直接刪除；內容可以由行情重新計算。
+
+### `0015`（階段 2a 的本地 Provider）
+
+在 `llm_review_sets`、`llm_evaluations`、`memory_reflections` 新增可為 NULL 的 `provider_profile`。Ollama 工作保存模型 digest、runtime 與推理設定。已有這類紀錄時，降版會停下以保留其可追溯性。停用本地推理可以直接調整 `LLM_PROVIDER`。
 
 ## 6. 回復
 
