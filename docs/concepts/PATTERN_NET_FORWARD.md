@@ -65,5 +65,7 @@ $env:PYTHONUTF8 = "1"
 ..\ml\.venv\Scripts\python.exe -m scripts.forward_pattern_net status
 ```
 
+2027-01-01 起由每週一的 Windows 排程自動執行 `update`（`scripts/run-model-drift.ps1`），規則沒有改變。
+
 模型與帳本在 `ml/experiments/pattern_net_forward/1.0.0/`，新行情在 `data/raw/pattern_forward/`，都不會提交到 git。
 **模型或 `manifest.json` 遺失就無法接著計算**，請備份。
