@@ -3,9 +3,11 @@ import { z } from "zod";
 import type { PageMeta } from "@/lib/pagination";
 import {
   alertPageMetaSchema,
+  modelDriftReportSchema,
   monitoringAlertSchema,
   monitoringOverviewSchema,
   patternHealthSchema,
+  type ModelDriftReport,
   type MonitoringAlert,
   type MonitoringOverview,
   type PatternHealth,
@@ -26,6 +28,11 @@ export function getMonitoring(signal?: AbortSignal): Promise<MonitoringOverview>
 /** 每種型態最近兩年還準不準；還沒有算過時是空的。 */
 export function getPatternHealth(signal?: AbortSignal): Promise<PatternHealth[]> {
   return apiRequest(`${MONITORING_PATH}/patterns`, z.array(patternHealthSchema), { signal });
+}
+
+/** 固定的模型最近的輸入與分數有沒有改變；還沒有算過時是 null。 */
+export function getModelDrift(signal?: AbortSignal): Promise<ModelDriftReport | null> {
+  return apiRequest(`${MONITORING_PATH}/models`, modelDriftReportSchema.nullable(), { signal });
 }
 
 export function getResolvedAlerts(

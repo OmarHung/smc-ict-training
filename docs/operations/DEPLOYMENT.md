@@ -457,6 +457,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
 | `strategy_performance` | 滿 `MONITORING_REVIEW_TRADES` 筆（預設 40）時，前幾筆的平均 R 不是正的；滿 20 筆之後虧損大到不太像運氣；回撤超過策略上限的一半，或風控已停止進場 |
 | `observations` | 進行中帳戶的 LLM 旁觀失敗（提醒保留 7 天） |
 | `pattern_health` | 型態最近兩年的命中率明顯低於當初（低 2.9 個標準誤以上）；或每週的計算超過 11 天沒有更新 |
+| `model_drift` | 固定的模型最近的輸入或分數和訓練期明顯不同；模型檔的內容改變；每週的計算超過 11 天沒有更新 |
 
 - 問題消失時警示自動結案；再發生是新的一筆。按「看過了」只是不再計入數量，問題還在時警示會留著。
 - **監控自己停了**（worker 或 scheduler 沒有在跑）時沒有人能送出通知：`is_stale` 變成 true，頁面與狀態列會顯示「監控已停止」。
@@ -464,6 +465,18 @@ curl -X POST http://127.0.0.1:8000/api/v1/paper-trading/stop \
 - 電腦睡眠或服務重啟之後的第一輪不提醒「落後」：模擬交易也剛恢復，正在補資料。
 - 主動通知（選用）：在 `.env` 設定 `ALERT_WEBHOOK_URL`（Slack 或 Discord 的 incoming webhook），`docker compose up -d` 之後
   到「監控」頁按「送出測試通知」。網址是憑證，不會出現在 API、畫面與日誌裡。每個問題通知一次、恢復時再通知一次；送不出去下一輪再試。
+
+**模型漂移**由主機上的腳本每週計算（模型檔在主機上），規則見 [`MODEL_DRIFT.md`](../concepts/MODEL_DRIFT.md)。
+在 Windows 以 PowerShell 於專案根目錄登錄每週一上午 9 點的排程；錯過時開機後會補跑：
+
+```powershell
+$script = (Resolve-Path scripts/run-model-drift.ps1).Path
+$action = New-ScheduledTaskAction -Execute powershell.exe -WorkingDirectory (Get-Location).Path `
+  -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`""
+$trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At 9:00
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+Register-ScheduledTask -TaskName 'SMC-ICT model drift' -Action $action -Trigger $trigger -Settings $settings
+```
 
 **型態準度**每週一 00:00 UTC 之後計算一次（排程每小時看一次，行情到齊才算，約半分鐘），標準與限制見
 [`PATTERN_VALIDATION.md`](../concepts/PATTERN_VALIDATION.md)「型態準度監控」。它需要研究資料的檔案（見下一節），

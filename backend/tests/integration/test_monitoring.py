@@ -5,6 +5,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,7 +29,9 @@ from app.models import (
     TradingPosition,
 )
 from app.modules.monitoring.findings import CheckName
+from app.schemas.model_drift import ModelDriftReport
 from app.services import monitoring_api, monitoring_run
+from app.services.model_drift import save_report
 from app.services.monitoring_notify import MAX_PER_RUN, NotificationError, notify, send_text
 from app.services.monitoring_run import run_monitoring
 from app.workers import monitoring_tasks
@@ -40,6 +43,33 @@ pytestmark = pytest.mark.integration
 ADMIN = {"X-API-Key": TEST_ADMIN_KEY}
 MONITORING = "/api/v1/monitoring"
 SECRET_URL = "https://hooks.example.com/services/top-secret"
+
+
+@pytest.fixture(autouse=True)
+def no_drift_reports(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """不讀這台電腦上真正的模型漂移結果。"""
+    monkeypatch.setattr(settings, "ml_dir", tmp_path / "none")
+
+
+def drift_report(as_of: datetime, status: str) -> ModelDriftReport:
+    drifted = status == "drifted"
+    part = {"status": "stable", "score": 1.0, "limit": 2.0, "changed": [], "psi": {}}
+    changes = {"status": status, "score": 3.0, "changed": ["atr_pct"]} if drifted else {}
+    model = {
+        "key": "ob",
+        "name": "OB",
+        "window_start": as_of,
+        "sample_count": 120,
+        "min_samples": 100,
+        "outside_count": 0,
+        "problems": [],
+        "inputs": {**part, **changes},
+        "outputs": part,
+        "performance": None,
+    }
+    return ModelDriftReport.model_validate(
+        {"policy_version": "1.0.0", "as_of": as_of, "computed_at": as_of, "models": [model]}
+    )
 
 
 def active(session: Session) -> dict[str, MonitoringAlert]:
@@ -295,6 +325,40 @@ class TestNotify:
         assert notify(db_session, with_webhook(settings), client=client) == MAX_PER_RUN
         with pytest.raises(NotificationError, match="沒有設定"):
             send_text(settings, "x")
+
+
+class TestModelDrift:
+    def test_alerts_open_and_resolve_with_the_weekly_report(
+        self, db_session: Session, settings: Settings, tmp_path: Path
+    ) -> None:
+        local = settings.model_copy(update={"ml_dir": tmp_path})
+        now = datetime(2026, 12, 29, tzinfo=UTC)
+        week = datetime(2026, 12, 28, tzinfo=UTC)
+        save_report(tmp_path, drift_report(week, "drifted"))
+        run_monitoring(db_session, local, now=now)
+        assert set(active(db_session)) == {"model_input_drift:OB"}
+
+        save_report(tmp_path, drift_report(week + timedelta(days=7), "stable"))
+        run_monitoring(db_session, local, now=now + timedelta(days=7))
+        assert active(db_session) == {}
+
+    def test_an_unreadable_report_is_a_failed_check(
+        self, db_session: Session, settings: Settings, tmp_path: Path
+    ) -> None:
+        path = save_report(tmp_path, drift_report(datetime(2026, 12, 28, tzinfo=UTC), "stable"))
+        path.write_text("{", encoding="utf-8")
+        local = settings.model_copy(update={"ml_dir": tmp_path})
+        assert run_monitoring(db_session, local)["model_drift"] == "error"
+
+    async def test_api_returns_the_latest_report(
+        self, api_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        report = drift_report(datetime(2026, 12, 28, tzinfo=UTC), "stable")
+        monkeypatch.setattr(monitoring_api, "latest_report", lambda _: report)
+        data = (await api_client.get(f"{MONITORING}/models")).json()["data"]
+        assert data["models"][0]["inputs"]["status"] == "stable"
+        monkeypatch.setattr(monitoring_api, "latest_report", lambda _: None)
+        assert (await api_client.get(f"{MONITORING}/models")).json()["data"] is None
 
 
 class TestApi:

@@ -1,6 +1,7 @@
 import type { ResourceView } from "@/lib/resourceView";
 import type { StatusPresentation } from "@/lib/status";
 import type {
+  DriftPart,
   MonitoringAlert,
   MonitoringCheck,
   MonitoringOverview,
@@ -15,6 +16,7 @@ const CHECKS: Readonly<Record<string, { label: string; subject: string }>> = {
   strategy_performance: { label: "策略表現有沒有變差", subject: "個帳戶" },
   observations: { label: "LLM 旁觀有沒有失敗", subject: "份旁觀" },
   pattern_health: { label: "型態有沒有變得不準", subject: "種型態" },
+  model_drift: { label: "模型的輸入與分數有沒有改變", subject: "個模型" },
 };
 
 /** 後端新增、這裡還不認得的檢查原樣顯示代碼。 */
@@ -53,6 +55,13 @@ export const HEALTH_PRESENTATION: Record<PatternHealth["status"], StatusPresenta
   unclear: { label: "看不出來", tone: "neutral" },
   worse: { label: "明顯變差", tone: "warning" },
   insufficient: { label: "樣本不足", tone: "muted" },
+};
+
+export const DRIFT_PRESENTATION: Record<DriftPart["status"], StatusPresentation> = {
+  stable: { label: "沒有明顯改變", tone: "neutral" },
+  drifted: { label: "明顯不同", tone: "warning" },
+  insufficient: { label: "資料不足", tone: "muted" },
+  not_checked: { label: "沒有檢查", tone: "warning" },
 };
 
 /** 去哪裡處理這個警示；沒有對應的頁面時是 null。 */

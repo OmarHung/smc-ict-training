@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, NotFoundError
 from app.models import MonitoringAlert, MonitoringCheck
 from app.modules.monitoring.pattern_health import baseline_of
+from app.schemas.model_drift import ModelDriftReport
 from app.schemas.monitoring import (
     MonitoringAlertOut,
     MonitoringCheckOut,
@@ -18,6 +19,7 @@ from app.schemas.monitoring import (
     PatternHealthOut,
 )
 from app.services.audit import record_audit
+from app.services.model_drift import latest_report
 from app.services.monitoring_checks import CHECKS
 from app.services.monitoring_notify import TEST_TEXT, NotificationError, send_text
 from app.services.monitoring_run import stale_after
@@ -69,6 +71,11 @@ async def list_pattern_health(db: AsyncSession) -> list[PatternHealthOut]:
             )
         )
     return found
+
+
+async def get_model_drift(settings: Settings) -> ModelDriftReport | None:
+    """最近一週的模型漂移；還沒有算過時是空的。"""
+    return await asyncio.to_thread(latest_report, settings.ml_dir)
 
 
 async def list_resolved(

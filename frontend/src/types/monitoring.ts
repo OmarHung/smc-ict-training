@@ -56,6 +56,34 @@ export const patternHealthSchema = z.object({
   z_score: z.number().nullable(),
 });
 
+/** 輸入或分數和訓練期的比較；score 超過 limit 就是明顯不同。 */
+const driftPartSchema = z.object({
+  status: z.enum(["stable", "drifted", "insufficient", "not_checked"]),
+  score: z.number().nullable(),
+  limit: z.number().nullable(),
+  changed: z.array(z.string()),
+});
+
+export const modelDriftSchema = z.object({
+  key: z.string(),
+  name: z.string(),
+  window_start: z.string(),
+  sample_count: z.number().int(),
+  min_samples: z.number().int(),
+  outside_count: z.number().int(),
+  problems: z.array(z.string()),
+  inputs: driftPartSchema,
+  outputs: driftPartSchema,
+  performance: z
+    .object({ trades: z.number().int(), total_r: z.number(), decision: z.string().nullable() })
+    .nullable(),
+});
+
+export const modelDriftReportSchema = z.object({
+  as_of: z.string(),
+  models: z.array(modelDriftSchema),
+});
+
 export const alertPageMetaSchema = z.object({
   total: z.number().int(),
   limit: z.number().int(),
@@ -65,4 +93,7 @@ export const alertPageMetaSchema = z.object({
 export type MonitoringCheck = z.infer<typeof monitoringCheckSchema>;
 export type MonitoringAlert = z.infer<typeof monitoringAlertSchema>;
 export type PatternHealth = z.infer<typeof patternHealthSchema>;
+export type DriftPart = z.infer<typeof driftPartSchema>;
+export type ModelDrift = z.infer<typeof modelDriftSchema>;
+export type ModelDriftReport = z.infer<typeof modelDriftReportSchema>;
 export type MonitoringOverview = z.infer<typeof monitoringOverviewSchema>;

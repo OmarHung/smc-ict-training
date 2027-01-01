@@ -10,12 +10,18 @@ import type { PageMeta } from "@/lib/pagination";
 import type { ApiResult } from "@/services/apiClient";
 import {
   acknowledgeAlert,
+  getModelDrift,
   getMonitoring,
   getPatternHealth,
   getResolvedAlerts,
   sendTestNotification,
 } from "@/services/monitoringApi";
-import type { MonitoringAlert, MonitoringOverview, PatternHealth } from "@/types/monitoring";
+import type {
+  ModelDriftReport,
+  MonitoringAlert,
+  MonitoringOverview,
+  PatternHealth,
+} from "@/types/monitoring";
 
 import { useCommand } from "./useAgents";
 
@@ -23,6 +29,7 @@ export const MONITORING_QUERY_KEYS = {
   all: ["monitoring"],
   overview: ["monitoring", "overview"],
   patterns: ["monitoring", "patterns"],
+  models: ["monitoring", "models"],
   resolved: (offset: number) => ["monitoring", "resolved", offset],
 } as const;
 
@@ -44,6 +51,15 @@ export function usePatternHealth(): UseQueryResult<PatternHealth[]> {
   return useQuery({
     queryKey: MONITORING_QUERY_KEYS.patterns,
     queryFn: ({ signal }) => getPatternHealth(signal),
+    retry: false,
+  });
+}
+
+/** 每週才更新一次，不需要定時重新讀取。 */
+export function useModelDrift(): UseQueryResult<ModelDriftReport | null> {
+  return useQuery({
+    queryKey: MONITORING_QUERY_KEYS.models,
+    queryFn: ({ signal }) => getModelDrift(signal),
     retry: false,
   });
 }

@@ -831,7 +831,7 @@ V2 的六張表已由 migration 0008 建立：`knowledge_sources`、`knowledge_c
 
 | 分組 | 資料表 | 階段 |
 |---|---|---|
-| Monitoring | `model_monitoring`（模型漂移，尚未建立；`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
+| Monitoring | 模型漂移沒有建立資料表，每週的結果是 `ml/experiments/model_drift/` 的檔案（`system_events`、`audit_logs`、`data_quality_reports` 已在前面階段建立） | 8 |
 
 設計準則：
 
@@ -931,4 +931,4 @@ Setup 的 `evidence` 記錄它是由哪些結構事件組成的（事件的時�
   （各帳戶的結果與花費的時間）在 worker 的日誌裡。
 - 監控與警示（V2 階段 16）：排程請 worker 檢查進行中的模擬交易、它們用到的行情、策略表現與旁觀，有問題時建立警示，可選擇送到 Slack 或 Discord。
 - 型態準度（V2 階段 16）：每週比較型態最近兩年與當初的命中率，明顯變差時建立警示。只提醒，不改變規則或策略。
-- **尚未實作**：沒有帳戶在用的行情的告警、模型漂移的監控、Grafana 儀表板（Phase 8）。
+- **尚未實作**：沒有帳戶在用的行情的告警、Grafana 儀表板（Phase 8）。

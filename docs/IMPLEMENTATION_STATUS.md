@@ -20,7 +20,7 @@
 | 10 | LLM 評估 | ✅ | 檢索測驗、行為題庫、消融開關、成對比較完成；真正的 LLM（單一 Agent）題庫合格，**交易面有沒有幫助還沒有證據**（[`LLM_EVALUATION.md`](training/LLM_EVALUATION.md)） |
 | 10a | 本地模型成對評估 | ✅ | `snapshot-v4` 的 9B 單 Agent 通過，4B 未達應提案門檻。9B 的 `bounded-v6` 多 Agent 通過原 36 筆快照的行為門檻。結果見 [評估紀錄](training/LLM_EVALUATION.md) |
 | 7b | LLM 旁觀模擬交易 | 🟡 | 9B 多 Agent 已用隔離模擬重播存下首筆 WAIT，帳本與重查結果已核對。部署後已啟動 OKX BTC／ETH 旁觀，等待開始後首個合格 Setup |
-| 16 | Continuous Learning | 🟡 | **只完成監控與警示**（模擬交易、行情、策略表現、旁觀）**與型態效果衰退的偵測**；模型漂移、重新訓練、champion / challenger 與回復都還沒有 |
+| 16 | Continuous Learning | 🟡 | **只完成監控與警示**（模擬交易、行情、策略表現、旁觀）、**型態效果衰退的偵測與模型漂移的偵測**（[`MODEL_DRIFT.md`](concepts/MODEL_DRIFT.md)）；重新訓練、champion / challenger 與回復都還沒有 |
 | 15 | Research Lab | 🟡 | 條件語言、事先登記、嘗試次數上限、封存資料與頁面完成；**還沒有由 LLM 提出假設**，封存資料還沒有打開 |
 | — | 看 K 線的神經網路 | 🟡 | 1.0.0 已正式訓練一次：1H 簡單模型就夠，不採用神經網路；**4H 是候選，還沒有用新資料驗證**，沒有用在任何策略（[`PATTERN_NET.md`](concepts/PATTERN_NET.md)）。扣成本後的檢查也已執行一次：高分交易 +0.117R（+0.006～+0.222），四項標準都符合，**但用的是同一段看過的行情，不代表能獲利**（[`PATTERN_NET_TRADE.md`](concepts/PATTERN_NET_TRADE.md)） |
 | 11、14 | 其餘階段 | ⬜ | 見遷移計畫 |
@@ -243,6 +243,12 @@ BTC-USDT-SWAP 在 2026-09-17～11-01 已有結果的 Setup，扣除成本後的�
 - 本機 PostgreSQL 先備份，再由 `0014` 升至 `0015`，三張表新增可空的 `provider_profile`。遷移前後的既有資料筆數已核對。重建 Web 與 worker，啟用固定 digest 的 Qwen3.5 9B Q4_K_M、Ollama 0.40.26、8,192 context 與 `bounded-v6`。Web readiness 及 Docker worker 到主機 Ollama 的連線已驗證。
 - 以真實 9B 在隔離 PostgreSQL 上重播合成模擬行情。八個角色完成並存下 `WAIT`，使用 27,107 個輸入與 4,877 個輸出 token，旁觀前後帳本相同、重查無重複紀錄。這筆是旁觀流程驗收。執行方式見 [LLM 旁觀模擬交易](training/LLM_EVALUATION.md#4-旁觀模擬交易)。
 - 部署後透過 API 建立 OKX BTC／ETH 永續純規則模擬帳戶及正式的 9B 旁觀，旁觀上限設為 1 個 Setup。Celery 排程已啟用。建立時尚未出現開始之後的合格訊號。
+
+### 模型漂移偵測（2027-01-01）
+
+- 每週比較 1H OB、15m FVG 篩選模型與 4H 神經網路的輸入、分數和訓練期。門檻在看結果之前只用訓練期資料校準，寫定後沒有修改。重算的特徵和訓練時存下的一致（OB 168／168、FVG 49／49）。
+- 第一次結果沒有警示。4H 神經網路在模型固定之後的樣本還不夠，目前不判斷。對波動特徵不敏感。規則與限制見 [`MODEL_DRIFT.md`](concepts/MODEL_DRIFT.md)。
+- 後端 4,297 個測試通過、涵蓋率 96%，前端 3,525 個通過。在 Windows 上另有 1 個失敗與 4 個錯誤，都是原有的平台問題：巢狀 3,000 層的請求回 400 而不是 422（未修改的程式也一樣），以及沒有 `SIGALRM`。
 
 ## 進入下一階段之前
 

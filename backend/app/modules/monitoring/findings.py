@@ -19,6 +19,7 @@ class CheckName(StrEnum):
     STRATEGY_PERFORMANCE = "strategy_performance"
     OBSERVATIONS = "observations"
     PATTERN_HEALTH = "pattern_health"
+    MODEL_DRIFT = "model_drift"
 
 
 @dataclass(frozen=True, slots=True)

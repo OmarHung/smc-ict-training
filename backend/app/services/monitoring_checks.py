@@ -28,6 +28,7 @@ from app.modules.monitoring.performance import drawdown_finding, result_finding
 from app.modules.paper_trading.strategy import session_spec
 from app.repositories.market_data import candle_presence_stmt, find_symbol
 from app.repositories.trading import ACTIVE_STATUSES
+from app.services.model_drift import latest_report, report_findings
 from app.services.paper_feed import feed_state
 from app.services.paper_sessions import PaperStatus
 from app.services.pattern_health import latest_results
@@ -206,10 +207,19 @@ def check_pattern_health(session: Session, settings: Settings, now: datetime) ->
     return CheckResult(len(rows), [*findings, stale] if stale else findings)
 
 
+def check_model_drift(session: Session, settings: Settings, now: datetime) -> CheckResult:
+    """每週由主機上的腳本算好的模型漂移，這裡只讀結果。還沒有結果時沒有要檢查的。"""
+    report = latest_report(settings.ml_dir)
+    if report is None:
+        return CheckResult(0, [])
+    return CheckResult(len(report.models), report_findings(report, now))
+
+
 CHECKS: Mapping[CheckName, Check] = {
     CheckName.PAPER_ACCOUNTS: check_accounts,
     CheckName.MARKET_FEED: check_market_feed,
     CheckName.STRATEGY_PERFORMANCE: check_performance,
     CheckName.OBSERVATIONS: check_observations,
     CheckName.PATTERN_HEALTH: check_pattern_health,
+    CheckName.MODEL_DRIFT: check_model_drift,
 }

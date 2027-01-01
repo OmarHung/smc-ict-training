@@ -10,6 +10,7 @@ import type { MonitoringOverview } from "@/types/monitoring";
 
 import { ActiveAlerts } from "./ActiveAlerts";
 import { ChecksList } from "./ChecksList";
+import { ModelDriftCard } from "./ModelDriftCard";
 import { NotificationsCard } from "./NotificationsCard";
 import { PatternHealthCard } from "./PatternHealthCard";
 import { ResolvedAlerts } from "./ResolvedAlerts";
@@ -56,6 +57,7 @@ export function MonitoringDashboard() {
             {(data) => <ActiveAlerts overview={data} />}
           </ResourceCard>
           <PatternHealthCard />
+          <ModelDriftCard />
           <ResolvedAlerts />
         </div>
         <div className="flex min-w-0 flex-col gap-gutter xl:col-span-5">

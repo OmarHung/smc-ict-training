@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.api.v1.params import AppSettings, Db
 from app.core.security import require_admin
 from app.schemas.common import ApiResponse, ok
+from app.schemas.model_drift import ModelDriftReport
 from app.schemas.monitoring import (
     MonitoringAlertOut,
     MonitoringOverviewOut,
@@ -45,6 +46,16 @@ async def get_monitoring(db: Db, settings: AppSettings) -> ApiResponse[Monitorin
 async def get_pattern_health(db: Db) -> ApiResponse[list[PatternHealthOut]]:
     """最近兩年比隨機好多少，以及和當初相比有沒有明顯變差。每週更新。"""
     return ok(await monitoring_api.list_pattern_health(db))
+
+
+@router.get(
+    "/models",
+    response_model=ApiResponse[ModelDriftReport | None],
+    summary="模型的輸入與輸出有沒有漂移",
+)
+async def get_model_drift(settings: AppSettings) -> ApiResponse[ModelDriftReport | None]:
+    """固定的模型最近的輸入、分數和訓練期相比。每週更新；還沒有算過時 `data` 是空值。"""
+    return ok(await monitoring_api.get_model_drift(settings))
 
 
 @router.get(

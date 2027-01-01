@@ -75,6 +75,7 @@ function renderDashboard(overview: object, routes: Record<string, StubResponse> 
     [PATH]: successResponse(overview),
     [resolvedPath(0)]: page([], 0),
     [`${PATH}/patterns`]: successResponse([]),
+    [`${PATH}/models`]: successResponse(null),
     ...routes,
   });
   renderWithProviders(<MonitoringDashboard />);
@@ -197,6 +198,57 @@ describe("monitoringLabels", () => {
       "2 個問題",
     );
     expect(describeCheck("new_check")).toBe("new_check");
+  });
+});
+
+describe("ModelDriftCard", () => {
+  const PART = { status: "stable", score: 0.4, limit: 2.85, changed: [] as string[] };
+  const MODEL = {
+    key: "ob_retest_1h",
+    name: "1H OB 篩選",
+    window_start: "2026-06-29T00:00:00Z",
+    sample_count: 124,
+    min_samples: 100,
+    outside_count: 3,
+    problems: [] as string[],
+    inputs: { ...PART, status: "drifted", score: 3.1, changed: ["atr_pct"] },
+    outputs: PART,
+    performance: { trades: 2, total_r: -1.25, decision: null },
+  };
+  const models = (data: object[]) => ({
+    [`${PATH}/models`]: successResponse({ as_of: "2026-12-28T00:00:00Z", models: data }),
+  });
+
+  test("keeps the inputs and the scores apart", async () => {
+    renderDashboard(OVERVIEW, models([MODEL]));
+
+    const list = within(await screen.findByRole("list", { name: "模型漂移" }));
+    expect(list.getByText("明顯不同")).toBeTruthy();
+    expect(list.getByText("沒有明顯改變")).toBeTruthy();
+    expect(list.getByText("atr_pct")).toBeTruthy();
+    expect(list.getByText("2 筆，累計 -1.25R")).toBeTruthy();
+    expect(screen.getByText(/不代表模型失效/)).toBeTruthy();
+  });
+
+  test("shows broken model files and models without enough data", async () => {
+    const unknown = { ...PART, status: "not_checked", score: null, limit: null };
+    const waiting = { ...PART, status: "insufficient", score: null };
+    renderDashboard(
+      OVERVIEW,
+      models([
+        { ...MODEL, problems: ["fill.txt 的內容和固定時不同"], inputs: unknown, outputs: unknown },
+        { ...MODEL, key: "net", inputs: waiting, outputs: waiting, performance: null },
+      ]),
+    );
+
+    expect(await screen.findByText("fill.txt 的內容和固定時不同")).toBeTruthy();
+    expect(screen.getAllByText("沒有檢查")).toHaveLength(2);
+    expect(screen.getAllByText("資料不足")).toHaveLength(2);
+  });
+
+  test("says so when nothing has been calculated yet", async () => {
+    renderDashboard(OVERVIEW);
+    expect(await screen.findByText(/還沒有算過模型漂移/)).toBeTruthy();
   });
 });
 
