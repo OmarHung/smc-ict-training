@@ -10,6 +10,8 @@ function child(base: string, id: string): string {
 }
 
 export const observationHref = (id: string) => child(OBSERVATIONS_HREF, id);
+export const observationStartHref = (accountId: string) =>
+  `${OBSERVATIONS_HREF}?account=${encodeURIComponent(accountId)}#start-observation`;
 export const reviewHref = (id: string) => child(REVIEWS_HREF, id);
 export const evaluationHref = (id: string) => child(EVALUATIONS_HREF, id);
 export const agentRunHref = (id: string) => child("/agents/runs", id);

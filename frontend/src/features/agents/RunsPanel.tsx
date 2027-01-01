@@ -62,10 +62,16 @@ type RunsPanelProps = {
   /** 目前的狀態：還在進行時自動更新。 */
   status: string;
   emptyMessage: string;
+  title?: string;
 };
 
 /** 每個 Setup 的結論；點「查看」看每個角色的完整報告。 */
-export function RunsPanel({ reviewSetId, status, emptyMessage }: RunsPanelProps) {
+export function RunsPanel({
+  reviewSetId,
+  status,
+  emptyMessage,
+  title = "每個 Setup 的結論",
+}: RunsPanelProps) {
   const [outcome, setOutcome] = useState("");
   const [offset, setOffset] = useState(0);
   const runQuery: RunQuery = {
@@ -83,7 +89,7 @@ export function RunsPanel({ reviewSetId, status, emptyMessage }: RunsPanelProps)
     <ResourceCard
       errorTitle="無法取得每個 Setup 的結論"
       onRetry={() => void query.refetch()}
-      title="每個 Setup 的結論"
+      title={title}
       view={toResourceView(query, "keep")}
     >
       {(runs) => (
@@ -101,7 +107,7 @@ export function RunsPanel({ reviewSetId, status, emptyMessage }: RunsPanelProps)
             columns={RUN_COLUMNS}
             emptyMessage={outcome === "" ? emptyMessage : "沒有這種結論的 Setup。"}
             getRowKey={(run) => run.id}
-            label="每個 Setup 的結論"
+            label={title}
             minWidthClass="min-w-180"
             rows={runs === null ? null : runs.slice(0, PAGE_SIZE)}
             skeletonRowCount={SKELETON_ROW_COUNT}

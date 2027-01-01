@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { AGENT_PATHS, RAW_OBSERVATION } from "@/test/agentFixtures";
 import { HEALTH_REPORT, SYSTEM_INFO } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/renderWithProviders";
 import {
@@ -19,11 +20,13 @@ import { OverviewDashboard } from "./OverviewDashboard";
 const ONLINE = {
   [HEALTH_PATH]: successResponse(HEALTH_REPORT),
   [SYSTEM_INFO_PATH]: successResponse(SYSTEM_INFO),
+  [AGENT_PATHS.observations]: successResponse([]),
 };
 
 const OFFLINE = {
   [HEALTH_PATH]: BACKEND_UNREACHABLE_RESPONSE,
   [SYSTEM_INFO_PATH]: BACKEND_UNREACHABLE_RESPONSE,
+  [AGENT_PATHS.observations]: BACKEND_UNREACHABLE_RESPONSE,
 };
 
 function region(name: string): HTMLElement {
@@ -64,7 +67,19 @@ describe("OverviewDashboard", () => {
     await screen.findByText("4 個元件中有 1 個異常：worker。");
 
     const paths = fetchMock.mock.calls.map(([input]) => input);
-    expect(new Set(paths)).toEqual(new Set([HEALTH_PATH, SYSTEM_INFO_PATH]));
+    expect(new Set(paths)).toEqual(new Set([HEALTH_PATH, SYSTEM_INFO_PATH, AGENT_PATHS.observations]));
+  });
+
+  test("links straight to a running observation and shows when it awaits the first signal", async () => {
+    stubBackend({
+      ...ONLINE,
+      [AGENT_PATHS.observations]: successResponse([{ ...RAW_OBSERVATION, setup_count: null }]),
+    });
+    renderWithProviders(<OverviewDashboard />);
+
+    const link = await screen.findByRole("link", { name: "查看目前的 AI 旁觀" });
+    expect(link.getAttribute("href")).toBe(`/agents/observations/${RAW_OBSERVATION.id}`);
+    expect(screen.getByText("正在等待第一個符合策略的訊號。")).toBeTruthy();
   });
 
   test("shows the report the backend sends with a 503 when the system is down", async () => {

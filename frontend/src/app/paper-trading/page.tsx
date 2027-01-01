@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import { PaperTradingDashboard } from "@/features/paperTrading/PaperTradingDashboard";
 
@@ -7,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function PaperTradingPage() {
-  return <PaperTradingDashboard />;
+  return (
+    <Suspense fallback={<p role="status">正在讀取模擬交易帳戶…</p>}>
+      <PaperTradingDashboard />
+    </Suspense>
+  );
 }

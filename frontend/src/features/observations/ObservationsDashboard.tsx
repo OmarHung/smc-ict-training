@@ -1,9 +1,14 @@
 "use client";
 
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+
 import { DataTable, type DataTableColumn } from "@/components/DataTable";
+import { LINK_CLASSES } from "@/components/linkClasses";
 import { PageHeader } from "@/components/PageHeader";
 import { RefreshButton } from "@/components/RefreshButton";
 import { ResourceCard } from "@/components/ResourceCard";
+import { Section } from "@/components/SectionNav";
 import { StatusBadge } from "@/components/StatusBadge";
 import { describePipeline } from "@/features/agents/agentLabels";
 import { figureColumn, NameCell, renderFailure, timeColumn } from "@/features/agents/cells";
@@ -41,10 +46,30 @@ const COLUMNS: readonly DataTableColumn<Observation>[] = [
   {
     id: "outcomes",
     header: "結論",
-    render: (item) => <OutcomeCounts counts={item.outcome_counts} />,
+    render: (item) =>
+      item.status === "observing" && item.error_message === null && !item.setup_count ? (
+        <span className="text-muted">等待首筆訊號</span>
+      ) : (
+        <OutcomeCounts counts={item.outcome_counts} />
+      ),
   },
   figureColumn("cost", "估計費用", (item) => formatUsd(item.estimated_cost_usd)),
   timeColumn("created_at", "開始時間", (item) => item.created_at),
+  {
+    id: "open",
+    header: "操作",
+    align: "right",
+    isPinned: true,
+    render: (item) => (
+      <Link
+        aria-label={`查看旁觀 ${item.name}`}
+        className={`whitespace-nowrap ${LINK_CLASSES}`}
+        href={observationHref(item.id)}
+      >
+        查看旁觀
+      </Link>
+    ),
+  },
 ];
 
 function describeObservations(view: ResourceView<readonly Observation[]>): string {
@@ -63,6 +88,7 @@ function describeObservations(view: ResourceView<readonly Observation[]>): strin
  * 所以累積下來的紀錄可以誠實回答「聽 LLM 的，有沒有比全部照做好」。
  */
 export function ObservationsDashboard() {
+  const account = useSearchParams().get("account") || undefined;
   const query = useObservations();
   const optionsQuery = useAgentOptions();
   const reviewsQuery = useReviewSets();
@@ -79,7 +105,7 @@ export function ObservationsDashboard() {
       <PageHeader
         actions={<RefreshButton onClick={refresh} />}
         summary={describeObservations(view)}
-        title="LLM 旁觀 Observations"
+        title="AI 旁觀模擬交易"
       />
       <div className="grid grid-cols-1 items-start gap-gutter xl:grid-cols-12">
         <div className="flex min-w-0 flex-col gap-gutter xl:col-span-8">
@@ -92,8 +118,7 @@ export function ObservationsDashboard() {
             {(observations) => (
               <>
                 <p className="px-card pb-4 text-secondary">
-                  模擬交易每出現一個新的 Setup，就在它到期之前請 LLM
-                  判斷一次。判斷當下還不知道結果，事後才拿來比較；帳戶照原本的策略進出場。
+                  選「查看旁觀」即可看目前進度與逐筆判斷。AI 只記錄自己的判斷，模擬帳戶仍依原策略進出場。
                 </p>
                 <DataTable
                   columns={COLUMNS}
@@ -113,12 +138,17 @@ export function ObservationsDashboard() {
             view={toResourceView(optionsQuery, "discard")}
           />
         </div>
-        <ObservationForm
-          className="xl:col-span-4"
-          costRecords={[...(query.data ?? []), ...(reviewsQuery.data ?? [])]}
-          optionsView={toResourceView(optionsQuery, "discard")}
-          sessionsView={toResourceView(sessionsQuery, "keep")}
-        />
+        <div className="xl:col-span-4">
+          <Section id="start-observation">
+            <ObservationForm
+              costRecords={[...(query.data ?? []), ...(reviewsQuery.data ?? [])]}
+              initialAccountId={account}
+              observations={query.data ?? []}
+              optionsView={toResourceView(optionsQuery, "discard")}
+              sessionsView={toResourceView(sessionsQuery, "keep")}
+            />
+          </Section>
+        </div>
       </div>
     </div>
   );

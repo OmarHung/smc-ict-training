@@ -1,11 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { LINK_CLASSES } from "@/components/linkClasses";
 import { PageHeader } from "@/components/PageHeader";
 import { RefreshButton } from "@/components/RefreshButton";
 import { SectionNav } from "@/components/SectionNav";
+import { OBSERVATIONS_HREF, observationHref, observationStartHref } from "@/features/agents/routes";
+import { useObservations } from "@/hooks/useAgents";
 import { useMarketSymbols } from "@/hooks/useMarketData";
 import { useModels } from "@/hooks/useModels";
 import {
@@ -30,6 +35,7 @@ const ALL_MODELS_QUERY: ModelQuery = {};
 /** 這一頁讀的資料。重新整理失敗時繼續顯示先前的內容，並標示沒有更新。 */
 function usePaperTradingPage() {
   const queryClient = useQueryClient();
+  const linkedAccountId = useSearchParams().get("account") || null;
   const optionsQuery = usePaperOptions();
   // 輪詢的間隔跟著排程走：排程處理間隔的一半，不低於 10 秒；選項還沒有取得時用預設值。
   const pollIntervalMs = resolvePaperPollInterval(optionsQuery.data?.tick_interval_seconds);
@@ -42,6 +48,10 @@ function usePaperTradingPage() {
   const sessions = toResourceView(sessionsQuery, "keep");
   const options = toResourceView(optionsQuery, "keep");
   const isActive = sessions.kind === "ready" && hasActivePaperSessions(sessions.data);
+  const selectedId =
+    sessions.kind === "ready"
+      ? (chosenId === null ? linkedAccountId : null) ?? resolveSelectedId(sessions.data, chosenId)
+      : null;
 
   return {
     sessions,
@@ -49,7 +59,9 @@ function usePaperTradingPage() {
     symbols: toResourceView(symbolsQuery, "keep"),
     models: toResourceView(modelsQuery, "keep"),
     pollIntervalMs,
-    selectedId: sessions.kind === "ready" ? resolveSelectedId(sessions.data, chosenId) : null,
+    selectedId,
+    selectedAccount:
+      sessions.kind === "ready" ? sessions.data.find(({ id }) => id === selectedId) : undefined,
     liveTradingEnabled: options.kind === "ready" ? options.data.live_trading_enabled : null,
     /** 清單裡有進行中的帳戶，而且輪詢正常運作。 */
     isPolling: isActive && sessions.kind === "ready" && sessions.refreshError === null,
@@ -76,6 +88,15 @@ function usePaperTradingPage() {
  */
 export function PaperTradingDashboard() {
   const page = usePaperTradingPage();
+  const observations = useObservations();
+  const watching = observations.data?.find(
+    (record) => record.status === "observing" && record.account_id === page.selectedId,
+  );
+  const observationAction = watching
+    ? { href: observationHref(watching.id), label: "查看這個帳戶的 AI 旁觀" }
+    : observations.isSuccess && page.selectedAccount
+      ? { href: observationStartHref(page.selectedAccount.id), label: "設定這個帳戶的 AI 旁觀" }
+      : { href: OBSERVATIONS_HREF, label: "開啟 AI 旁觀" };
 
   return (
     <div className="flex flex-col gap-gutter">
@@ -85,6 +106,22 @@ export function PaperTradingDashboard() {
         title="模擬交易 Paper Trading"
       />
       <SimulationNotice liveTradingEnabled={page.liveTradingEnabled} />
+      {page.selectedAccount?.status === "running" && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 rounded-card bg-surface px-card py-3">
+          <p className="min-w-0 break-words text-secondary">
+            <span className="font-medium text-ink">{page.selectedAccount.name}</span>{" "}
+            {watching ? "已有 AI 旁觀。" : "可由 AI 記錄新訊號的判斷。"}
+          </p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <Link className={LINK_CLASSES} href={observationAction.href}>
+              {observationAction.label}
+            </Link>
+            <a className={LINK_CLASSES} href="#paper-status">
+              跳到帳戶狀態
+            </a>
+          </div>
+        </div>
+      )}
       {/* 與其他頁面相同的 12 欄格線：帳戶清單 8 欄、表單 4 欄。 */}
       <div className="grid grid-cols-1 items-start gap-gutter xl:grid-cols-12">
         <div className="flex min-w-0 flex-col gap-gutter xl:col-span-8">

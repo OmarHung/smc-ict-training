@@ -3,6 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { AGENT_PATHS, RAW_OBSERVATION } from "@/test/agentFixtures";
 import { resetFakeEquityCharts } from "@/test/fakeEquityChart";
 import { MARKET_PATHS, MARKET_SYMBOLS } from "@/test/marketFixtures";
 import {
@@ -44,6 +45,8 @@ import { PaperTradingDashboard } from "./PaperTradingDashboard";
 
 vi.mock("@/features/backtesting/equityChartInstance", () => import("@/test/fakeEquityChart"));
 vi.mock("next/link", () => import("@/test/LinkStub"));
+let searchParams: URLSearchParams;
+vi.mock("next/navigation", () => ({ useSearchParams: () => searchParams }));
 
 /** 排程每 60 秒處理一次（測試資料的設定），畫面每 30 秒更新一次。 */
 const POLL_MS = 30_000;
@@ -66,6 +69,7 @@ function emptyLedgerRoutes(sessionId: string): Record<string, StubResponse> {
 /** 後端正常時這一頁會讀的每一條路徑。 */
 function onlineRoutes(): Record<string, StubResponse> {
   return {
+    [AGENT_PATHS.observations]: successResponse([]),
     [PAPER_PATHS.options]: successResponse(RAW_PAPER_OPTIONS),
     [PAPER_PATHS.sessions]: successResponse(PAPER_SESSIONS),
     [MARKET_PATHS.symbols]: successResponse(MARKET_SYMBOLS),
@@ -81,7 +85,8 @@ function onlineRoutes(): Record<string, StubResponse> {
   };
 }
 
-function open(overrides: Record<string, StubResponse> = {}) {
+function open(overrides: Record<string, StubResponse> = {}, account?: string) {
+  searchParams = new URLSearchParams(account ? { account } : undefined);
   const routes = { ...onlineRoutes(), ...overrides };
   const fetchMock = stubBackend(routes);
   renderWithProviders(<PaperTradingDashboard />);
@@ -144,6 +149,29 @@ describe("PaperTradingDashboard", () => {
     );
     expect(countRequests(fetchMock, paperSessionPath(RUNNING_ID))).toBe(1);
     expect(countRequests(fetchMock, paperSessionPath(STOPPED_ID))).toBe(0);
+  });
+
+  test("opens the account specified by the observation link instead of the most recent one", async () => {
+    open({}, STOPPED_ID);
+
+    await waitForAccount("paper-stopped");
+    expect(accountsPanel().getByRole("button", { pressed: true }).getAttribute("aria-label")).toBe(
+      "檢視 paper-stopped",
+    );
+  });
+
+  test("links to the running account's observation", async () => {
+    open({ [AGENT_PATHS.observations]: successResponse([RAW_OBSERVATION]) });
+
+    const link = await screen.findByRole("link", { name: "查看這個帳戶的 AI 旁觀" });
+    expect(link.getAttribute("href")).toBe(`/agents/observations/${RAW_OBSERVATION.id}`);
+  });
+
+  test("opens the setup form with the running account selected when no observation exists", async () => {
+    open();
+
+    const link = await screen.findByRole("link", { name: "設定這個帳戶的 AI 旁觀" });
+    expect(link.getAttribute("href")).toBe(`/agents/observations?account=${RUNNING_ID}#start-observation`);
   });
 
   test("switches to the account the user picks", async () => {

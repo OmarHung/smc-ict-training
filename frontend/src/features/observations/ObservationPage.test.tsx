@@ -21,13 +21,13 @@ vi.mock("next/link", () => import("@/test/LinkStub"));
 
 const PATH = AGENT_PATHS.observation(RAW_OBSERVATION.id);
 
-function renderPage(detail: object) {
+function renderPage(detail: object, runs: object[] = [RAW_RUN]) {
   const fetchMock = stubBackend({
     [AGENT_PATHS.options]: successResponse(PAID_OPTIONS),
     [PATH]: successResponse(detail),
     [`${PATH}/stop`]: successResponse({ ...RAW_OBSERVATION, status: "stopped" }),
     [`${PATH}/resume`]: successResponse(RAW_OBSERVATION),
-    [AGENT_PATHS.runs(RAW_OBSERVATION.id)]: successResponse([RAW_RUN]),
+    [AGENT_PATHS.runs(RAW_OBSERVATION.id)]: successResponse(runs),
     [paperSessionPath(RUNNING_ID)]: successResponse(RAW_RUNNING_DETAIL),
   });
   renderWithProviders(<ObservationPage observationId={RAW_OBSERVATION.id} />);
@@ -37,6 +37,18 @@ function renderPage(detail: object) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("ObservationPage", () => {
+  test("explains the wait for a first decision and does not count a missed signal as judged", async () => {
+    renderPage({ ...RAW_OBSERVATION_DETAIL, setup_count: 1, missed_count: 1, trading: null }, []);
+
+    expect(await screen.findByText(/正在等待第一個符合策略的訊號/)).toBeTruthy();
+    expect(screen.getByText(`0 / ${RAW_OBSERVATION.max_setups}`)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "查看模擬交易帳戶" }).getAttribute("href")).toBe(
+      `/paper-trading?account=${RUNNING_ID}`,
+    );
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.indexOf("逐筆判斷")).toBeLessThan(headings.indexOf("模擬績效比較"));
+  });
+
   test("stops an active observation after a confirmation", async () => {
     const fetchMock = renderPage(RAW_OBSERVATION_DETAIL);
     await screen.findByRole("button", { name: "停止旁觀" });
