@@ -49,7 +49,7 @@ type CheckListProps = {
 };
 
 /** 每一項檢查的結果與後端寫的說明。 */
-function CheckList({ label, checks }: CheckListProps) {
+export function CheckList({ label, checks }: CheckListProps) {
   return (
     <ul aria-label={label} className="flex flex-col gap-2">
       {checks.map((check) => (
@@ -165,7 +165,7 @@ function useActivationControls(modelId: string) {
 function describeConfirmation(action: Action, model: ModelDetail): string {
   const name = describeModel(model);
   return action === "activate"
-    ? `確定要啟用 ${name} 嗎？同一種模型（${describeTask(model.task)}）原本使用中的那一個會同時停用。`
+    ? `確定要啟用 ${name} 嗎？同一種模型（${describeTask(model.task)}）如果已經有使用中的，要先通過比較才能替換。`
     : `確定要停用 ${name} 嗎？停用之後，這一種模型（${describeTask(model.task)}）就沒有使用中的模型。`;
 }
 

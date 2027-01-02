@@ -1512,6 +1512,15 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 
 沒有外鍵，也不會建立 `research_experiments`。降級到 0015 時，有任何草案就會停下來。
 
+### 3.47 V2：模型的比較與替換（migration 0017）
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `model_challenges` | 新舊模型的一次比較：原本的模型、新模型、（重新訓練時）資料集版本與訓練工作、固定的標準、報告與結論 | （`champion_id`、`challenger_id`）唯一：同樣兩個模型只比一次 |
+| `model_activations` | 每一次啟用、回復、停用：換上與換下的模型、依據哪一次比較、操作者；只新增不修改 | 回復一定有被換下的模型 |
+
+外鍵都是 RESTRICT。降級到 0016 時，有任何紀錄就會停下來。
+
 ---
 
 ## 4. 資料保留政策

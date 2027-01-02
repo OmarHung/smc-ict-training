@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  challengeSchema,
   modelDetailSchema,
   modelMetricsSchema,
   modelSchema,
@@ -8,6 +9,7 @@ import {
   predictionsMetaSchema,
   trainingJobSchema,
   trainingOptionsSchema,
+  type Challenge,
   type Model,
   type ModelDetail,
   type ModelMetrics,
@@ -27,6 +29,7 @@ const MODELS_PATH = "/api/v1/models";
 
 const jobListSchema = z.array(trainingJobSchema);
 const modelListSchema = z.array(modelSchema);
+const challengeListSchema = z.array(challengeSchema);
 const predictionListSchema = z.array(predictionSchema);
 
 function modelPath(modelId: string): string {
@@ -123,4 +126,28 @@ export function activateModel(modelId: string): Promise<ModelDetail> {
 /** 停用使用中的模型；不是使用中時後端回 409 MODEL_NOT_ACTIVE。 */
 export function deactivateModel(modelId: string): Promise<ModelDetail> {
   return apiRequest(`${modelPath(modelId)}/deactivate`, modelDetailSchema, { method: "POST" });
+}
+
+/** 把使用中的模型換回上一個；回傳換回來的模型。 */
+export function rollbackModel(modelId: string): Promise<ModelDetail> {
+  return apiRequest(`${modelPath(modelId)}/rollback`, modelDetailSchema, { method: "POST" });
+}
+
+/** 這個模型參加過的比較，新的在前；沒有通過的也在裡面。 */
+export function getChallenges(modelId: string, signal?: AbortSignal): Promise<Challenge[]> {
+  return apiRequest(`${modelPath(modelId)}/challenges`, challengeListSchema, { signal });
+}
+
+/** 用同樣的設定與較新的行情重新訓練，再和原本的模型比較（背景執行）。 */
+export function retrainModel(modelId: string): Promise<Challenge> {
+  return apiRequest(`${modelPath(modelId)}/challenges`, challengeSchema, {
+    method: "POST",
+    body: {},
+  });
+}
+
+/** 重新執行沒有完成的比較；已經完成的步驟不會重做。 */
+export function retryChallenge(challengeId: string): Promise<Challenge> {
+  const path = `${MODELS_PATH}/challenges/${encodeURIComponent(challengeId)}/retry`;
+  return apiRequest(path, challengeSchema, { method: "POST" });
 }

@@ -24,6 +24,7 @@ export const TRAINING_QUERY_KEYS = {
   modelDetails: ["training", "model"],
   model: (modelId: string) => ["training", "model", modelId],
   metrics: (modelId: string) => ["training", "metrics", modelId],
+  challenges: (modelId: string) => ["training", "challenges", modelId],
   predictions: (modelId: string, query: PredictionQuery) => [
     "training",
     "predictions",

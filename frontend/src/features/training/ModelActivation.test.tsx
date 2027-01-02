@@ -92,7 +92,7 @@ describe("ModelActivation", () => {
     const confirmation = within(screen.getByRole("group", { name: "確認" }));
     expect(
       confirmation.getByText(
-        "確定要啟用 setup-outcome-rf v1 嗎？同一種模型（分類 Classification）原本使用中的那一個會同時停用。",
+        "確定要啟用 setup-outcome-rf v1 嗎？同一種模型（分類 Classification）如果已經有使用中的，要先通過比較才能替換。",
       ),
     ).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();

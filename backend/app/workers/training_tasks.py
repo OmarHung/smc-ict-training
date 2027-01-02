@@ -33,7 +33,7 @@ HARD_LIMIT_GRACE_SECONDS = 300
 SOFT_LIMIT_GRACE_SECONDS = 60
 
 
-def _record_tracking(session: Session, job_id: uuid.UUID, settings: Settings) -> None:
+def record_tracking(session: Session, job_id: uuid.UUID, settings: Settings) -> None:
     """訓練成功之後記到追蹤伺服器。任何錯誤都只記錄下來：模型已經登錄，不能因此變成失敗。"""
     try:
         tracker = build_tracker(settings.mlflow_uri, settings.mlflow_experiment_name)
@@ -86,7 +86,7 @@ def train_model_task(job_id: str) -> dict[str, Any]:
             # 可預期的失敗（例如樣本不足）已經寫進工作紀錄，不需要再當成 task 錯誤
             return {"training_job_id": job_id, "status": "failed", "error": str(exc)}
         if job.status == JobStatus.SUCCEEDED.value:
-            _record_tracking(session, job.id, settings)
+            record_tracking(session, job.id, settings)
         return _result(session, job_id, job.status)
     finally:
         session.close()

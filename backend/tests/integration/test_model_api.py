@@ -649,7 +649,7 @@ class TestActivation:
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "MODEL_ALREADY_ACTIVE"
 
-    async def test_activating_another_model_of_the_same_kind_replaces_the_one_in_use(
+    async def test_model_in_use_is_not_replaced_without_a_comparison(
         self,
         api_client: AsyncClient,
         async_db: AsyncSession,
@@ -661,14 +661,10 @@ class TestActivation:
 
         response = await activate(api_client, newer["id"])
 
-        assert response.status_code == 200
-        older = await get_model(api_client, good_model["id"])
-        assert older["is_active"] is False
-        assert older["deactivated_at"] is not None
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "MODEL_COMPARISON_REQUIRED"
         in_use = await api_client.get(MODELS, params={"is_active": "true"})
-        assert [item["id"] for item in in_use.json()["data"]] == [newer["id"]]
-        entries = await audit_entries(async_db, model_api.ACTIVATE_AUDIT_ACTION)
-        assert entries[-1].detail["replaced_model_id"] == good_model["id"]
+        assert [item["id"] for item in in_use.json()["data"]] == [good_model["id"]]
 
     async def test_one_model_of_each_kind_can_be_in_use_at_the_same_time(
         self,

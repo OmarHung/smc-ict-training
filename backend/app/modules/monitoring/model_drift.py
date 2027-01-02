@@ -150,3 +150,12 @@ def stale_finding(as_of: datetime, now: datetime) -> Finding | None:
         "或手動執行 `python -m scripts.check_model_drift`"
     )
     return Finding("model_drift_stale", Severity.WARNING, MODEL, "all", "模型漂移", message)
+
+
+def retraining_finding(key: str, name: str, until: datetime) -> Finding:
+    """使用中的模型很久沒有用新行情驗證過。"""
+    message = (
+        f"{name} 用的行情只到 {until:%Y-%m-%d}，可以用較新的行情重新訓練並比較。"
+        "系統不會自動重新訓練，也不會自動更換模型"
+    )
+    return Finding("model_retraining_due", Severity.WARNING, MODEL, key, name, message)

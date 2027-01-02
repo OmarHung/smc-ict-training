@@ -53,6 +53,9 @@
 | 409 | `DATASET_ALREADY_BUILT` | 要重新執行的資料集版本已經建好 |
 | 409 | `TRAINING_ALREADY_SUCCEEDED` | 要重新執行的訓練工作已經完成，模型已登錄 |
 | 409 | `MODEL_GATES_FAILED` | 模型沒有通過啟用檢查。`details` 為 `{"checks": [{"name", "passed", "detail"}, ...]}`（每一項檢查的結果） |
+| 409 | `MODEL_COMPARISON_REQUIRED` | 同一種模型已經有使用中的，要先和它比較並通過才能替換；或這個模型曾經被換回 |
+| 409 | `MODEL_CHALLENGE_CONFLICT` | 現在不能建立或重新執行這個比較（新行情不夠、已經比較過、設定不同……） |
+| 409 | `NO_PREVIOUS_MODEL` | 使用中的模型啟用時沒有換下任何模型，沒有可以回復的對象 |
 | 409 | `MODEL_ALREADY_ACTIVE` / `MODEL_NOT_ACTIVE` | 要啟用的模型已經是使用中 / 要停用的模型不是使用中 |
 | 409 | `BACKTEST_NOT_READY` | 指定的回測尚未完成或已失敗，沒有可用的結果 |
 | 409 | `BACKTEST_ALREADY_SUCCEEDED` | 要重新執行的回測已經完成 |
@@ -1452,7 +1455,8 @@ curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
   `calibration_error`，以及 `training_version`、`library_versions`、`artifact_checksum`。
   各項的條件見 [ML_TRAINING.md](../training/ML_TRAINING.md) 第 8 節。
   任何一項沒有通過就回 409 `MODEL_GATES_FAILED`，`error.details.checks` 是每一項的 `name`、`passed`、`detail`。
-- 每一種 task 最多一個使用中的模型：啟用成功時，同一種 task 原本使用中的那個會同時停用。
+- 每一種 task 最多一個使用中的模型。已經有使用中的時，要先通過和它的比較（409 `MODEL_COMPARISON_REQUIRED`），
+  啟用成功時原本的會同時停用。
 - 成功寫入稽核紀錄 `model.activate`（含檢查結果與被取代的模型）；被拒絕寫入 `model.activate.refused`（含沒通過的項目）。
 
 其他錯誤：401（金鑰）、404（模型不存在）、409 `MODEL_ALREADY_ACTIVE`。
@@ -1461,6 +1465,19 @@ curl -X POST http://127.0.0.1:8000/api/v1/training/jobs \
 
 需要 `X-API-Key`。成功時回傳模型的明細；停用之後這一種 task 就沒有使用中的模型，直到再啟用一個。
 寫入稽核紀錄 `model.deactivate`。錯誤：401、404、409 `MODEL_NOT_ACTIVE`。
+
+### 更新、比較與回復
+
+規則見 [`MODEL_LIFECYCLE.md`](../concepts/MODEL_LIFECYCLE.md)。
+
+| Endpoint | 說明 |
+|---|---|
+| `GET /api/v1/models/{model_id}/challenges` | 這個模型參加過的比較，新的在前，含沒有通過的。`report.checks` 是每一項檢查，`passed` 是能不能替換 |
+| `POST /api/v1/models/{model_id}/challenges` 🔒 | 建立比較並排入背景執行（202）。`challenger_id` 選填；不填時用同樣的設定與較新的行情重新訓練一個。通過也不會啟用任何模型 |
+| `POST /api/v1/models/challenges/{challenge_id}/retry` 🔒 | 重新執行沒有完成的比較，已經完成的步驟不會重做 |
+| `POST /api/v1/models/{model_id}/rollback` 🔒 | 把使用中的模型換回上一個，回傳換回來的模型。錯誤：409 `MODEL_NOT_ACTIVE`、`NO_PREVIOUS_MODEL`、`MODEL_GATES_FAILED` |
+
+模型明細多一個欄位 `rollback_target`：可以換回哪一個模型，沒有時是 null。
 
 > 「使用中的模型」只是登錄表上的標記：**沒有任何流程會自動讀取它**。回測與模擬交易使用的是設定裡明確指定的模型
 > （`ai_filters`），不管它是不是使用中、有沒有通過啟用檢查（沒有通過時會在提醒裡標示）。
@@ -2011,4 +2028,3 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 
 | 分類 | 階段 |
 |---|---|
-| 重新訓練、模型升級與 Rollback | 8 |

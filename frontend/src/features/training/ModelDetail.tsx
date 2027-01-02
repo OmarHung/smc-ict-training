@@ -7,6 +7,7 @@ import { useModel } from "@/hooks/useModels";
 import { toResourceView } from "@/lib/resourceView";
 import type { ModelDetail as ModelDetailData } from "@/types/training";
 
+import { ChallengesCard } from "./ChallengesCard";
 import { ModelActivation } from "./ModelActivation";
 import { ModelExplanationPanel } from "./ModelExplanationPanel";
 import { ModelMetricsPanel } from "./ModelMetricsPanel";
@@ -61,6 +62,7 @@ export function ModelDetail({ modelId }: { modelId: string }) {
       <ModelMetricsPanel modelId={modelId} />
       {model !== null && (
         <>
+          <ChallengesCard model={model} />
           <ModelExplanationPanel model={model} />
           <ModelPredictionsPanel model={model} />
           <Card title="來源與可追溯性 Provenance">

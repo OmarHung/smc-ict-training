@@ -346,6 +346,12 @@ export const explanationSchema = z.object({
   loss: lenient(lossExplanationSchema),
 });
 
+export const modelRefSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  version: z.number().int(),
+});
+
 /** 同一段測試集被用來評估過幾個同類的模型。 */
 export const splitReuseSchema = z.object({
   count: z.number().int(),
@@ -369,6 +375,30 @@ export const modelDetailSchema = modelSchema.extend({
   /** 依目前的門檻與執行環境重新檢查的結果；啟用時以這個為準。 */
   activation: gatesSchema,
   test_reuse: splitReuseSchema,
+  /** 使用中的模型可以換回哪一個；沒有可以換回的時候是 null。 */
+  rollback_target: modelRefSchema.nullable(),
+});
+
+/** 一次新舊模型的比較；沒有指定新模型時會先用較新的行情重新訓練。 */
+export const challengeSchema = z.object({
+  id: z.string(),
+  status: trainingJobStatusSchema,
+  stage: z.string().nullable(),
+  champion: modelRefSchema.nullable(),
+  challenger: modelRefSchema.nullable(),
+  is_retraining: z.boolean(),
+  data_until: z.string().nullable(),
+  report: z
+    .object({
+      checks: z.array(gateCheckSchema),
+      since: z.string(),
+      /** 這是同一個原模型的第幾次比較。 */
+      attempt: z.number().int(),
+    })
+    .nullable(),
+  passed: z.boolean().nullable(),
+  error_message: z.string().nullable(),
+  created_at: z.string(),
 });
 
 export const contributionSchema = z.object({
@@ -473,6 +503,7 @@ export type DefinitionExplanation = z.infer<typeof definitionExplanationSchema>;
 export type LossExplanation = z.infer<typeof lossExplanationSchema>;
 export type Explanation = z.infer<typeof explanationSchema>;
 export type ModelDetail = z.infer<typeof modelDetailSchema>;
+export type Challenge = z.infer<typeof challengeSchema>;
 export type Contribution = z.infer<typeof contributionSchema>;
 export type Prediction = z.infer<typeof predictionSchema>;
 export type PredictionsMeta = z.infer<typeof predictionsMetaSchema>;

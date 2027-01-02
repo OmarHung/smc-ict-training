@@ -68,6 +68,9 @@ const GATE_LABELS: Readonly<Record<string, string>> = {
   training_version: "評估方法的版本",
   library_versions: "執行環境的套件版本",
   artifact_checksum: "模型檔的檢查碼",
+  new_samples: "兩個模型都沒看過的樣本",
+  beats_champion: "預測比原本的模型準",
+  selection_not_worse: "挑出來的 Setup 沒有比較差",
 };
 
 const CLASS_LABELS: Readonly<Record<string, string>> = {

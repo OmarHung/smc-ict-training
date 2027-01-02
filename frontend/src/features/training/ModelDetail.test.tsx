@@ -10,6 +10,7 @@ import { countRequests, stubBackend, successResponse, type StubResponse } from "
 import {
   ACTIVATED_DETAIL,
   activatePath,
+  challengesPath,
   CLASSIFICATION_DETAIL,
   CLASSIFICATION_METRICS,
   CLASSIFICATION_MODEL_ID,
@@ -38,6 +39,7 @@ function onlineRoutes(): Record<string, StubResponse> {
     [MODEL]: successResponse(CLASSIFICATION_DETAIL),
     [METRICS]: successResponse(CLASSIFICATION_METRICS),
     [PREDICTIONS_PAGE]: metaResponse(PREDICTIONS, PREDICTIONS_META),
+    [challengesPath(CLASSIFICATION_MODEL_ID)]: successResponse([]),
   };
 }
 

@@ -71,7 +71,7 @@ class LoadedModel:
         return f"規則 + {self.name}（分數 ≥ {self.filter.threshold:g}）"
 
 
-def _load_predictor(session: Session, model: ModelRecord) -> TrainedClassifier | TrainedRegressor:
+def load_predictor(session: Session, model: ModelRecord) -> TrainedClassifier | TrainedRegressor:
     name = model_name(model)
     artifact = session.get(ModelArtifact, model.id)
     if artifact is None:
@@ -108,7 +108,7 @@ def _load_model(session: Session, spec: BacktestSpec, item: AiFilter) -> LoadedM
         name=model_name(model),
         task=TrainingTask(model.task),
         feature_names=tuple(model.feature_names),
-        predictor=_load_predictor(session, model),
+        predictor=load_predictor(session, model),
         out_of_sample_from=cutoff,
         in_sample_from=since,
         warnings=model_warnings(spec, model, version, cutoff, since),

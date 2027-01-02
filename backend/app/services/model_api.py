@@ -3,7 +3,8 @@
 啟用是唯一會讓模型「被使用」的動作，所以它：
 - 只能由管理員明確呼叫（訓練完成不會自動啟用）；
 - 每一次都依目前的門檻重新檢查，沒有通過就拒絕，沒有略過的選項；
-- 成功與被拒絕都留下稽核紀錄。
+- 已經有使用中的模型時，要先通過新舊模型的比較才能替換（見 `model_challenges.py`）；
+- 成功與被拒絕都留下稽核紀錄，每一次改變另外記在 `model_activations`，回復時靠它找到上一個模型。
 """
 
 import asyncio
@@ -22,6 +23,7 @@ from app.models import (
     DetectedSetupRecord,
     FeatureDataset,
     LabelRecord,
+    ModelActivation,
     ModelArtifact,
     ModelRecord,
     PredictionRecord,
@@ -30,6 +32,14 @@ from app.modules.training.artifact import checksum, version_problems
 from app.modules.training.gates import GateCheck, GateResult, evaluate_gates
 from app.modules.training.samples import PRIMARY_TARGET
 from app.modules.training.spec import TRAINING_VERSION, TrainingTask
+from app.repositories.model_lifecycle import (
+    ACTIVATE,
+    DEACTIVATE,
+    ROLLBACK,
+    passed_challenge_stmt,
+    replaced_by_stmt,
+    rolled_back_stmt,
+)
 from app.repositories.training import (
     evaluations_stmt,
     model_list_stmt,
@@ -45,6 +55,7 @@ from app.schemas.training import (
     ModelDetailOut,
     ModelMetricsOut,
     ModelOut,
+    ModelRefOut,
     PredictionOut,
     SplitReuseOut,
 )
@@ -54,6 +65,7 @@ from app.services.training_api import dataset_ref
 ACTIVATE_AUDIT_ACTION = "model.activate"
 REFUSED_AUDIT_ACTION = "model.activate.refused"
 DEACTIVATE_AUDIT_ACTION = "model.deactivate"
+ROLLBACK_AUDIT_ACTION = "model.rollback"
 GATE_TRAINING_VERSION = "training_version"
 GATE_LIBRARIES = "library_versions"
 GATE_ARTIFACT = "artifact_checksum"
@@ -241,6 +253,15 @@ async def _split_reuse(db: AsyncSession, model: ModelRecord) -> SplitReuseOut:
     return SplitReuseOut(count=count, note=REUSE_NOTE.format(count=count) if count > 1 else None)
 
 
+async def _rollback_target(db: AsyncSession, model: ModelRecord) -> ModelRefOut | None:
+    """使用中的模型可以換回哪一個；不是使用中、或當初沒有換下任何模型時是 None。"""
+    previous_id = await db.scalar(replaced_by_stmt(model.id)) if model.is_active else None
+    if previous_id is None:
+        return None
+    previous = await db.get_one(ModelRecord, previous_id)
+    return ModelRefOut(id=previous.id, name=previous.name, version=previous.version)
+
+
 async def _detail(
     db: AsyncSession, model: ModelRecord, version: DatasetVersion, dataset: FeatureDataset
 ) -> ModelDetailOut:
@@ -260,6 +281,7 @@ async def _detail(
         gates=GatesOut(**model.gates),
         activation=_gates_out(activation),
         test_reuse=await _split_reuse(db, model),
+        rollback_target=await _rollback_target(db, model),
     )
 
 
@@ -326,10 +348,96 @@ def _identity(model: ModelRecord) -> dict[str, Any]:
     return {"name": model.name, "version": model.version, "task": model.task}
 
 
+async def _refuse_failed_gates(
+    db: AsyncSession, model: ModelRecord, result: GateResult, *, actor: str, request_ip: str | None
+) -> None:
+    """沒有通過檢查：留下稽核紀錄並拒絕。"""
+    failures = [check.to_dict() for check in result.failures]
+    record_audit(
+        db,
+        actor=actor,
+        action=REFUSED_AUDIT_ACTION,
+        target_type="model",
+        target_id=str(model.id),
+        request_ip=request_ip,
+        detail={**_identity(model), "failed": failures},
+    )
+    await db.commit()
+    raise AppError(
+        "MODEL_GATES_FAILED",
+        f"模型 {model.name} v{model.version} 有 {len(failures)} 項啟用的檢查沒有通過，不能啟用",
+        status_code=CONFLICT,
+        details={"checks": [check.to_dict() for check in result.checks]},
+    )
+
+
+async def _require_challenge(
+    db: AsyncSession, champion: ModelRecord, model: ModelRecord
+) -> uuid.UUID:
+    """要換掉使用中的模型，必須先在兩者都沒看過的行情上比較過，而且通過。"""
+    current = f"{champion.name} v{champion.version}"
+    if await db.scalar(rolled_back_stmt(model.id)) is not None:
+        raise AppError(
+            "MODEL_COMPARISON_REQUIRED",
+            f"{model.name} v{model.version} 曾經被換回上一個模型，不能再直接替換 {current}。"
+            "請用較新的行情重新訓練並比較",
+            status_code=CONFLICT,
+        )
+    challenge_id = await db.scalar(passed_challenge_stmt(champion.id, model.id))
+    if challenge_id is None:
+        raise AppError(
+            "MODEL_COMPARISON_REQUIRED",
+            f"目前使用中的是 {current}。要先和它比較並通過，才能換成 "
+            f"{model.name} v{model.version}",
+            status_code=CONFLICT,
+        )
+    found: uuid.UUID = challenge_id
+    return found
+
+
+async def _active_model(db: AsyncSession, task: str) -> ModelRecord | None:
+    return await db.scalar(
+        select(ModelRecord)
+        .where(ModelRecord.task == task, ModelRecord.is_active.is_(True))
+        .with_for_update()
+    )
+
+
+async def _switch(
+    db: AsyncSession,
+    model: ModelRecord,
+    previous: ModelRecord | None,
+    *,
+    action: str,
+    actor: str,
+    challenge_id: uuid.UUID | None = None,
+) -> None:
+    """在同一個交易裡停用舊的、啟用新的，並記下這一次改變。"""
+    now = datetime.now(UTC)
+    if previous is not None:
+        previous.is_active = False
+        previous.deactivated_at = now
+        await db.flush()  # 先停用舊的，再啟用新的：同一種模型任何時刻最多一個使用中
+    model.is_active = True
+    model.activated_at = now
+    model.activated_by = actor
+    model.deactivated_at = None
+    db.add(
+        ModelActivation(
+            task=model.task,
+            action=action,
+            model_id=model.id,
+            previous_model_id=previous.id if previous is not None else None,
+            challenge_id=challenge_id,
+            actor=actor,
+        )
+    )
+
+
 async def activate_model(
     db: AsyncSession, model_id: uuid.UUID, *, actor: str, request_ip: str | None
 ) -> ModelDetailOut:
-    """把模型設為使用中。沒有通過檢查就拒絕；同一種模型原本使用中的那一個會同時停用。"""
+    """把模型設為使用中。沒有通過檢查就拒絕；同一種模型已經有使用中的，還要通過比較才能替換。"""
     await db.execute(_ACTIVATION_LOCK)
     model, version, dataset = await _require_model(db, model_id, for_update=True)
     if model.is_active:
@@ -341,37 +449,10 @@ async def activate_model(
     splits = await _split_metrics(db, model)
     result = await _activation_checks(db, model, splits, verify_artifact=True)
     if not result.passed:
-        failures = [check.to_dict() for check in result.failures]
-        record_audit(
-            db,
-            actor=actor,
-            action=REFUSED_AUDIT_ACTION,
-            target_type="model",
-            target_id=str(model.id),
-            request_ip=request_ip,
-            detail={**_identity(model), "failed": failures},
-        )
-        await db.commit()
-        raise AppError(
-            "MODEL_GATES_FAILED",
-            f"模型 {model.name} v{model.version} 有 {len(failures)} 項啟用的檢查沒有通過，不能啟用",
-            status_code=CONFLICT,
-            details={"checks": [check.to_dict() for check in result.checks]},
-        )
-    previous = await db.scalar(
-        select(ModelRecord)
-        .where(ModelRecord.task == model.task, ModelRecord.is_active.is_(True))
-        .with_for_update()
-    )
-    now = datetime.now(UTC)
-    if previous is not None:
-        previous.is_active = False
-        previous.deactivated_at = now
-        await db.flush()  # 先停用舊的，再啟用新的：同一種模型任何時刻最多一個使用中
-    model.is_active = True
-    model.activated_at = now
-    model.activated_by = actor
-    model.deactivated_at = None
+        await _refuse_failed_gates(db, model, result, actor=actor, request_ip=request_ip)
+    previous = await _active_model(db, model.task)
+    challenge_id = await _require_challenge(db, previous, model) if previous else None
+    await _switch(db, model, previous, action=ACTIVATE, actor=actor, challenge_id=challenge_id)
     record_audit(
         db,
         actor=actor,
@@ -382,11 +463,58 @@ async def activate_model(
         detail={
             **_identity(model),
             "replaced_model_id": str(previous.id) if previous is not None else None,
+            "challenge_id": str(challenge_id) if challenge_id else None,
             "checks": [check.to_dict() for check in result.checks],
         },
     )
     await db.commit()
     return await _detail(db, model, version, dataset)
+
+
+def _require_active(model: ModelRecord) -> None:
+    if not model.is_active:
+        raise AppError(
+            "MODEL_NOT_ACTIVE",
+            f"模型 {model.name} v{model.version} 目前不是使用中",
+            status_code=CONFLICT,
+        )
+
+
+async def rollback_model(
+    db: AsyncSession, model_id: uuid.UUID, *, actor: str, request_ip: str | None
+) -> ModelDetailOut:
+    """把使用中的模型換回它當初換下來的那一個，回傳換回來的模型。
+
+    換回去的模型一樣要通過目前的啟用檢查（模型檔完整、執行環境相同）；不需要再比較一次。
+    """
+    await db.execute(_ACTIVATION_LOCK)
+    model, _, _ = await _require_model(db, model_id, for_update=True)
+    _require_active(model)
+    target_id = await db.scalar(replaced_by_stmt(model.id))
+    if target_id is None:
+        raise AppError(
+            "NO_PREVIOUS_MODEL",
+            f"模型 {model.name} v{model.version} 啟用時沒有換下任何模型，沒有可以回復的對象；"
+            "要停止使用請改用停用",
+            status_code=CONFLICT,
+        )
+    target, version, dataset = await _require_model(db, target_id, for_update=True)
+    splits = await _split_metrics(db, target)
+    result = await _activation_checks(db, target, splits, verify_artifact=True)
+    if not result.passed:
+        await _refuse_failed_gates(db, target, result, actor=actor, request_ip=request_ip)
+    await _switch(db, target, model, action=ROLLBACK, actor=actor)
+    record_audit(
+        db,
+        actor=actor,
+        action=ROLLBACK_AUDIT_ACTION,
+        target_type="model",
+        target_id=str(target.id),
+        request_ip=request_ip,
+        detail={**_identity(target), "replaced_model_id": str(model.id)},
+    )
+    await db.commit()
+    return await _detail(db, target, version, dataset)
 
 
 async def deactivate_model(
@@ -395,14 +523,10 @@ async def deactivate_model(
     """把使用中的模型停用。停用之後這一種模型就沒有使用中的版本，直到再啟用一個。"""
     await db.execute(_ACTIVATION_LOCK)
     model, version, dataset = await _require_model(db, model_id, for_update=True)
-    if not model.is_active:
-        raise AppError(
-            "MODEL_NOT_ACTIVE",
-            f"模型 {model.name} v{model.version} 目前不是使用中",
-            status_code=CONFLICT,
-        )
+    _require_active(model)
     model.is_active = False
     model.deactivated_at = datetime.now(UTC)
+    db.add(ModelActivation(task=model.task, action=DEACTIVATE, model_id=model.id, actor=actor))
     record_audit(
         db,
         actor=actor,

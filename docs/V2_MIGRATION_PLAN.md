@@ -149,6 +149,10 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 
 `research_proposals`：一張新的表，不碰既有的資料，沒有外鍵。`downgrade` 遇到任何草案會停下說明。
 
+### `0017`（階段 16 的模型替換）
+
+`model_challenges`、`model_activations`：兩張新的表，不改變既有的資料。`downgrade` 遇到任何紀錄會停下說明。
+
 ## 6. 回復
 
 | 情況 | 做法 |

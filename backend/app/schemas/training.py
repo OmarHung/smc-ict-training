@@ -135,6 +135,14 @@ class ModelOut(BaseModel):
     created_at: datetime
 
 
+class ModelRefOut(BaseModel):
+    """只用來指出是哪一個模型。"""
+
+    id: uuid.UUID
+    name: str
+    version: int
+
+
 class SplitReuseOut(BaseModel):
     """同一段測試集被用來評估過幾個同類的模型。"""
 
@@ -161,6 +169,38 @@ class ModelDetailOut(ModelOut):
         description="依目前的門檻與執行環境重新檢查的結果；啟用時以這個為準（另外核對模型檔）"
     )
     test_reuse: SplitReuseOut
+    rollback_target: ModelRefOut | None = Field(
+        description="使用中的模型可以換回哪一個；不是使用中、或當初沒有換下任何模型時是空值"
+    )
+
+
+class ChallengeRequest(BaseModel):
+    """把一個模型和使用中（或任何已登錄）的模型比較。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    challenger_id: uuid.UUID | None = Field(
+        default=None, description="要比較的新模型；不填時用同樣的設定與較新的行情重新訓練一個"
+    )
+
+
+class ChallengeOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    stage: str | None = Field(description="building / training / comparing")
+    champion: ModelRefOut | None
+    challenger: ModelRefOut | None = Field(description="重新訓練還沒完成時是空值")
+    is_retraining: bool
+    data_until: datetime | None = Field(description="重新訓練用到哪一天的行情")
+    policy: dict[str, float] = Field(description="建立比較時就固定的標準")
+    report: dict[str, Any] | None
+    passed: bool | None = Field(description="能不能替換；還沒完成時是空值")
+    attempts: int
+    error_message: str | None
+    requested_by: str
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
 
 
 class ModelMetricsOut(BaseModel):

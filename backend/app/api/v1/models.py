@@ -6,7 +6,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.api.v1.params import Db
 from app.core.security import require_admin
@@ -14,13 +14,16 @@ from app.modules.training.spec import TrainingTask
 from app.schemas.common import ApiResponse, ok
 from app.schemas.training import (
     MODEL_NAME_PATTERN,
+    ChallengeOut,
+    ChallengeRequest,
     ModelDetailOut,
     ModelMetricsOut,
     ModelOut,
     PredictionOut,
     PredictionSplit,
 )
-from app.services import model_api
+from app.services import model_api, model_challenge_api
+from app.services.job_dispatch import JobDispatcher, get_job_dispatcher
 
 router = APIRouter(prefix="/models", tags=["models"])
 
@@ -127,3 +130,80 @@ async def deactivate_model(
         db, model_id, actor=actor, request_ip=request.client.host if request.client else None
     )
     return ok(model)
+
+
+@router.post(
+    "/{model_id}/rollback",
+    response_model=ApiResponse[ModelDetailOut],
+    summary="把使用中的模型換回上一個",
+)
+async def rollback_model(
+    model_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    actor: Annotated[str, Depends(require_admin)],
+) -> ApiResponse[ModelDetailOut]:
+    """回傳換回來的模型。啟用時沒有換下任何模型的話回 409 `NO_PREVIOUS_MODEL`。"""
+    model = await model_api.rollback_model(
+        db, model_id, actor=actor, request_ip=request.client.host if request.client else None
+    )
+    return ok(model)
+
+
+# ---- 新舊模型的比較 ----
+@router.get(
+    "/{model_id}/challenges",
+    response_model=ApiResponse[list[ChallengeOut]],
+    summary="這個模型參加過的比較（含沒有通過的）",
+)
+async def list_challenges(model_id: uuid.UUID, db: Db) -> ApiResponse[list[ChallengeOut]]:
+    return ok(await model_challenge_api.list_challenges(db, model_id))
+
+
+@router.post(
+    "/{model_id}/challenges",
+    response_model=ApiResponse[ChallengeOut],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="重新訓練並比較，或和另一個模型比較（背景執行）",
+)
+async def request_challenge(
+    model_id: uuid.UUID,
+    payload: ChallengeRequest,
+    request: Request,
+    db: Db,
+    actor: Annotated[str, Depends(require_admin)],
+    dispatch: Annotated[JobDispatcher, Depends(get_job_dispatcher)],
+) -> ApiResponse[ChallengeOut]:
+    """比較通過也不會啟用任何模型。"""
+    record = await model_challenge_api.request_challenge(
+        db,
+        model_id,
+        payload,
+        actor=actor,
+        request_ip=request.client.host if request.client else None,
+        dispatch=dispatch,
+    )
+    return ok(record)
+
+
+@router.post(
+    "/challenges/{challenge_id}/retry",
+    response_model=ApiResponse[ChallengeOut],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="重新執行沒有完成的比較",
+)
+async def retry_challenge(
+    challenge_id: uuid.UUID,
+    request: Request,
+    db: Db,
+    actor: Annotated[str, Depends(require_admin)],
+    dispatch: Annotated[JobDispatcher, Depends(get_job_dispatcher)],
+) -> ApiResponse[ChallengeOut]:
+    record = await model_challenge_api.retry_challenge(
+        db,
+        challenge_id,
+        actor=actor,
+        request_ip=request.client.host if request.client else None,
+        dispatch=dispatch,
+    )
+    return ok(record)

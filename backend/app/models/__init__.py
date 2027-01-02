@@ -42,6 +42,7 @@ from app.models.market import (
     OrderBookSnapshotRecord,
 )
 from app.models.memory import MemoryEpisode, MemoryReflection
+from app.models.model_lifecycle import ModelActivation, ModelChallenge
 from app.models.monitoring import MonitoringAlert, MonitoringCheck, PatternHealthResult
 from app.models.reference import Exchange, TradingSymbol
 from app.models.research import ResearchExperiment, ResearchHoldoutRun, ResearchProposal
@@ -96,7 +97,9 @@ __all__ = [
     "MarketStructureRecord",
     "MemoryEpisode",
     "MemoryReflection",
+    "ModelActivation",
     "ModelArtifact",
+    "ModelChallenge",
     "ModelEvaluation",
     "ModelRecord",
     "MonitoringAlert",

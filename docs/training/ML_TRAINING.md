@@ -281,7 +281,8 @@ XGBoost、LightGBM 都一樣）。訓練集沒有某個類別、之後才出現�
 - 任何一項沒有通過就回 `409 MODEL_GATES_FAILED`，`error.details.checks` 列出每一項的結果與原因。
   **沒有略過檢查的參數。**
 - 每一種 task 最多一個使用中的模型（資料庫有部分唯一索引 `uq_model_registry_active_task`）。
-  啟用新的模型時，同一種 task 原本使用中的那個會被停用。
+  已經有使用中的模型時，要先和它比較並通過才能替換（見 [`MODEL_LIFECYCLE.md`](../concepts/MODEL_LIFECYCLE.md)），
+  替換時原本的那個會被停用。
 - 啟用、被拒絕的啟用與停用都寫進稽核紀錄（`model.activate`、`model.activate.refused`、`model.deactivate`）。
 - 訓練不會改變哪個模型是使用中的。
 

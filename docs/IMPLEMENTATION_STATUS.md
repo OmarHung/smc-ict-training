@@ -20,7 +20,7 @@
 | 10 | LLM 評估 | ✅ | 檢索測驗、行為題庫、消融開關、成對比較完成；真正的 LLM（單一 Agent）題庫合格，**交易面有沒有幫助還沒有證據**（[`LLM_EVALUATION.md`](training/LLM_EVALUATION.md)） |
 | 10a | 本地模型成對評估 | ✅ | `snapshot-v4` 的 9B 單 Agent 通過，4B 未達應提案門檻。9B 的 `bounded-v6` 多 Agent 通過原 36 筆快照的行為門檻。結果見 [評估紀錄](training/LLM_EVALUATION.md) |
 | 7b | LLM 旁觀模擬交易 | 🟡 | 9B 多 Agent 已用隔離模擬重播存下首筆 WAIT，帳本與重查結果已核對。部署後已啟動 OKX BTC／ETH 旁觀，等待開始後首個合格 Setup |
-| 16 | Continuous Learning | 🟡 | **只完成監控與警示**（模擬交易、行情、策略表現、旁觀）、**型態效果衰退的偵測與模型漂移的偵測**（[`MODEL_DRIFT.md`](concepts/MODEL_DRIFT.md)）；重新訓練、champion / challenger 與回復都還沒有 |
+| 16 | Continuous Learning | ✅ | 監控與警示、型態效果衰退、模型漂移（[`MODEL_DRIFT.md`](concepts/MODEL_DRIFT.md)）、重新訓練、新舊模型比較、替換與回復（[`MODEL_LIFECYCLE.md`](concepts/MODEL_LIFECYCLE.md)）。**不會自動替換**；目前沒有通過啟用檢查的模型，所以還沒有真正替換過 |
 | 15 | Research Lab | ✅ | 條件語言、事先登記、嘗試次數上限、封存資料、LLM 草案與頁面完成。**草案只登記、不檢驗**，要等新行情；封存資料還沒有打開 |
 | — | 看 K 線的神經網路 | 🟡 | 1.0.0 已正式訓練一次：1H 簡單模型就夠，不採用神經網路；**4H 是候選，還沒有用新資料驗證**，沒有用在任何策略（[`PATTERN_NET.md`](concepts/PATTERN_NET.md)）。扣成本後的檢查也已執行一次：高分交易 +0.117R（+0.006～+0.222），四項標準都符合，**但用的是同一段看過的行情，不代表能獲利**（[`PATTERN_NET_TRADE.md`](concepts/PATTERN_NET_TRADE.md)） |
 | 11、14 | 其餘階段 | ⬜ | 見遷移計畫 |
@@ -268,6 +268,13 @@ BTC-USDT-SWAP 在 2026-09-17～11-01 已有結果的 Setup，扣除成本後的�
 - 過去做過的 54 組已算進嘗試次數。真正的 9B 在測試資料庫試寫 4 份：3 份通過檢查、1 份被擋下，想法的品質普通。見 [`RESEARCH_LAB.md`](concepts/RESEARCH_LAB.md)。
 - 後端 4,339 個測試通過、涵蓋率 96%，前端 3,530 個通過；另外 1 個失敗與 4 個錯誤是上面提過的 Windows 平台問題。
 - migration `0016` 先在正式資料庫的副本上升級、降級、再升級，既有的 58 張表筆數不變，之後才備份並部署。
+
+### 模型更新、替換與回復（2027-01-02）
+
+- 可以用同一份配方重新訓練、和使用中的模型比較一次、通過才替換，也可以回復到上一個模型。系統不會自動重新訓練或升級，只在行情太舊時提醒。見 [`MODEL_LIFECYCLE.md`](concepts/MODEL_LIFECYCLE.md)。
+- 目前沒有模型通過啟用檢查，所以正式環境還沒有真正比較或替換過；流程只在測試資料庫用合成模型走過。
+- 後端 4,369 個測試通過、涵蓋率 96%，前端 3,536 個通過；另外 1 個失敗與 4 個錯誤是上面提過的 Windows 平台問題。
+- migration `0017` 先在正式資料庫的副本上升級、降級、再升級，既有資料表筆數不變，之後才備份並部署。
 
 ## 進入下一階段之前
 

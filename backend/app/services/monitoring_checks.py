@@ -9,7 +9,16 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.timeframes import Timeframe
-from app.models import ReviewSet, StrategyVersion, TradingAccount, TradingPosition, TradingSymbol
+from app.models import (
+    DatasetVersion,
+    ModelChallenge,
+    ModelRecord,
+    ReviewSet,
+    StrategyVersion,
+    TradingAccount,
+    TradingPosition,
+    TradingSymbol,
+)
 from app.modules.monitoring.accounts import (
     ENDED_NOTICE,
     AccountState,
@@ -18,6 +27,7 @@ from app.modules.monitoring.accounts import (
 )
 from app.modules.monitoring.findings import CheckName, Finding
 from app.modules.monitoring.market_feed import feed_findings, gap_finding, missing_opens
+from app.modules.monitoring.model_drift import retraining_finding
 from app.modules.monitoring.pattern_health import (
     HealthStatus,
     baseline_of,
@@ -36,6 +46,8 @@ from app.services.pattern_health import latest_results
 GAP_WINDOW = timedelta(days=7)
 """往回看多久的 K 線有沒有缺漏。"""
 MISSED_TICKS = 5
+RETRAIN_AFTER = timedelta(days=90)
+"""使用中的模型用的行情超過多久就提醒重新訓練；同一段時間內比較過就不提醒。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +227,25 @@ def check_model_drift(session: Session, settings: Settings, now: datetime) -> Ch
     return CheckResult(len(report.models), report_findings(report, now))
 
 
+def check_model_retraining(session: Session, settings: Settings, now: datetime) -> CheckResult:
+    """使用中的模型用的行情是不是太舊了。只提醒，不會自動重新訓練。"""
+    rows = session.execute(
+        select(ModelRecord, DatasetVersion.range_end)
+        .join(DatasetVersion, DatasetVersion.id == ModelRecord.dataset_version_id)
+        .where(ModelRecord.is_active.is_(True))
+    ).all()
+    findings = []
+    for model, until in rows:
+        recent = select(ModelChallenge.id).where(
+            ModelChallenge.champion_id == model.id,
+            ModelChallenge.created_at >= now - RETRAIN_AFTER,
+        )
+        if now - until > RETRAIN_AFTER and session.scalar(recent.limit(1)) is None:
+            name = f"{model.name} v{model.version}"
+            findings.append(retraining_finding(str(model.id), name, until))
+    return CheckResult(len(rows), findings)
+
+
 CHECKS: Mapping[CheckName, Check] = {
     CheckName.PAPER_ACCOUNTS: check_accounts,
     CheckName.MARKET_FEED: check_market_feed,
@@ -222,4 +253,5 @@ CHECKS: Mapping[CheckName, Check] = {
     CheckName.OBSERVATIONS: check_observations,
     CheckName.PATTERN_HEALTH: check_pattern_health,
     CheckName.MODEL_DRIFT: check_model_drift,
+    CheckName.MODEL_RETRAINING: check_model_retraining,
 }

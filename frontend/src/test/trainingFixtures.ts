@@ -58,6 +58,10 @@ export function deactivatePath(modelId: string): string {
   return `${modelPath(modelId)}/deactivate`;
 }
 
+export function challengesPath(modelId: string): string {
+  return `${modelPath(modelId)}/challenges`;
+}
+
 export const TRAINING_OPTIONS: TrainingOptions = {
   training_version: "1.0.0",
   tasks: ["classification", "regression"],
@@ -412,6 +416,7 @@ export const CLASSIFICATION_DETAIL: ModelDetail = {
   gates: { passed: false, checks: FAILED_GATE_CHECKS },
   activation: { passed: false, checks: [...FAILED_GATE_CHECKS, LIBRARY_CHECK] },
   test_reuse: { count: 4, note: TEST_REUSE_NOTE },
+  rollback_target: null,
 };
 
 export const REGRESSION_DETAIL: ModelDetail = {
@@ -446,6 +451,7 @@ export const REGRESSION_DETAIL: ModelDetail = {
   gates: { passed: false, checks: FAILED_GATE_CHECKS.slice(0, 2) },
   activation: { passed: false, checks: [...FAILED_GATE_CHECKS.slice(0, 2), LIBRARY_CHECK] },
   test_reuse: { count: 2, note: null },
+  rollback_target: null,
 };
 
 /** 使用中的模型的明細：每一項檢查都通過。 */
@@ -465,6 +471,7 @@ export const ACTIVE_DETAIL: ModelDetail = {
   gates: { passed: true, checks: [{ ...FAILED_GATE_CHECKS[2] }] },
   activation: { passed: true, checks: [{ ...FAILED_GATE_CHECKS[2] }, LIBRARY_CHECK] },
   test_reuse: { count: 1, note: null },
+  rollback_target: null,
 };
 
 /** 啟用之後後端回傳的明細：同一個模型，變成使用中。 */

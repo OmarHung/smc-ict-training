@@ -17,6 +17,7 @@ const CHECKS: Readonly<Record<string, { label: string; subject: string }>> = {
   observations: { label: "LLM 旁觀有沒有失敗", subject: "份旁觀" },
   pattern_health: { label: "型態有沒有變得不準", subject: "種型態" },
   model_drift: { label: "模型的輸入與分數有沒有改變", subject: "個模型" },
+  model_retraining: { label: "使用中的模型是不是太久沒更新", subject: "個模型" },
 };
 
 /** 後端新增、這裡還不認得的檢查原樣顯示代碼。 */

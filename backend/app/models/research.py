@@ -4,7 +4,6 @@
 因為「總共試過幾次」本身就是判斷結果可不可信的依據。
 """
 
-import uuid
 from datetime import datetime
 from typing import Any
 
@@ -17,8 +16,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    Uuid,
-    func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -26,26 +23,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
 from app.models.dataset import CHECKSUM_LENGTH, NAME_LENGTH
+from app.models.job_columns import JobColumns
 from app.models.training import ACTOR_LENGTH
 
 
-class _Job:
-    """所有研究工作共用的欄位。"""
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
-    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
-    error_message: Mapped[str | None] = mapped_column(Text)
-    task_id: Mapped[str | None] = mapped_column(String(64))
-    requested_by: Mapped[str] = mapped_column(String(ACTOR_LENGTH), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-
-class _ResearchJob(_Job):
+class _ResearchJob(JobColumns):
     """會算出結果的兩種研究工作。"""
 
     results: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
@@ -81,7 +63,7 @@ class ResearchHoldoutRun(_ResearchJob, Base):
     plan: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
-class ResearchProposal(_Job, Base):
+class ResearchProposal(JobColumns, Base):
     """LLM 提出的研究草案。
 
     完成之後是 `draft`（等人審核）或 `blocked`（程式檢查沒有通過）。核准是 `registered`：

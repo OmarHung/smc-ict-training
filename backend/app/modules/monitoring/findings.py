@@ -20,6 +20,7 @@ class CheckName(StrEnum):
     OBSERVATIONS = "observations"
     PATTERN_HEALTH = "pattern_health"
     MODEL_DRIFT = "model_drift"
+    MODEL_RETRAINING = "model_retraining"
 
 
 @dataclass(frozen=True, slots=True)
