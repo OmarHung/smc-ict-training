@@ -50,6 +50,7 @@ def create_celery_app() -> Celery:
             "app.workers.observation_tasks",
             "app.workers.monitoring_tasks",
             "app.workers.research_tasks",
+            "app.workers.research_proposal_tasks",
             "app.workers.pattern_health_tasks",
         ],
     )

@@ -45,6 +45,7 @@ from app.services.research_jobs import (
     register_experiment,
     used_trials,
 )
+from app.services.research_proposals import reserved_trials
 
 EXPERIMENT_DESCRIPTION = "研究實驗"
 HOLDOUT_DESCRIPTION = "封存資料驗收"
@@ -112,6 +113,7 @@ async def get_catalog(db: AsyncSession) -> ResearchCatalogOut:
         holdout=_data(HOLDOUT),
         is_holdout_used=await _holdout_run(db) is not None,
         used_trials=await db.run_sync(used_trials),
+        reserved_trials=await db.run_sync(reserved_trials),
     )
 
 

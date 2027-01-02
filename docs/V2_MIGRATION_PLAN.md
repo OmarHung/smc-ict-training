@@ -145,6 +145,10 @@ LLM 的輸出不能重現，所以必須先固定紀錄，風險比回測重播�
 
 在 `llm_review_sets`、`llm_evaluations`、`memory_reflections` 新增可為 NULL 的 `provider_profile`。Ollama 工作保存模型 digest、runtime 與推理設定。已有這類紀錄時，降版會停下以保留其可追溯性。停用本地推理可以直接調整 `LLM_PROVIDER`。
 
+### `0016`（階段 15 的 LLM 草案）
+
+`research_proposals`：一張新的表，不碰既有的資料，沒有外鍵。`downgrade` 遇到任何草案會停下說明。
+
 ## 6. 回復
 
 | 情況 | 做法 |

@@ -12,6 +12,7 @@ import { toResourceView } from "@/lib/resourceView";
 import type { Experiment, ResearchCatalog } from "@/types/research";
 
 import { HoldoutCard } from "./HoldoutCard";
+import { ProposalsCard } from "./ProposalsCard";
 import { ResearchForm } from "./ResearchForm";
 import { describePattern, experimentHref, presentExperiment } from "./researchLabels";
 
@@ -41,9 +42,12 @@ function listColumns(catalog: ResearchCatalog | undefined): readonly DataTableCo
 }
 
 function describeTrials(catalog: ResearchCatalog | undefined): string {
-  return catalog === undefined
-    ? "找出型態在什麼條件下比較準。"
-    : `已經試過 ${catalog.used_trials} 組條件，上限 ${catalog.policy.max_trials} 組。`;
+  if (catalog === undefined) {
+    return "找出型態在什麼條件下比較準。";
+  }
+  const waiting =
+    catalog.reserved_trials === 0 ? "" : `另有 ${catalog.reserved_trials} 組已登記，等新行情。`;
+  return `已經試過 ${catalog.used_trials} 組條件，上限 ${catalog.policy.max_trials} 組。${waiting}`;
 }
 
 /** 策略研究：先登記假設與條件，再看型態在那些條件下是不是真的比較準。 */
@@ -89,6 +93,7 @@ export function ResearchDashboard() {
               </>
             )}
           </ResourceCard>
+          <ProposalsCard catalog={catalog} />
           <HoldoutCard catalog={catalog} experiments={query.data ?? []} />
         </div>
         <ResourceCard

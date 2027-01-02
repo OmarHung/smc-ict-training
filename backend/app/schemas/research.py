@@ -10,6 +10,7 @@ from app.core.timeframes import Timeframe
 from app.modules.research.catalog import PATTERNS, POLICY, TIMEFRAMES
 from app.modules.research.conditions import Condition, Operator, Variant, build_variant
 from app.schemas.backtest import BACKTEST_NAME_PATTERN
+from app.schemas.common import StorableText
 
 MAX_SENT_EXPERIMENTS = 20
 
@@ -139,4 +140,55 @@ class ResearchCatalogOut(BaseModel):
     development: CatalogData
     holdout: CatalogData
     is_holdout_used: bool
-    used_trials: int = Field(description="這份開發資料已經登記過幾組條件，不論成敗")
+    used_trials: int = Field(
+        description="這份開發資料已經試過幾組條件，不論成敗；包含登記系統之外做過的"
+    )
+    reserved_trials: int = Field(description="已經登記、等新行情才檢驗的草案佔用的組數")
+
+
+class ProposalRequest(BaseModel):
+    """請本機的 LLM 提出一份研究草案。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    focus: StorableText | None = Field(
+        default=None, min_length=2, max_length=200, description="希望研究的方向；可以不填"
+    )
+
+
+class ProposalReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    note: StorableText | None = Field(default=None, max_length=2000, description="審核的說明")
+
+
+class ProposalOut(BaseModel):
+    id: uuid.UUID
+    status: str
+    review_status: str | None = Field(
+        description="draft：等人審核；blocked：程式檢查沒有通過；registered：已登記、還沒檢驗；"
+        "rejected：退回。還沒完成時是 null"
+    )
+    focus: str | None
+    provider: str
+    model: str
+    is_simulated: bool = Field(description="由離線 provider（不是 LLM）寫的")
+    proposal: dict[str, Any] | None
+    problems: list[str] | None
+    trial_count: int
+    review_note: str | None
+    reviewed_by: str | None
+    reviewed_at: datetime | None
+    registration: dict[str, Any] | None
+    input_tokens: int
+    output_tokens: int
+    error_message: str | None
+    requested_by: str
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class ProposalDetailOut(ProposalOut):
+    prompt_digest: str | None
+    transcript: list[dict[str, Any]] | None

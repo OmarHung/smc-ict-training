@@ -34,6 +34,8 @@ const LIST = `${ROOT}/experiments?limit=200`;
 const CREATE = `${ROOT}/experiments`;
 const HOLDOUT = `${ROOT}/holdout`;
 const ONE = `${ROOT}/experiments/e1`;
+const PROPOSE = `${ROOT}/proposals`;
+const PROPOSALS = `${PROPOSE}?limit=200`;
 
 const number = { kind: "number" as const, low: 0, high: 10, choices: [] };
 const CATALOG: ResearchCatalog = {
@@ -73,6 +75,7 @@ const CATALOG: ResearchCatalog = {
   holdout: { key: "sealed", label: "現貨 2018～2019", symbols: ["BTC"] },
   is_holdout_used: false,
   used_trials: 12,
+  reserved_trials: 0,
 };
 const PASSED = {
   verdict: "candidate",
@@ -147,6 +150,7 @@ function renderDashboard(routes: Record<string, StubResponse> = {}) {
     [`${ROOT}/catalog`]: successResponse(CATALOG),
     [LIST]: successResponse([EXPERIMENT, FAILED]),
     [HOLDOUT]: successResponse(null),
+    [PROPOSALS]: successResponse([]),
     ...routes,
   });
   renderWithProviders(<ResearchDashboard />);
@@ -211,6 +215,99 @@ describe("ResearchDashboard", () => {
       timeframe: "4H",
       variants: [[{ feature: "body_atr", op: "gte", value: 2.5 }]],
     });
+  });
+});
+
+const PROPOSAL = {
+  id: "p1",
+  status: "succeeded",
+  review_status: "draft",
+  focus: null,
+  model: "qwen3.5:9b",
+  is_simulated: false,
+  proposal: {
+    title: "實體大而且順勢",
+    hypothesis: "實體大又順著大週期時比較會延續",
+    mechanism: "可能是兩邊的買盤同時進場",
+    rejection_criteria: "命中率沒有比較高就不成立",
+    pattern: "bos_displacement",
+    timeframe: "4H",
+    variants: [[{ feature: "body_atr", op: "gte", value: 2 }]],
+  },
+  problems: [],
+  review_note: null,
+  reviewed_at: null,
+  error_message: null,
+  created_at: "2027-01-02T00:00:00Z",
+};
+
+describe("ideas from the local model", () => {
+  test("asks for a draft without mentioning a topic", async () => {
+    const fetchMock = renderDashboard({ [PROPOSE]: successResponse(PROPOSAL) });
+    expect(await screen.findByText("還沒有任何草案。")).toBeTruthy();
+    fill("想研究的方向", "x");
+    press("請 LLM 提一份草案");
+    expect(screen.getByText("請填 2 到 200 個字，或留空。")).toBeTruthy();
+    fill("想研究的方向", " ");
+    press("請 LLM 提一份草案");
+    await waitFor(() => expect(postedBody(fetchMock, PROPOSE)).toEqual({ focus: null }));
+  });
+
+  test("registers a draft only after confirming that it will not run", async () => {
+    const register = `${PROPOSE}/p1/register`;
+    const fetchMock = renderDashboard({
+      [PROPOSALS]: successResponse([PROPOSAL]),
+      [register]: successResponse({ ...PROPOSAL, review_status: "registered" }),
+    });
+    expect(await screen.findByText("實體大又順著大週期時比較會延續")).toBeTruthy();
+    fill("審核的說明", " 值得試 ");
+    press("登記這份草案");
+    expect(screen.getByText(/不會用看過的行情檢驗/)).toBeTruthy();
+    expect(postedBody(fetchMock, register)).toBeUndefined();
+    press("確定登記草案");
+    await waitFor(() => expect(postedBody(fetchMock, register)).toEqual({ note: "值得試" }));
+  });
+
+  test("can send a draft back, but not with an endless note", async () => {
+    const reject = `${PROPOSE}/p1/reject`;
+    const fetchMock = renderDashboard({
+      [PROPOSALS]: successResponse([PROPOSAL]),
+      [reject]: successResponse({ ...PROPOSAL, review_status: "rejected" }),
+    });
+    await screen.findByText("等待審核");
+    fill("審核的說明", "長".repeat(2001));
+    press("退回這份草案");
+    expect(screen.queryByRole("button", { name: "確定退回" })).toBeNull();
+    fill("審核的說明", "");
+    press("退回這份草案");
+    press("確定退回");
+    await waitFor(() => expect(postedBody(fetchMock, reject)).toEqual({ note: null }));
+  });
+
+  test("keeps the blocked, failed, registered and unfinished ones visible", async () => {
+    const empty = { proposal: null, problems: null, review_status: null };
+    renderDashboard({
+      [`${ROOT}/catalog`]: successResponse({ ...CATALOG, reserved_trials: 1 }),
+      [PROPOSALS]: successResponse([
+        { ...PROPOSAL, review_status: "blocked", problems: ["第 1 組條件已經有結論"] },
+        { ...PROPOSAL, ...empty, id: "p2", status: "failed", error_message: "連不上 Ollama" },
+        { ...PROPOSAL, id: "p3", review_status: "registered", review_note: "等新行情" },
+        { ...PROPOSAL, ...empty, id: "p4", status: "running", is_simulated: true, focus: "波動" },
+      ]),
+    });
+    expect(await screen.findByText("第 1 組條件已經有結論")).toBeTruthy();
+    expect(screen.getByText("連不上 Ollama")).toBeTruthy();
+    expect(screen.getByText("等新行情")).toBeTruthy();
+    expect(screen.getByText(/離線 provider（不是 LLM）/)).toBeTruthy();
+    expect(await screen.findByText(/另有 1 組已登記，等新行情/)).toBeTruthy();
+    const ask = screen.getByRole("button", { name: "正在寫草案…" });
+    expect(ask.hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "登記這份草案" })).toBeNull();
+  });
+
+  test("explains when the drafts cannot be loaded", async () => {
+    renderDashboard({ [PROPOSALS]: BACKEND_UNREACHABLE_RESPONSE });
+    expect(await screen.findByText("無法取得研究草案")).toBeTruthy();
   });
 });
 

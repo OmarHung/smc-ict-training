@@ -4,11 +4,11 @@
 """
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.api.v1.params import Db
+from app.api.v1.params import AppSettings, Db
 from app.core.security import require_admin
 from app.schemas.common import ApiResponse, ok
 from app.schemas.research import (
@@ -16,10 +16,15 @@ from app.schemas.research import (
     ExperimentRequest,
     HoldoutRequest,
     HoldoutRunOut,
+    ProposalDetailOut,
+    ProposalOut,
+    ProposalRequest,
+    ProposalReviewRequest,
     ResearchCatalogOut,
 )
-from app.services import research_api
+from app.services import research_api, research_proposal_api
 from app.services.job_dispatch import JobDispatcher, get_job_dispatcher
+from app.services.research_proposals import REGISTERED, REJECTED
 
 router = APIRouter(prefix="/research", tags=["research"])
 
@@ -128,5 +133,72 @@ async def retry_holdout(
 ) -> ApiResponse[HoldoutRunOut]:
     record = await research_api.retry_holdout(
         db, actor=actor, request_ip=_ip(request), dispatch=dispatch
+    )
+    return ok(record)
+
+
+# ---- LLM 提出的草案 ----
+@router.post(
+    "/proposals",
+    response_model=ApiResponse[ProposalOut],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="請本機的 LLM 提出一份研究草案（背景執行）",
+)
+async def request_proposal(
+    payload: ProposalRequest,
+    request: Request,
+    db: Db,
+    settings: AppSettings,
+    actor: Admin,
+    dispatch: Dispatch,
+) -> ApiResponse[ProposalOut]:
+    """只接受本機模型，不會呼叫付費 API。一次只寫一份。"""
+    created = await research_proposal_api.request_proposal(
+        db, payload, settings=settings, actor=actor, request_ip=_ip(request), dispatch=dispatch
+    )
+    return ok(created)
+
+
+@router.get(
+    "/proposals",
+    response_model=ApiResponse[list[ProposalOut]],
+    summary="草案清單（含被擋下與退回的）",
+)
+async def list_proposals(
+    db: Db, limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT
+) -> ApiResponse[list[ProposalOut]]:
+    return ok(await research_proposal_api.list_proposals(db, limit=limit))
+
+
+@router.get(
+    "/proposals/{proposal_id}",
+    response_model=ApiResponse[ProposalDetailOut],
+    summary="一份草案與 LLM 的對話紀錄",
+)
+async def get_proposal(proposal_id: uuid.UUID, db: Db) -> ApiResponse[ProposalDetailOut]:
+    return ok(await research_proposal_api.get_proposal(db, proposal_id))
+
+
+@router.post(
+    "/proposals/{proposal_id}/{action}",
+    response_model=ApiResponse[ProposalOut],
+    summary="登記（只登記，不執行）或退回草案",
+)
+async def review_proposal(
+    proposal_id: uuid.UUID,
+    action: Literal["register", "reject"],
+    payload: ProposalReviewRequest,
+    request: Request,
+    db: Db,
+    actor: Admin,
+) -> ApiResponse[ProposalOut]:
+    """登記之後內容固定，等新的行情累積夠了才檢驗；不會派送任何工作。"""
+    record = await research_proposal_api.review(
+        db,
+        proposal_id,
+        to=REGISTERED if action == "register" else REJECTED,
+        note=payload.note,
+        actor=actor,
+        request_ip=_ip(request),
     )
     return ok(record)

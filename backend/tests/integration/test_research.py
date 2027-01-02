@@ -87,7 +87,7 @@ class TestExperiments:
         assert detail["plan"]["policy"]["max_trials"] == POLICY.max_trials
         assert [row["id"] for row in (await api_client.get(EXPERIMENTS)).json()["data"]] == [job_id]
         catalog = (await api_client.get(f"{ROOT}/catalog")).json()["data"]
-        assert catalog["used_trials"] == 2 and catalog["is_holdout_used"] is False
+        assert catalog["used_trials"] == 54 + 2 and catalog["is_holdout_used"] is False
         action = select(AuditLog.action).where(AuditLog.target_id == job_id)
         assert await async_db.scalar(action) == "research.experiment.register"
         retry = await api_client.post(f"{EXPERIMENTS}/{job_id}/retry", headers=ADMIN)
@@ -127,7 +127,7 @@ class TestExperiments:
         retried = await api_client.post(f"{EXPERIMENTS}/{job_id}/retry", headers=ADMIN)
         assert retried.json()["data"]["status"] == "pending"
         catalog = (await api_client.get(f"{ROOT}/catalog")).json()["data"]
-        assert catalog["used_trials"] == 2
+        assert catalog["used_trials"] == 54 + 2
 
     async def test_a_changed_plan_is_not_run(
         self, api_client: AsyncClient, async_db: AsyncSession, windows: list[str]

@@ -1504,6 +1504,14 @@ CHECK：`status IN ('open', 'closed')`、`(status = 'closed') = (exit_time IS NO
 
 沒有外鍵。標準或基準改變時 `policy_version` 不同，舊的結果留著但不再顯示。
 
+### 3.46 V2：LLM 研究草案（migration 0016）
+
+| 資料表 | 內容 | 重要約束 |
+|---|---|---|
+| `research_proposals` | LLM 寫的草案、程式檢查的結果、審核的人與說明、登記時固定的標準（`registration`）、模型與 token 用量 | `review_status` 只能是 `draft`、`blocked`、`registered`、`rejected` |
+
+沒有外鍵，也不會建立 `research_experiments`。降級到 0015 時，有任何草案就會停下來。
+
 ---
 
 ## 4. 資料保留政策

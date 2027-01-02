@@ -337,6 +337,20 @@ _PAYLOADS: Mapping[str, Callable[[Mapping[str, Any], Data], dict[str, Any]]] = {
 }
 
 
+def _research_draft(context: Mapping[str, Any]) -> dict[str, Any]:
+    """固定的一份草案：格式正確、內容寫死，只用來走過流程。"""
+    return {
+        "title": "離線示範：收盤靠近區間頂端",
+        "hypothesis": "4H 外部 BOS 帶 Displacement 時，收盤越靠近區間頂端，之後越容易延續。",
+        "mechanism": f"{NOTICE}；這段文字只用來示範格式。",
+        "rejection_criteria": "命中率沒有比不符合條件的同一種型態高，就不成立。",
+        "pattern": "bos_displacement",
+        "timeframe": "4H",
+        "variants": [[{"feature": "range_position", "op": "gte", "value": 0.8}]],
+        "evidence_ids": [context["past_results"][0]["id"]],
+    }
+
+
 def _results(request: LLMRequest) -> list[Mapping[str, Any]]:
     return [
         json.loads(output.content)
@@ -362,6 +376,9 @@ class OfflineProvider:
 
     def generate(self, request: LLMRequest, *, timeout_seconds: float) -> LLMResponse:
         context = _run_context(request)
+        if context["role"] == "research":
+            text = json.dumps(_research_draft(context), ensure_ascii=False)
+            return LLMResponse(StopReason.COMPLETE, AssistantTurn(text), MODEL_NAME)
         results = _results(request)
         if not results:
             calls = tuple(

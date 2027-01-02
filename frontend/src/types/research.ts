@@ -101,6 +101,34 @@ export const researchCatalogSchema = z.object({
   holdout: dataWindowSchema,
   is_holdout_used: z.boolean(),
   used_trials: z.number().int(),
+  /** 已經登記、等新行情才檢驗的草案佔用的組數。 */
+  reserved_trials: z.number().int(),
+});
+
+/** LLM 提出的草案。`blocked` 是程式檢查沒有通過，`registered` 是只登記、還沒檢驗。 */
+export const proposalSchema = z.object({
+  id: z.string(),
+  status: z.enum(["pending", "running", "succeeded", "failed"]),
+  review_status: z.enum(["draft", "blocked", "registered", "rejected"]).nullable(),
+  focus: z.string().nullable(),
+  model: z.string(),
+  is_simulated: z.boolean(),
+  proposal: z
+    .object({
+      title: z.string(),
+      hypothesis: z.string(),
+      mechanism: z.string(),
+      rejection_criteria: z.string(),
+      pattern: z.string(),
+      timeframe: z.string(),
+      variants: z.array(z.array(conditionSchema)),
+    })
+    .nullable(),
+  problems: z.array(z.string()).nullable(),
+  review_note: z.string().nullable(),
+  reviewed_at: z.string().nullable(),
+  error_message: z.string().nullable(),
+  created_at: z.string(),
 });
 
 export type Condition = z.infer<typeof conditionSchema>;
@@ -109,6 +137,13 @@ export type Experiment = z.infer<typeof experimentSchema>;
 export type HoldoutRun = z.infer<typeof holdoutRunSchema>;
 export type ResearchFeature = z.infer<typeof featureSchema>;
 export type ResearchCatalog = z.infer<typeof researchCatalogSchema>;
+export type Proposal = z.infer<typeof proposalSchema>;
+
+export interface ProposalReview {
+  id: string;
+  action: "register" | "reject";
+  note: string | null;
+}
 
 export interface ExperimentRequest {
   name: string;

@@ -2,15 +2,25 @@ import { useQuery, type UseMutationResult, type UseQueryResult } from "@tanstack
 
 import {
   createExperiment,
+  createProposal,
   getExperiment,
   getExperiments,
   getHoldoutRun,
+  getProposals,
   getResearchCatalog,
   openHoldout,
   retryExperiment,
   retryHoldout,
+  reviewProposal,
 } from "@/services/researchApi";
-import type { Experiment, ExperimentRequest, HoldoutRun, ResearchCatalog } from "@/types/research";
+import type {
+  Experiment,
+  ExperimentRequest,
+  HoldoutRun,
+  Proposal,
+  ProposalReview,
+  ResearchCatalog,
+} from "@/types/research";
 
 import { statusesOf, statusOf, useCommand, usePolledQuery } from "./useAgents";
 
@@ -22,6 +32,7 @@ export const RESEARCH_QUERY_KEYS = {
   experiments: [ROOT, "experiments"],
   experiment: (id: string) => [ROOT, "experiment", id],
   holdout: [ROOT, "holdout"],
+  proposals: [ROOT, "proposals"],
 } as const;
 
 export function useResearchCatalog(): UseQueryResult<ResearchCatalog> {
@@ -64,4 +75,16 @@ export function useOpenHoldout(): UseMutationResult<HoldoutRun, Error, readonly 
 
 export function useRetryHoldout(): UseMutationResult<HoldoutRun, Error, void> {
   return useCommand(retryHoldout, RESEARCH_QUERY_KEYS.all);
+}
+
+export function useProposals(): UseQueryResult<Proposal[]> {
+  return usePolledQuery(RESEARCH_QUERY_KEYS.proposals, getProposals, statusesOf);
+}
+
+export function useCreateProposal(): UseMutationResult<Proposal, Error, string | null> {
+  return useCommand(createProposal, RESEARCH_QUERY_KEYS.all);
+}
+
+export function useReviewProposal(): UseMutationResult<Proposal, Error, ProposalReview> {
+  return useCommand(reviewProposal, RESEARCH_QUERY_KEYS.all);
 }

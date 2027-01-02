@@ -1,6 +1,6 @@
 import { EMPTY_VALUE } from "@/lib/format";
 import { SYNC_JOB_STATUS_PRESENTATION, type StatusPresentation } from "@/lib/status";
-import type { Condition, Experiment, ResearchCatalog } from "@/types/research";
+import type { Condition, Experiment, Proposal, ResearchCatalog } from "@/types/research";
 
 export const RESEARCH_HREF = "/research";
 export const experimentHref = (id: string) => `${RESEARCH_HREF}/${encodeURIComponent(id)}`;
@@ -103,4 +103,20 @@ export function presentExperiment(experiment: Experiment): StatusPresentation {
   return experiment.candidate_count
     ? { label: `${experiment.candidate_count} 組通過，待驗收`, tone: "warning" }
     : { label: "沒有條件通過", tone: "neutral" };
+}
+
+const PROPOSAL_REVIEWS: Readonly<
+  Record<NonNullable<Proposal["review_status"]>, StatusPresentation>
+> = {
+  draft: { label: "等待審核", tone: "warning" },
+  blocked: { label: "檢查沒有通過", tone: "muted" },
+  registered: { label: "已登記，等新行情", tone: "neutral" },
+  rejected: { label: "已退回", tone: "muted" },
+};
+
+/** 完成之後顯示審核的狀態，還沒完成時顯示工作的狀態。 */
+export function presentProposal(proposal: Proposal): StatusPresentation {
+  return proposal.review_status === null
+    ? SYNC_JOB_STATUS_PRESENTATION[proposal.status]
+    : PROPOSAL_REVIEWS[proposal.review_status];
 }

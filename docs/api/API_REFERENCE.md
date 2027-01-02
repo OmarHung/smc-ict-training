@@ -1987,7 +1987,7 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 
 | Endpoint | 說明 |
 |---|---|
-| `GET /api/v1/research/catalog` | 可以用的型態、時間框架、特徵（含上下限）、檢驗標準、已經試過幾組（`used_trials`）、封存資料打開過沒有 |
+| `GET /api/v1/research/catalog` | 可以用的型態、時間框架、特徵（含上下限）、檢驗標準、已經試過幾組（`used_trials`，包含登記系統之外做過的）、草案佔用幾組（`reserved_trials`）、封存資料打開過沒有 |
 | `POST /api/v1/research/experiments` 🔒 | 登記並排入背景執行（202）。`name`、`hypothesis`（10～2000 字）、`pattern`、`timeframe`、`variants`（1～10 組，每組 0～3 個 `{feature, op, value}`；空的代表型態本身）。內容相同 409 `EXPERIMENT_ALREADY_REGISTERED`；超過上限 409 `TRIAL_BUDGET_EXCEEDED` |
 | `GET /api/v1/research/experiments` | 所有實驗，含沒有通過的；`limit` 預設 50、最多 200 |
 | `GET /api/v1/research/experiments/{id}` | 登記的內容與結果；`results` 與 `variants` 的順序相同 |
@@ -1995,6 +1995,11 @@ LLM 只在 worker 裡執行，只能產生「核准 / 不核准」的紀錄。�
 | `GET /api/v1/research/holdout` | 封存資料的驗收結果；還沒有打開時 `data` 是 null |
 | `POST /api/v1/research/holdout` 🔒 | **只能做一次。** `experiment_ids`（1～20 個，都要有通過的條件）與 `confirm: true`。已經打開過 409 `HOLDOUT_ALREADY_USED`；不符合條件 409 `RESEARCH_NOT_ALLOWED` |
 | `POST /api/v1/research/holdout/retry` 🔒 | 驗收沒有跑完時重跑；送驗的條件不能換 |
+| `POST /api/v1/research/proposals` 🔒 | 請本機的 LLM 寫一份研究草案，背景執行（202）。`focus` 選填（2～200 字）。不是本機模型、或已經有一份正在寫時 409 `PROPOSAL_CONFLICT` |
+| `GET /api/v1/research/proposals` | 所有草案，含被擋下與退回的；`limit` 預設 50、最多 200 |
+| `GET /api/v1/research/proposals/{id}` | 一份草案，加上提示的雜湊與對話紀錄 |
+| `POST /api/v1/research/proposals/{id}/register` 🔒 | **只登記，不執行。** `note` 選填（最多 2000 字）。登記前會再檢查一次；不能登記時 409 `PROPOSAL_CONFLICT` |
+| `POST /api/v1/research/proposals/{id}/reject` 🔒 | 退回草案，紀錄會保留；只有 `review_status` 是 `draft` 的可以審核 |
 
 沒有修改、刪除實驗的 API。
 

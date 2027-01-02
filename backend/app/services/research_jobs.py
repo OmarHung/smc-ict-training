@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.jobs import JobStatus
@@ -21,6 +21,7 @@ from app.modules.research.catalog import (
 )
 from app.modules.research.conditions import Variant, digest
 from app.modules.research.evaluation import Verdict
+from app.modules.research.prior import REGISTERED_BEFORE, total_trials
 from app.modules.smc.config import RULE_VERSION
 from app.services.job_runner import JobKind, fail_interrupted_jobs
 
@@ -69,13 +70,20 @@ EXPERIMENT_JOB: JobKind[ResearchExperiment] = _kind(ResearchExperiment, "研究�
 HOLDOUT_JOB: JobKind[ResearchHoldoutRun] = _kind(ResearchHoldoutRun, "封存資料驗收")
 
 
+def current_standards() -> dict[str, Any]:
+    """會影響結果的規則版本與標準，不含用哪一份資料。"""
+    return {
+        "rule_version": RULE_VERSION,
+        "policy": asdict(POLICY),
+        "scoring": {**asdict(StudySettings()), "rounds": ROUNDS},
+    }
+
+
 def current_plan(window: DataWindow) -> dict[str, Any]:
     """會影響結果的所有版本與標準。"""
     return {
         "catalog_version": RESULT_VERSION,
-        "rule_version": RULE_VERSION,
-        "policy": asdict(POLICY),
-        "scoring": {**asdict(StudySettings()), "rounds": ROUNDS},
+        **current_standards(),
         "data": {
             "key": window.key,
             "start": window.start.isoformat(),
@@ -86,14 +94,18 @@ def current_plan(window: DataWindow) -> dict[str, Any]:
 
 
 def used_trials(session: Session) -> int:
-    """這份開發資料總共登記過幾組條件，不論成敗。"""
-    stmt = select(func.coalesce(func.sum(ResearchExperiment.trial_count), 0)).where(
-        ResearchExperiment.data_key == DEVELOPMENT.key
-    )
-    return int(session.scalar(stmt) or 0)
+    """這份開發資料總共試過幾組條件，不論成敗；包含登記系統之外做過的。"""
+    is_early = ResearchExperiment.created_at < REGISTERED_BEFORE
+    count = ResearchExperiment.trial_count
+    stmt = select(
+        func.coalesce(func.sum(case((is_early, count), else_=0)), 0),
+        func.coalesce(func.sum(case((is_early, 0), else_=count)), 0),
+    ).where(ResearchExperiment.data_key == DEVELOPMENT.key)
+    before, after = session.execute(stmt).one()
+    return total_trials(before=int(before), after=int(after))
 
 
-def _lock(session: Session) -> None:
+def lock_registry(session: Session) -> None:
     session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
 
 
@@ -108,7 +120,7 @@ def register_experiment(
     requested_by: str,
 ) -> ResearchExperiment:
     """登記之後內容不會再改。變的只有名稱與說明的話，仍然是同一個實驗。"""
-    _lock(session)
+    lock_registry(session)
     content = [[condition.as_dict() for condition in variant] for variant in variants]
     plan = current_plan(DEVELOPMENT)
     fingerprint = digest(
@@ -169,7 +181,7 @@ def open_holdout(
     session: Session, experiment_ids: Sequence[uuid.UUID], *, requested_by: str
 ) -> ResearchHoldoutRun:
     """打開封存資料，把這些實驗裡通過的條件一次驗完。只能做一次。"""
-    _lock(session)
+    lock_registry(session)
     stmt = select(ResearchHoldoutRun.id).where(ResearchHoldoutRun.data_key == HOLDOUT.key)
     if session.scalar(stmt) is not None:
         raise HoldoutUsedError("這份封存資料已經打開過，不能再用來驗收")
